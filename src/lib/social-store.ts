@@ -631,3 +631,76 @@ export function subscribeToSocialPosts(onPost: (post: CloudFeedPost) => void): (
     postListeners.delete(onPost);
   };
 }
+
+// ============================================================
+// ADMIN MODERATION & ANNOUNCEMENTS
+// ============================================================
+
+export async function deleteCloudComment(commentId: string, trackId?: string): Promise<void> {
+  // Remove locally immediately
+  const local = loadLocalComments();
+  let changed = false;
+  for (const key of Object.keys(local)) {
+    if (trackId && key !== trackId) continue;
+    const filtered = local[key].filter((c) => c.id !== commentId);
+    if (filtered.length !== local[key].length) {
+      local[key] = filtered;
+      changed = true;
+    }
+  }
+  if (changed) saveLocalComments(local);
+
+  const supabase = getSupabaseClient();
+  if (!supabase) return;
+
+  // Delete from dedicated track_comments table if present
+  try {
+    await supabase.from("track_comments").delete().eq("id", commentId);
+  } catch {
+    // ignore
+  }
+  // Delete from projects SOCIAL- fallback row
+  try {
+    await supabase.from("projects").delete().eq("collab_code", `SOCIAL-${commentId}`);
+  } catch {
+    // ignore
+  }
+}
+
+export async function deleteCloudPost(postId: string): Promise<void> {
+  const local = loadLocalPosts().filter((p) => p.id !== postId);
+  saveLocalPosts(local);
+
+  const supabase = getSupabaseClient();
+  if (!supabase) return;
+  try {
+    await supabase.from("projects").delete().eq("collab_code", `POST-${postId}`);
+  } catch {
+    // ignore
+  }
+}
+
+export async function sendAdminAnnouncement(
+  message: string,
+  targetUserIds: string[],
+  fromHandle: string,
+): Promise<{ sent: number; error?: string }> {
+  const supabase = getSupabaseClient();
+  if (!supabase) return { sent: 0, error: "Supabase not configured." };
+  const cleanMsg = message.trim();
+  if (!cleanMsg || targetUserIds.length === 0) return { sent: 0 };
+
+  const rows = targetUserIds.map((uid) => ({
+    user_id: uid,
+    type: "system_announcement",
+    payload: {
+      from_handle: fromHandle.replace(/^@/, ""),
+      message: cleanMsg,
+    },
+  }));
+
+  const { error } = await supabase.from("notifications").insert(rows);
+  if (error) return { sent: 0, error: error.message };
+  return { sent: rows.length };
+}
+

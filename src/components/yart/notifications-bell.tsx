@@ -256,6 +256,13 @@ export function NotificationsBell({ variant = "dark", onOpenInvite }: Notificati
                           <>
                             <span className="font-semibold text-white">{sender}</span> added you as a friend!
                           </>
+                        ) : item.type === "system_announcement" ? (
+                          <>
+                            <span className="rounded bg-amber-500/20 px-1.5 py-0.5 text-[10px] font-bold text-amber-300 mr-1.5">
+                              ADMIN
+                            </span>
+                            <span>{item.payload.message}</span>
+                          </>
                         ) : (
                           <span>{item.payload.message || "Project revision updated"}</span>
                         )}

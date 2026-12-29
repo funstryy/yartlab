@@ -26,10 +26,12 @@ import {
   UserPlus,
   Check,
   Loader2,
+  Crown,
 } from "lucide-react";
 import { BrandLogo } from "@/components/yart/brand-logo";
 import { NotificationsBell } from "@/components/yart/notifications-bell";
 import { useAuth } from "@/components/yart/auth-provider";
+import { isAdminUser } from "@/lib/admin";
 import { BASE_EXPLORE_TRACKS } from "@/lib/catalog-data";
 import {
   addCloudFriend,
@@ -339,8 +341,18 @@ export function SiteHeader() {
             )}
           </div>
 
-          {/* Right: Notifications Bell + Account + + Create Pill */}
+          {/* Right: Admin Pill (admins only) + Notifications Bell + Account + + Create Pill */}
           <div className="flex items-center gap-2.5 shrink-0">
+            {isAdminUser(user) && (
+              <Link
+                href="/admin"
+                className="inline-flex h-8 items-center gap-1.5 rounded-full border border-amber-400/40 bg-amber-500/15 px-3 text-xs font-bold text-amber-300 hover:bg-amber-500/25 transition"
+              >
+                <Crown className="h-3.5 w-3.5" />
+                <span className="hidden sm:inline">Admin</span>
+              </Link>
+            )}
+
             <NotificationsBell variant="dark" />
 
             {user ? (

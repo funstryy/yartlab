@@ -17,16 +17,19 @@ import {
   Film,
   Plus,
   Check,
+  Trash2,
 } from "lucide-react";
 import dynamic from "next/dynamic";
 import { BASE_EXPLORE_TRACKS } from "@/lib/catalog-data";
 import { usePlayer } from "@/components/yart/global-player";
 import { useAuth } from "@/components/yart/auth-provider";
+import { isAdminHandle, isAdminUser } from "@/lib/admin";
 import {
   VIDEO_FILTERS,
   type EditedMusicVideo,
 } from "@/components/yart/music-video-editor";
 import {
+  deleteCloudComment,
   fetchAllCloudComments,
   fetchCloudPosts,
   formatRelativeTime,
@@ -592,20 +595,49 @@ export default function FeedPage() {
                 No comments yet. Be the first to react!
               </div>
             ) : (
-              currentComments.map((cm) => (
-                <div key={cm.id} className="flex items-start gap-2.5 text-xs">
-                  <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-[#241645] text-[11px] font-bold text-[#d8b4fe] uppercase">
-                    {cm.author.replace("@", "").slice(0, 1)}
-                  </span>
-                  <div className="min-w-0 flex-1">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="font-semibold text-white">{cm.author}</span>
-                      <span className="text-[10px] text-white/40">{cm.time}</span>
+              currentComments.map((cm) => {
+                const cmIsAdmin = isAdminHandle(cm.author);
+                const canDelete = isAdminUser(user) && cm.id !== "vc-1" && cm.id !== "vc-2";
+                return (
+                  <div key={cm.id} className="flex items-start gap-2.5 text-xs">
+                    <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-[#241645] text-[11px] font-bold text-[#d8b4fe] uppercase">
+                      {cm.author.replace("@", "").slice(0, 1)}
+                    </span>
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="inline-flex items-center gap-1.5 font-semibold text-white">
+                          {cm.author}
+                          {cmIsAdmin && (
+                            <span className="rounded bg-amber-500/20 border border-amber-400/40 px-1.5 py-0.2 text-[9px] font-bold uppercase text-amber-300">
+                              ADMIN
+                            </span>
+                          )}
+                        </span>
+                        <div className="flex items-center gap-1.5">
+                          <span className="text-[10px] text-white/40">{cm.time}</span>
+                          {canDelete && (
+                            <button
+                              type="button"
+                              title="Admin: delete comment"
+                              onClick={async () => {
+                                await deleteCloudComment(cm.id, current.trackId);
+                                setCommentsByTrack((prev) => ({
+                                  ...prev,
+                                  [current.trackId]: (prev[current.trackId] ?? []).filter((c) => c.id !== cm.id),
+                                }));
+                              }}
+                              className="text-rose-400/70 hover:text-rose-300 cursor-pointer"
+                            >
+                              <Trash2 className="h-3 w-3" />
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                      <p className="mt-0.5 text-white/80">{cm.text}</p>
                     </div>
-                    <p className="mt-0.5 text-white/80">{cm.text}</p>
                   </div>
-                </div>
-              ))
+                );
+              })
             )}
           </div>
 

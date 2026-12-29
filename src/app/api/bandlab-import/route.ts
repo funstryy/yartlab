@@ -146,10 +146,49 @@ async function loginToBandLab(
     } catch {
       // non-json
     }
-    const token =
-      (json.accessToken as string | undefined) ||
-      (json.access_token as string | undefined) ||
-      (json.token as string | undefined);
+
+    // BandLab returns HTTP 201 Created with { accessToken }, { key }, { token }, or a JWT in body/cookies
+    const nested = (json.data ?? json.authorization ?? json.result) as Record<string, unknown> | undefined;
+    let token =
+      (typeof json.accessToken === "string" && json.accessToken) ||
+      (typeof json.access_token === "string" && json.access_token) ||
+      (typeof json.key === "string" && json.key) ||
+      (typeof json.sessionKey === "string" && json.sessionKey) ||
+      (typeof json.token === "string" && json.token) ||
+      (typeof json.jwt === "string" && json.jwt) ||
+      (typeof nested?.accessToken === "string" && nested.accessToken) ||
+      (typeof nested?.key === "string" && nested.key) ||
+      undefined;
+
+    // Fallback: scan response body for any JWT (eyJ...)
+    if (!token && res.ok) {
+      const jwtMatch = text.match(/eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+/);
+      if (jwtMatch?.[0]) token = jwtMatch[0];
+    }
+
+    // Fallback: check Set-Cookie for refreshToken / accessToken
+    if (!token && res.ok) {
+      const setCookie = res.headers.get("set-cookie") ?? "";
+      const cookieTok =
+        setCookie.match(/(?:access_token|accessToken|bl_token)=([^;]+)/i)?.[1] ||
+        setCookie.match(/refreshToken=([^;]+)/i)?.[1];
+      if (cookieTok) {
+        const resolved = await resolveBandLabBearer(decodeURIComponent(cookieTok));
+        if (resolved) token = resolved;
+      }
+    }
+
+    // Fallback: if response has refreshToken in JSON, exchange it via OAuth!
+    if (!token && res.ok) {
+      const refreshTok =
+        (typeof json.refreshToken === "string" && json.refreshToken) ||
+        (typeof json.refresh_token === "string" && json.refresh_token);
+      if (refreshTok) {
+        const resolved = await resolveBandLabBearer(refreshTok);
+        if (resolved) token = resolved;
+      }
+    }
+
     if (res.ok && token) {
       return { accessToken: token };
     }
@@ -157,7 +196,7 @@ async function loginToBandLab(
       (json.error_description as string | undefined) ||
       (json.message as string | undefined) ||
       (json.error as string | undefined) ||
-      `BandLab login failed (${res.status})`;
+      `BandLab login returned ${res.status} (keys: ${Object.keys(json).join(", ") || "none"})`;
     return { error: errMsg };
   } catch (err) {
     return { error: err instanceof Error ? err.message : "Could not reach BandLab login server." };
