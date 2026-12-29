@@ -1,0 +1,54 @@
+@import "tailwindcss";
+@import "tw-animate-css";
+
+@theme inline {
+  --font-sans: var(--font-plus-jakarta), ui-sans-serif, -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-mono: var(--font-jetbrains-mono), ui-monospace, monospace;
+}
+
+:root {
+  --yart-black: #000000;
+  --yart-ink: #222529;
+  --yart-muted: #5d646e;
+  --yart-surface-grey: #f0f3f5;
+  --yart-white: #ffffff;
+  --yart-accent: #3b5bff;
+  --yart-accent-hover: #2947e6;
+  --yart-border: #e2e7ec;
+}
+
+@layer base {
+  html {
+    scroll-behavior: smooth;
+    background-color: #ffffff;
+    color: #222529;
+  }
+
+  body {
+    background-color: #ffffff;
+    color: #222529;
+    font-family: var(--font-sans);
+    overflow-x: hidden;
+    -webkit-font-smoothing: antialiased;
+  }
+}
+
+.bevel-hero-bottom {
+  clip-path: polygon(0 0, 100% 0, 100% calc(100% - 64px), 0 100%);
+}
+
+.bevel-grey-band {
+  clip-path: polygon(0 40px, 100% 0, 100% calc(100% - 40px), 0 100%);
+}
+
+.bevel-black-top {
+  clip-path: polygon(0 48px, 100% 0, 100% 100%, 0 100%);
+}
+
+.bevel-banner-bottom {
+  clip-path: polygon(0 0, 100% 0, 100% calc(100% - 48px), 0 100%);
+}
+
+.hero-portrait-mask {
+  clip-path: polygon(10% 0%, 100% 0%, 92% 84%, 58% 100%, 0% 88%, 4% 26%);
+}
