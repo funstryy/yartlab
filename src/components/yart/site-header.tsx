@@ -28,7 +28,6 @@ import { BrandLogo } from "@/components/yart/brand-logo";
 import { NotificationsBell } from "@/components/yart/notifications-bell";
 import { useAuth } from "@/components/yart/auth-provider";
 import { BASE_EXPLORE_TRACKS } from "@/lib/catalog-data";
-import { BUILTIN_FX_PRESETS } from "@/lib/plugins-and-presets";
 
 export function SiteHeader() {
   const pathname = usePathname();
@@ -43,19 +42,14 @@ export function SiteHeader() {
 
   const searchResults = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    if (!q) return { tracks: [], presets: [] };
+    if (!q) return { tracks: [] as typeof BASE_EXPLORE_TRACKS };
     return {
       tracks: BASE_EXPLORE_TRACKS.filter(
         (t) =>
           t.title.toLowerCase().includes(q) ||
           t.artist.toLowerCase().includes(q) ||
           t.genre.toLowerCase().includes(q),
-      ).slice(0, 4),
-      presets: BUILTIN_FX_PRESETS.filter(
-        (p) =>
-          p.name.toLowerCase().includes(q) ||
-          p.category.toLowerCase().includes(q),
-      ).slice(0, 3),
+      ).slice(0, 5),
     };
   }, [searchQuery]);
 
@@ -121,45 +115,24 @@ export function SiteHeader() {
 
             {searchFocused && searchQuery.trim().length > 0 && (
               <div className="absolute left-0 right-0 top-full mt-2 rounded-2xl border border-white/10 bg-[#121218] p-2 shadow-2xl space-y-2 z-50">
-                {searchResults.tracks.length === 0 && searchResults.presets.length === 0 ? (
-                  <div className="p-3 text-xs text-white/50">No matching tracks or presets found.</div>
+                {searchResults.tracks.length === 0 ? (
+                  <div className="p-3 text-xs text-white/50">No matching tracks found.</div>
                 ) : (
-                  <>
-                    {searchResults.tracks.length > 0 && (
-                      <div>
-                        <div className="px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wider text-white/40">
-                          Tracks
-                        </div>
-                        {searchResults.tracks.map((t) => (
-                          <Link
-                            key={t.id}
-                            href={`/studio?fork=${encodeURIComponent(t.title)}&bpm=${t.bpm}`}
-                            className="flex items-center justify-between rounded-xl px-2.5 py-1.5 text-xs hover:bg-white/10"
-                          >
-                            <span className="font-medium text-white truncate">{t.title}</span>
-                            <span className="text-[11px] text-white/50 shrink-0 ml-2">{t.artist}</span>
-                          </Link>
-                        ))}
-                      </div>
-                    )}
-                    {searchResults.presets.length > 0 && (
-                      <div>
-                        <div className="px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wider text-white/40">
-                          FX Presets
-                        </div>
-                        {searchResults.presets.map((p) => (
-                          <Link
-                            key={p.id}
-                            href={`/studio?preset=${encodeURIComponent(p.id)}`}
-                            className="flex items-center justify-between rounded-xl px-2.5 py-1.5 text-xs hover:bg-white/10"
-                          >
-                            <span className="font-medium text-white truncate">{p.name}</span>
-                            <span className="text-[11px] text-[#a855f7] shrink-0 ml-2">Open in Studio</span>
-                          </Link>
-                        ))}
-                      </div>
-                    )}
-                  </>
+                  <div>
+                    <div className="px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wider text-white/40">
+                      Tracks
+                    </div>
+                    {searchResults.tracks.map((t) => (
+                      <Link
+                        key={t.id}
+                        href={`/studio?fork=${encodeURIComponent(t.title)}&bpm=${t.bpm}`}
+                        className="flex items-center justify-between rounded-xl px-2.5 py-1.5 text-xs hover:bg-white/10"
+                      >
+                        <span className="font-medium text-white truncate">{t.title}</span>
+                        <span className="text-[11px] text-white/50 shrink-0 ml-2">{t.artist}</span>
+                      </Link>
+                    ))}
+                  </div>
                 )}
               </div>
             )}

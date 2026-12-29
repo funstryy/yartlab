@@ -73,8 +73,8 @@ import {
   type FxPluginDef,
   type FxPreset,
 } from "@/lib/plugins-and-presets";
+import dynamic from "next/dynamic";
 import { BrandLogo } from "@/components/yart/brand-logo";
-import { InviteCollaboratorsModal } from "@/components/yart/invite-collaborators-modal";
 import { NotificationsBell } from "@/components/yart/notifications-bell";
 import { useAuth } from "@/components/yart/auth-provider";
 import {
@@ -86,10 +86,27 @@ import {
 } from "@/components/yart/real-waveform";
 import { FxPedalboard } from "@/components/yart/studio/fx-pedalboard";
 import { AutoPitchPanel } from "@/components/yart/studio/autopitch-panel";
-import { SamplerPanel } from "@/components/yart/studio/sampler-panel";
-import { TunerPanel } from "@/components/yart/studio/tuner-panel";
-import { PluginImporterPanel } from "@/components/yart/studio/plugin-importer-modal";
-import { BandLabImportModal } from "@/components/yart/studio/bandlab-import-modal";
+
+const InviteCollaboratorsModal = dynamic(
+  () => import("@/components/yart/invite-collaborators-modal").then((m) => m.InviteCollaboratorsModal),
+  { ssr: false },
+);
+const SamplerPanel = dynamic(
+  () => import("@/components/yart/studio/sampler-panel").then((m) => m.SamplerPanel),
+  { ssr: false },
+);
+const TunerPanel = dynamic(
+  () => import("@/components/yart/studio/tuner-panel").then((m) => m.TunerPanel),
+  { ssr: false },
+);
+const PluginImporterPanel = dynamic(
+  () => import("@/components/yart/studio/plugin-importer-modal").then((m) => m.PluginImporterPanel),
+  { ssr: false },
+);
+const BandLabImportModal = dynamic(
+  () => import("@/components/yart/studio/bandlab-import-modal").then((m) => m.BandLabImportModal),
+  { ssr: false },
+);
 import {
   blobToDataUrl,
   mergeTrackDelta,

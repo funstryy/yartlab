@@ -46,6 +46,8 @@ export function computeDrumClipPeaks(
  * Computes realistic PCM peak envelope for a musical groove (matching startGroovePreview)
  * with optional mastering compression lift when mastered = true.
  */
+const groovePeakCache = new Map<string, Float32Array>();
+
 export function computeGroovePeaks(
   seed: number,
   bars = 2,
@@ -53,6 +55,10 @@ export function computeGroovePeaks(
   mastered = false,
   makeupBoost = 1.0,
 ): Float32Array {
+  const cacheKey = `${seed}:${bars}:${bins}:${mastered ? 1 : 0}:${makeupBoost}`;
+  const cached = groovePeakCache.get(cacheKey);
+  if (cached) return cached;
+
   const peaks = new Float32Array(bins);
   const totalSteps = bars * 16;
   const binsPerStep = bins / totalSteps;
@@ -85,6 +91,8 @@ export function computeGroovePeaks(
       if (amp > peaks[start + k]) peaks[start + k] = amp;
     }
   }
+  if (groovePeakCache.size > 120) groovePeakCache.clear();
+  groovePeakCache.set(cacheKey, peaks);
   return peaks;
 }
 

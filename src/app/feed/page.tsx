@@ -18,14 +18,19 @@ import {
   Plus,
   Check,
 } from "lucide-react";
+import dynamic from "next/dynamic";
 import { BASE_EXPLORE_TRACKS } from "@/lib/catalog-data";
 import { usePlayer } from "@/components/yart/global-player";
 import { useAuth } from "@/components/yart/auth-provider";
 import {
-  MusicVideoEditor,
   VIDEO_FILTERS,
   type EditedMusicVideo,
 } from "@/components/yart/music-video-editor";
+
+const MusicVideoEditor = dynamic(
+  () => import("@/components/yart/music-video-editor").then((m) => m.MusicVideoEditor),
+  { ssr: false },
+);
 
 type FeedMode = "foryou" | "following" | "videos";
 
