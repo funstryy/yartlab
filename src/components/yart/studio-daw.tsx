@@ -898,7 +898,8 @@ export function StudioDaw() {
           yartAudio.triggerSamplerPad((stepInBar / 4) % 8, { gain: effVol, fxChain: track.fxChain });
         } else if (track.kind === "audio") {
           const decoded = audioBuffersRef.current[track.id];
-          if (decoded && stepInBar === 0 && currentBar === activeClip.startBar) {
+          const clipStartStep = Math.round(activeClip.startBar * 16);
+          if (decoded && step === clipStartStep) {
             yartAudio.playAudioBufferClip(decoded, effVol, track.pan, track.fxChain, 0, (60 / bpm) * 4 * activeClip.lengthBars);
           } else if (!decoded && stepInBar % 4 === 0) {
             yartAudio.triggerInstrumentNote(
@@ -922,12 +923,12 @@ export function StudioDaw() {
     return () => window.clearInterval(timer);
   }, [isPlaying, bpm, getTrackVoice]);
 
-  // Smooth 60fps playhead interpolation
+  // Smooth 60fps playhead interpolation (yields to exact wall-clock recording sync while recording)
   useEffect(() => {
     let rafId = 0;
 
     const frame = (now: number) => {
-      if (isPlaying) {
+      if (isPlaying && !localRecordingTrackIdRef.current) {
         const stepMs = (60 / bpm / 4) * 1000;
         const frac = Math.min(0.99, Math.max(0, (now - lastStepTimestampRef.current) / stepMs));
         const maxSteps = (loopEnabledRef.current ? loopBarsRef.current : TOTAL_BARS) * 16;
@@ -951,6 +952,9 @@ export function StudioDaw() {
   }, []);
 
   const handleStop = () => {
+    if (isRecording) {
+      stopActiveLocalRecording();
+    }
     setIsPlaying(false);
     stepRef.current = 0;
     setPlayheadStep(0);
@@ -1279,7 +1283,9 @@ export function StudioDaw() {
     }
 
     const recId = nextId("trk-mic");
-    const startBar = Math.min(TOTAL_BARS - 1, Math.floor(playheadStep / 16));
+    const secPerBar = (60 / bpm) * 4;
+    const msPerBar = secPerBar * 1000;
+    const startBar = Number(Math.max(0, Math.min(TOTAL_BARS - 0.25, smoothStep / 16)).toFixed(3));
     const liveTrack: DawTrack = {
       id: recId,
       name: `${activeDisplayName}'s Vocal Take`,
@@ -1298,8 +1304,8 @@ export function StudioDaw() {
       isLiveRecording: true,
       recordingBy: activeHandle,
       livePeaks: [],
-      liveProgressBars: 0.2,
-      clips: [{ id: nextId("clip-rec"), name: `Vocal Take (${activeHandle})`, startBar, lengthBars: 0.25 }],
+      liveProgressBars: 0.05,
+      clips: [{ id: nextId("clip-rec"), name: `Vocal Take (${activeHandle})`, startBar, lengthBars: 0.05 }],
     };
 
     localRecordingTrackIdRef.current = recId;
@@ -1319,13 +1325,20 @@ export function StudioDaw() {
     let tickCount = 0;
 
     const startSimulatedPeakStream = () => {
+      const recStartWall = performance.now();
       setIsRecording(true);
       setIsPlaying(true);
       flashBanner("Recording live — collaborators see your waveform draw silently in real time");
       localRecTimerRef.current = window.setInterval(() => {
         tickCount += 1;
         livePeaksBuf.push(sampleVocalPhrasePeak(tickCount));
-        const progBars = Math.min(TOTAL_BARS - startBar, Math.max(0.25, tickCount * 0.08));
+        const progBars = Number(
+          Math.min(TOTAL_BARS - startBar, Math.max(0.05, (performance.now() - recStartWall) / msPerBar)).toFixed(3),
+        );
+        const exactStep = (startBar + progBars) * 16;
+        stepRef.current = Math.floor(exactStep);
+        setPlayheadStep(Math.floor(exactStep));
+        setSmoothStep(exactStep);
         setTracks((prev) =>
           prev.map((t) =>
             t.id === recId
@@ -1348,7 +1361,7 @@ export function StudioDaw() {
           authorHandle: activeHandle,
           sentAt: nowMs(),
         });
-      }, 90);
+      }, 60);
     };
 
     if (typeof navigator === "undefined" || !navigator.mediaDevices?.getUserMedia) {
@@ -1373,6 +1386,7 @@ export function StudioDaw() {
       const chunks: BlobPart[] = [];
       const recorder = new MediaRecorder(stream);
       mediaRecorderRef.current = recorder;
+      let recStartWall = performance.now();
       recorder.ondataavailable = (ev) => {
         if (ev.data.size > 0) chunks.push(ev.data);
       };
@@ -1381,12 +1395,14 @@ export function StudioDaw() {
           window.clearInterval(localRecTimerRef.current);
           localRecTimerRef.current = null;
         }
+        const elapsedBars = Math.max(0.1, (performance.now() - recStartWall) / msPerBar);
         stream.getTracks().forEach((t) => t.stop());
         localRecStreamRef.current = null;
         const blob = new Blob(chunks, { type: "audio/webm" });
         const url = URL.createObjectURL(blob);
         let finalPeaks = livePeaksBuf.length > 0 ? livePeaksBuf : [0.2, 0.5, 0.4];
         let audioDataUrl: string | undefined;
+        let exactBars = elapsedBars;
 
         if (blob.size > 0 && blob.size < 3_500_000) {
           try {
@@ -1400,14 +1416,16 @@ export function StudioDaw() {
             const arrBuf = await blob.arrayBuffer();
             const decoded = await ctx.decodeAudioData(arrBuf);
             audioBuffersRef.current[recId] = decoded;
-            const peaks = extractAudioBufferPeaks(decoded, 280);
+            // Exact clip length from real decoded audio duration so visual waveform matches playback 1-to-1!
+            exactBars = decoded.duration / secPerBar;
+            const peaks = extractAudioBufferPeaks(decoded, 1024);
             finalPeaks = Array.from(peaks);
             setAudioPeaksByTrack((prev) => ({ ...prev, [recId]: peaks }));
           } catch {
             setAudioPeaksByTrack((prev) => ({ ...prev, [recId]: new Float32Array(finalPeaks) }));
           }
         }
-        const finalBars = Math.max(1, Math.min(TOTAL_BARS - startBar, Math.ceil(tickCount * 0.08)));
+        const finalBars = Number(Math.max(0.1, Math.min(TOTAL_BARS - startBar, exactBars)).toFixed(3));
         setTracks((prev) =>
           prev.map((t) =>
             t.id === recId
@@ -1439,7 +1457,8 @@ export function StudioDaw() {
         flashBanner("Mic take auto-saved & synced to collaborators!");
       };
 
-      recorder.start(250);
+      recStartWall = performance.now();
+      recorder.start(200);
       setIsRecording(true);
       setIsPlaying(true);
       flashBanner("Recording mic live — collaborators see your waveform in real time (silent to them)");
@@ -1458,7 +1477,13 @@ export function StudioDaw() {
           amp = Math.min(0.98, Math.max(0.06, rms * 3.8));
         }
         livePeaksBuf.push(amp);
-        const progBars = Math.min(TOTAL_BARS - startBar, Math.max(0.25, tickCount * 0.08));
+        const progBars = Number(
+          Math.min(TOTAL_BARS - startBar, Math.max(0.05, (performance.now() - recStartWall) / msPerBar)).toFixed(3),
+        );
+        const exactStep = (startBar + progBars) * 16;
+        stepRef.current = Math.floor(exactStep);
+        setPlayheadStep(Math.floor(exactStep));
+        setSmoothStep(exactStep);
         setTracks((prev) =>
           prev.map((t) =>
             t.id === recId
@@ -1481,7 +1506,7 @@ export function StudioDaw() {
           authorHandle: activeHandle,
           sentAt: nowMs(),
         });
-      }, 85);
+      }, 60);
     } catch {
       startSimulatedPeakStream();
     }
@@ -1492,12 +1517,16 @@ export function StudioDaw() {
     if (!file) return;
     const trackId = nextId("trk-imp");
     const ctx = yartAudio.ensureContext();
+    let importedBars = 4;
     if (ctx) {
       try {
         const arrBuf = await file.arrayBuffer();
         const decoded = await ctx.decodeAudioData(arrBuf);
         audioBuffersRef.current[trackId] = decoded;
-        const peaks = extractAudioBufferPeaks(decoded, 320);
+        importedBars = Number(
+          Math.max(0.25, Math.min(TOTAL_BARS, decoded.duration / ((60 / bpm) * 4))).toFixed(3),
+        );
+        const peaks = extractAudioBufferPeaks(decoded, 1024);
         setAudioPeaksByTrack((prev) => ({ ...prev, [trackId]: peaks }));
       } catch {
         // fallback handled cleanly
@@ -1518,7 +1547,7 @@ export function StudioDaw() {
       addedBy: activeHandle,
       lastEditedBy: activeHandle,
       updatedAtMs: nowMs(),
-      clips: [{ id: nextId("clip-imp"), name: cleanName, startBar: 0, lengthBars: 4 }],
+      clips: [{ id: nextId("clip-imp"), name: cleanName, startBar: 0, lengthBars: importedBars }],
     };
     setTracks((prev) => [...prev, importedTrack]);
     setSelectedTrackId(trackId);
@@ -1839,12 +1868,19 @@ export function StudioDaw() {
     flashBanner("Deleted clip");
   };
 
+  const handlePlayPause = () => {
+    if (isRecording) {
+      stopActiveLocalRecording();
+      setIsPlaying(false);
+      return;
+    }
+    yartAudio.ensureContext();
+    setIsPlaying((p) => !p);
+  };
+
   useEffect(() => {
     dawActionsRef.current = {
-      togglePlay: () => {
-        yartAudio.ensureContext();
-        setIsPlaying((p) => !p);
-      },
+      togglePlay: handlePlayPause,
       rewind: handleStop,
       toggleRecord: handleToggleRecord,
       splitAtPlayhead: splitSelectedClip,
@@ -2184,7 +2220,7 @@ export function StudioDaw() {
             </button>
             <button
               type="button"
-              onClick={() => setIsPlaying((p) => !p)}
+              onClick={handlePlayPause}
               className={`flex h-7 w-8 items-center justify-center rounded transition cursor-pointer ${
                 isPlaying
                   ? "bg-gradient-to-r from-[#7c3aed] to-[#a855f7] text-white shadow-[0_0_12px_rgba(168,85,247,0.5)]"
