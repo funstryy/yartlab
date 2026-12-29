@@ -89,3 +89,127 @@ create policy "Owners can manage their own projects"
 create policy "Authenticated users can read collab projects"
   on public.projects for select
   using (auth.role() = 'authenticated');
+
+-- ============================================================
+-- Collab Redesign: Members, Username Invites & Notifications
+-- ============================================================
+
+-- Index for fast username / handle search
+create index if not exists profiles_handle_lower_idx
+  on public.profiles (lower(handle));
+
+-- Project collaborators (owner, editor, viewer)
+create table if not exists public.project_members (
+  project_id uuid not null references public.projects (id) on delete cascade,
+  user_id uuid not null references auth.users (id) on delete cascade,
+  role text not null default 'editor' check (role in ('owner', 'editor', 'viewer')),
+  joined_at timestamptz not null default now(),
+  primary key (project_id, user_id)
+);
+
+alter table public.project_members enable row level security;
+
+create policy "Members can view project membership"
+  on public.project_members for select
+  using (
+    auth.uid() = user_id
+    or exists (
+      select 1 from public.projects p
+      where p.id = project_members.project_id and p.owner_id = auth.uid()
+    )
+    or exists (
+      select 1 from public.project_members pm
+      where pm.project_id = project_members.project_id and pm.user_id = auth.uid()
+    )
+  );
+
+create policy "Project owners can manage members"
+  on public.project_members for all
+  using (
+    exists (
+      select 1 from public.projects p
+      where p.id = project_members.project_id and p.owner_id = auth.uid()
+    )
+  )
+  with check (
+    exists (
+      select 1 from public.projects p
+      where p.id = project_members.project_id and p.owner_id = auth.uid()
+    )
+  );
+
+-- Allow invited editors to update shared projects
+create policy "Project editors can update shared projects"
+  on public.projects for update
+  using (
+    exists (
+      select 1 from public.project_members pm
+      where pm.project_id = projects.id
+        and pm.user_id = auth.uid()
+        and pm.role in ('owner', 'editor')
+    )
+  );
+
+-- Invites by username
+create table if not exists public.invites (
+  id uuid primary key default gen_random_uuid(),
+  project_id uuid not null references public.projects (id) on delete cascade,
+  from_user uuid not null references auth.users (id) on delete cascade,
+  to_user uuid not null references auth.users (id) on delete cascade,
+  role text not null default 'editor' check (role in ('editor', 'viewer')),
+  status text not null default 'pending' check (status in ('pending', 'accepted', 'declined')),
+  created_at timestamptz not null default now(),
+  responded_at timestamptz,
+  unique (project_id, to_user)
+);
+
+alter table public.invites enable row level security;
+
+create policy "Users can view invites they sent or received"
+  on public.invites for select
+  using (auth.uid() = from_user or auth.uid() = to_user);
+
+create policy "Project owners can send invites"
+  on public.invites for insert
+  with check (
+    auth.uid() = from_user
+    and exists (
+      select 1 from public.projects p
+      where p.id = invites.project_id and p.owner_id = auth.uid()
+    )
+  );
+
+create policy "Invitees can respond to their invites"
+  on public.invites for update
+  using (auth.uid() = to_user)
+  with check (auth.uid() = to_user);
+
+-- Notifications (live-updated via Supabase Realtime)
+create table if not exists public.notifications (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null references auth.users (id) on delete cascade,
+  type text not null,
+  payload jsonb not null default '{}'::jsonb,
+  read_at timestamptz,
+  created_at timestamptz not null default now()
+);
+
+alter table public.notifications enable row level security;
+
+create policy "Users can view their own notifications"
+  on public.notifications for select
+  using (auth.uid() = user_id);
+
+create policy "Users can mark their own notifications read"
+  on public.notifications for update
+  using (auth.uid() = user_id)
+  with check (auth.uid() = user_id);
+
+create policy "Authenticated users can send notifications"
+  on public.notifications for insert
+  with check (auth.role() = 'authenticated');
+
+-- Enable Realtime on notifications & invites
+alter publication supabase_realtime add table public.notifications;
+alter publication supabase_realtime add table public.invites;
+

@@ -57,11 +57,11 @@
 ## Next up: Collab redesign (invite by username)
 - **Invite flow:** replace the current collab drawer with a BandLab-style Invite Collaborators dialog from the project. The owner searches by username (or picks from followers), chooses a role (editor or viewer), and sends the invite.
 - **Notifications:** add a notifications bell in the top bar. Invitees get an in-app notification ("X invited you to <project>") with Accept and Decline. Accepting adds the project to their Projects page and opens it in the Studio. Optional email notice later.
-- **Backend (Supabase):**
-  - Tables: `project_members` (project_id, user_id, role) and `invites` (project_id, from_user, to_user, status).
-  - A `notifications` table with a Realtime subscription so the bell updates live.
-  - RLS so only members can read or write a project.
-  - Usernames must be unique and searchable (extend `profiles`).
+- **Backend (Supabase):** *(schema added in `supabase/schema.sql` — run it in Supabase SQL Editor)*
+  - ~~Tables: `project_members` (project_id, user_id, role) and `invites` (project_id, from_user, to_user, status).~~
+  - ~~A `notifications` table with a Realtime subscription so the bell updates live.~~
+  - ~~RLS so only members can read or write a project.~~
+  - ~~Usernames must be unique and searchable (extend `profiles`).~~
   - Projects must move off localStorage into Supabase first. This is a prerequisite.
 - **In-Studio collab UI:** keep it minimal. It has collaborator avatars in the top bar, a live cursor and a track-colour marker per collaborator, a revision history, and the existing silent live-recording and auto-save sync.
 - **Look and feel:** match BandLab's collaborator and invite dialogs and wording where it isn't proprietary. Remove the current drawer's clutter (rooms, join codes).
