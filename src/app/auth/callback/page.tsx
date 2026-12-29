@@ -12,9 +12,16 @@ export default function AuthCallbackPage() {
   useEffect(() => {
     const sb = getSupabaseClient();
     if (!sb) {
-      router.replace("/library");
+      router.replace("/auth/verified");
       return;
     }
+
+    let done = false;
+    const goVerified = () => {
+      if (done) return;
+      done = true;
+      router.replace("/auth/verified");
+    };
 
     const params = new URLSearchParams(window.location.search);
     const code = params.get("code");
@@ -25,25 +32,54 @@ export default function AuthCallbackPage() {
       return () => window.cancelAnimationFrame(raf);
     }
 
-    if (code) {
-      void sb.auth.exchangeCodeForSession(code).then(({ error: exErr }) => {
-        if (exErr) {
-          setError(exErr.message);
-        } else {
-          router.replace("/auth/verified");
-        }
-      });
-      return;
-    }
+    // Listen in case Supabase's detectSessionInUrl completes the PKCE exchange in the background
+    const { data: sub } = sb.auth.onAuthStateChange((_event, session) => {
+      if (session) goVerified();
+    });
 
-    // Implicit/hash token or already signed in
-    void sb.auth.getSession().then(({ data }) => {
-      if (data.session) {
-        router.replace("/auth/verified");
-      } else {
+    const finishAuth = async () => {
+      // 1) Check if detectSessionInUrl already exchanged ?code= and created the session
+      const { data: existing } = await sb.auth.getSession();
+      if (existing.session) {
+        goVerified();
+        return;
+      }
+
+      // 2) If ?code= is present and no session yet, exchange it once
+      if (code) {
+        const { data: exchanged, error: exErr } = await sb.auth.exchangeCodeForSession(code);
+        if (!exErr && exchanged.session) {
+          goVerified();
+          return;
+        }
+        // Re-check session in case detectSessionInUrl won the race and consumed the PKCE verifier
+        const { data: afterRace } = await sb.auth.getSession();
+        if (afterRace.session) {
+          goVerified();
+          return;
+        }
+        if (exErr && !done) {
+          setError(exErr.message);
+          return;
+        }
+      }
+
+      // 3) Brief wait for hash/implicit token or in-flight detectSessionInUrl
+      await new Promise((r) => setTimeout(r, 600));
+      const { data: finalCheck } = await sb.auth.getSession();
+      if (finalCheck.session) {
+        goVerified();
+      } else if (!done) {
         router.replace("/login");
       }
-    });
+    };
+
+    void finishAuth();
+
+    return () => {
+      done = true;
+      sub.subscription.unsubscribe();
+    };
   }, [router]);
 
   return (
