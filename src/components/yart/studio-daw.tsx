@@ -218,7 +218,51 @@ export function StudioDaw() {
   const [snapToGrid, setSnapToGrid] = useState(false);
   const barWidth = Math.round(140 * zoomLevel);
   const rulerRef = useRef<HTMLDivElement | null>(null);
+  const workspaceRef = useRef<HTMLDivElement | null>(null);
+  const zoomLevelRef = useRef(zoomLevel);
   const isScrubbingRef = useRef(false);
+
+  useEffect(() => {
+    zoomLevelRef.current = zoomLevel;
+  }, [zoomLevel]);
+
+  // Native non-passive trackpad pinch-to-zoom: zooms the DAW timeline around the cursor instead of browser-zooming the page
+  useEffect(() => {
+    const el = workspaceRef.current;
+    if (!el) return;
+
+    const onWheel = (e: WheelEvent) => {
+      if (!e.ctrlKey && !e.metaKey) return;
+      e.preventDefault();
+      const prevZoom = zoomLevelRef.current;
+      const factor = Math.exp(-e.deltaY * 0.008);
+      const nextZoom = Math.max(0.25, Math.min(6, Number((prevZoom * factor).toFixed(3))));
+      if (nextZoom === prevZoom) return;
+
+      const rect = el.getBoundingClientRect();
+      const cursorInTimeline = Math.max(0, e.clientX - rect.left + el.scrollLeft - 248);
+      const ratio = nextZoom / prevZoom;
+      zoomLevelRef.current = nextZoom;
+      setZoomLevel(nextZoom);
+
+      window.requestAnimationFrame(() => {
+        el.scrollLeft = Math.max(0, cursorInTimeline * ratio - (e.clientX - rect.left - 248));
+      });
+    };
+
+    const preventGesture = (e: Event) => {
+      e.preventDefault();
+    };
+
+    el.addEventListener("wheel", onWheel, { passive: false });
+    el.addEventListener("gesturestart", preventGesture, { passive: false });
+    el.addEventListener("gesturechange", preventGesture, { passive: false });
+    return () => {
+      el.removeEventListener("wheel", onWheel);
+      el.removeEventListener("gesturestart", preventGesture);
+      el.removeEventListener("gesturechange", preventGesture);
+    };
+  }, []);
 
   const [editorOpen, setEditorOpen] = useState(true);
   const [editorTab, setEditorTab] = useState<EditorTab>("fx");
@@ -1912,9 +1956,11 @@ export function StudioDaw() {
       {/* MAIN ARRANGEMENT WORKSPACE — PURPLE-BLACK OMBRE */}
       <div className="flex flex-1 min-h-0 overflow-hidden">
         <div
+          ref={workspaceRef}
           className="flex-1 overflow-auto relative"
           style={{
             background: "linear-gradient(180deg, #08050e 0%, #120926 52%, #1a0d36 100%)",
+            touchAction: "pan-x pan-y",
           }}
         >
           <div style={{ minWidth: 248 + TOTAL_BARS * barWidth }}>
@@ -2215,18 +2261,26 @@ export function StudioDaw() {
                           >
                             S
                           </button>
-                          {tracks.length > 1 && !track.isLiveRecording && (
+                          {!track.isLiveRecording && (
                             <button
                               type="button"
                               onClick={(e) => {
                                 e.stopPropagation();
-                                setTracks((prev) => prev.filter((t) => t.id !== track.id));
+                                setTracks((prev) => {
+                                  const next = prev.filter((t) => t.id !== track.id);
+                                  if (selectedTrackId === track.id) {
+                                    setSelectedTrackId(next[0]?.id ?? "");
+                                  }
+                                  return next;
+                                });
                                 broadcastTrackDelete(track.id);
+                                flashBanner(`Deleted track "${track.name}"`);
                               }}
-                              aria-label={`Remove ${track.name}`}
-                              className="text-[#7865a3] hover:text-rose-400 cursor-pointer ml-0.5"
+                              title={`Delete ${track.name}`}
+                              aria-label={`Delete ${track.name}`}
+                              className="flex h-5 w-5 items-center justify-center rounded text-[#9b89c4] hover:bg-rose-500/20 hover:text-rose-400 cursor-pointer ml-0.5"
                             >
-                              <X className="h-3 w-3" />
+                              <Trash2 className="h-3.5 w-3.5" />
                             </button>
                           )}
                         </div>
