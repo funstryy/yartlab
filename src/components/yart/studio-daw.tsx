@@ -3308,6 +3308,11 @@ export function StudioDaw() {
                 userPlugins={userPlugins}
                 userPresets={userPresets}
                 onChangeChain={(nextChain, presetName) => {
+                  tracksRef.current = tracksRef.current.map((t) =>
+                    t.id === selectedTrack.id
+                      ? { ...t, fxChain: nextChain, activePresetName: presetName ?? t.activePresetName }
+                      : t,
+                  );
                   updateTrack(selectedTrack.id, (t) => ({
                     ...t,
                     fxChain: nextChain,
@@ -3335,6 +3340,9 @@ export function StudioDaw() {
                 voiceCleaner={Boolean(selectedTrack.voiceCleaner)}
                 fxChain={selectedTrack.fxChain}
                 onChange={(nextAp) => {
+                  tracksRef.current = tracksRef.current.map((t) =>
+                    t.id === selectedTrack.id ? { ...t, autoPitch: nextAp } : t,
+                  );
                   updateTrack(selectedTrack.id, (t) => ({ ...t, autoPitch: nextAp }));
                   if (isPlaying && selectedTrack.kind === "audio") {
                     yartAudio.stopAllAudioClips();
@@ -3344,7 +3352,10 @@ export function StudioDaw() {
                 onToggleVoiceCleaner={(val) => updateTrack(selectedTrack.id, (t) => ({ ...t, voiceCleaner: val }))}
                 onAudition={() => {
                   const decoded = audioBuffersRef.current[selectedTrack.id];
-                  const activeSettings = selectedTrack.autoPitch ?? DEFAULT_AUTOPITCH;
+                  const activeSettings =
+                    tracksRef.current.find((t) => t.id === selectedTrack.id)?.autoPitch ??
+                    selectedTrack.autoPitch ??
+                    DEFAULT_AUTOPITCH;
                   if (decoded) {
                     yartAudio.stopAllAudioClips();
                     yartAudio.playAudioBufferClip(

@@ -80,11 +80,11 @@ export function AutoPitchPanel({
   onToggleVoiceCleaner,
   onAudition,
 }: AutoPitchPanelProps) {
-  const [category, setCategory] = React.useState<AutoPitchCategory>("Essentials");
-  const [selectedEffect, setSelectedEffect] = React.useState<string>(settings.mode);
+  const [category, setCategory] = React.useState<AutoPitchCategory>(settings.category ?? "Essentials");
   const [monitoring, setMonitoring] = React.useState(false);
   const dialDrag = useRef<{ y: number; v: number } | null>(null);
 
+  const selectedEffect = settings.effectName ?? settings.mode;
   const visibleEffects = AUTOPITCH_EFFECTS.filter((fx) => fx.category === category);
   const angle = -135 + (settings.strength / 100) * 270;
   const ticks = Array.from({ length: 33 }, (_, i) => -135 + (i / 32) * 270);
@@ -145,7 +145,14 @@ export function AutoPitchPanel({
             />
           </button>
 
-          <span className="text-sm font-semibold text-white tracking-tight">AutoPitch</span>
+          <div className="flex items-center gap-2">
+            <span className="text-sm font-semibold text-white tracking-tight">AutoPitch</span>
+            {settings.enabled && (
+              <span className="rounded-full bg-[#a855f7]/20 border border-[#a855f7]/40 px-2 py-0.5 text-[10px] font-semibold text-[#d8b4fe]">
+                ON · {selectedEffect}
+              </span>
+            )}
+          </div>
 
           <div className="flex items-center gap-1.5">
             <button
@@ -179,7 +186,21 @@ export function AutoPitchPanel({
               <span className="text-[11px] font-medium text-[#9b89c4]">Category</span>
               <select
                 value={category}
-                onChange={(e) => setCategory(e.target.value as AutoPitchCategory)}
+                onChange={(e) => {
+                  const nextCat = e.target.value as AutoPitchCategory;
+                  setCategory(nextCat);
+                  const firstInCat = AUTOPITCH_EFFECTS.find((fx) => fx.category === nextCat);
+                  if (firstInCat) {
+                    onChange({
+                      ...settings,
+                      enabled: true,
+                      category: nextCat,
+                      effectName: firstInCat.name,
+                      mode: firstInCat.mode,
+                      strength: firstInCat.defaultStrength,
+                    });
+                  }
+                }}
                 aria-label="AutoPitch Category"
                 className="rounded-lg border border-[#322059] bg-[#170e2b] px-2.5 py-1 text-xs font-medium text-white focus:border-[#a855f7] focus:outline-none"
               >
@@ -192,14 +213,20 @@ export function AutoPitchPanel({
             </div>
             <div className="grid grid-cols-3 gap-1.5">
               {visibleEffects.map((m) => {
-                const active = selectedEffect === m.name;
+                const active = settings.enabled && selectedEffect === m.name;
                 return (
                   <button
                     key={m.name}
                     type="button"
                     onClick={() => {
-                      setSelectedEffect(m.name);
-                      onChange({ ...settings, enabled: true, mode: m.mode, strength: m.defaultStrength });
+                      onChange({
+                        ...settings,
+                        enabled: true,
+                        category: m.category,
+                        effectName: m.name,
+                        mode: m.mode,
+                        strength: m.defaultStrength,
+                      });
                     }}
                     className={`rounded-lg border px-2 py-2 text-center transition cursor-pointer ${
                       active

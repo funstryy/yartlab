@@ -79,6 +79,8 @@ export interface AutoPitchSettings {
   mode: "Classic" | "Duet" | "Robot" | "Big Harmony" | "Modern Rap";
   key: string;
   scale: "Major" | "Minor" | "Chromatic";
+  effectName?: string;
+  category?: "Essentials" | "Hip Hop" | "Hyperpop" | "Sci-Fi";
 }
 
 export interface VirtualInstrumentPatch {
@@ -107,6 +109,8 @@ export const DEFAULT_AUTOPITCH: AutoPitchSettings = {
   mode: "Classic",
   key: "C",
   scale: "Minor",
+  effectName: "Classic",
+  category: "Essentials",
 };
 
 export const VIRTUAL_INSTRUMENTS: VirtualInstrumentPatch[] = [

@@ -1621,7 +1621,8 @@ class YartAudioEngine {
     extraSemitones = 0,
   ): AudioBuffer {
     const strength = Math.max(0, Math.min(100, Math.round(settings.strength ?? 65)));
-    const cacheKey = `${settings.key}:${settings.scale}:${settings.mode}:${strength}:${extraSemitones}`;
+    const effectKey = settings.effectName ?? settings.mode;
+    const cacheKey = `${settings.key}:${settings.scale}:${settings.mode}:${effectKey}:${strength}:${extraSemitones}`;
     let perBuf = this.autoPitchCache.get(buffer);
     if (!perBuf) {
       perBuf = new Map<string, AudioBuffer>();
@@ -1655,42 +1656,61 @@ class YartAudioEngine {
       hann[i] = 0.5 * (1 - Math.cos((2 * Math.PI * i) / (frameSize - 1)));
     }
 
+    const hardLock =
+      settings.mode === "Robot" ||
+      settings.mode === "Modern Rap" ||
+      effectKey === "Trap Snap" ||
+      effectKey === "Atlanta Glass" ||
+      effectKey === "Glitch Candy" ||
+      effectKey === "Android" ||
+      effectKey === "Synth Mind" ||
+      effectKey === "Pixel Hook";
     const strengthFactor = settings.mode === "Robot" ? 1 : strength / 100;
-    const minLag = Math.max(24, Math.floor(sr / 820));
+    const minLag = Math.max(24, Math.floor(sr / 850));
     const maxLag = Math.min(Math.floor(frameSize / 2) - 2, Math.floor(sr / 75));
 
     // Analyze pitch track on mono channel 0 once for phase-coherent stereo correction
     const refData = buffer.getChannelData(0);
     const numFrames = Math.max(1, Math.floor((len - frameSize) / hop) + 1);
     const ratios = new Float32Array(numFrames);
-    let prevRatio = 1.0;
+    let prevRatio = extraSemitones !== 0 ? Math.pow(2, extraSemitones / 12) : 1.0;
 
     for (let f = 0; f < numFrames; f++) {
       const start = f * hop;
+      // Remove DC offset and compute sensitive RMS (works on quiet laptop mics down to 0.0025)
+      let mean = 0;
+      for (let i = 0; i < frameSize; i += 2) mean += refData[start + i];
+      mean /= frameSize / 2;
+
       let energy = 0;
       for (let i = 0; i < frameSize; i += 2) {
-        const s = refData[start + i];
+        const s = refData[start + i] - mean;
         energy += s * s;
       }
       const rms = Math.sqrt(energy / (frameSize / 2));
-      let ratio = 1.0;
+      let ratio = extraSemitones !== 0 ? Math.max(0.5, Math.min(2.0, Math.pow(2, extraSemitones / 12))) : 1.0;
 
-      if (rms > 0.015) {
-        // Fast normalized autocorrelation pitch estimate
+      if (rms > 0.0025 && strengthFactor > 0.01) {
+        // Properly normalized autocorrelation: corr / sqrt(e0 * eLag)
         let bestLag = -1;
         let bestCorr = 0;
-        let zeroLag = 0;
+        let e0 = 0;
         for (let i = 0; i < frameSize / 2; i += 2) {
-          const s = refData[start + i];
-          zeroLag += s * s;
+          const s = refData[start + i] - mean;
+          e0 += s * s;
         }
-        if (zeroLag > 1e-6) {
+        if (e0 > 1e-7) {
           for (let lag = minLag; lag <= maxLag; lag += 2) {
             let corr = 0;
+            let eLag = 0;
             for (let i = 0; i < frameSize / 2; i += 2) {
-              corr += refData[start + i] * refData[start + i + lag];
+              const a = refData[start + i] - mean;
+              const b = refData[start + i + lag] - mean;
+              corr += a * b;
+              eLag += b * b;
             }
-            const norm = corr / zeroLag;
+            const denom = Math.sqrt(e0 * eLag);
+            const norm = denom > 1e-7 ? corr / denom : 0;
             if (norm > bestCorr) {
               bestCorr = norm;
               bestLag = lag;
@@ -1698,12 +1718,12 @@ class YartAudioEngine {
           }
         }
 
-        if (bestLag > 0 && bestCorr > 0.36) {
+        if (bestLag > 0 && bestCorr > 0.22) {
           const detectedHz = sr / bestLag;
           const detectedMidi = 69 + 12 * Math.log2(detectedHz / 440);
           let targetMidi = Math.round(detectedMidi);
 
-          if (settings.mode === "Robot") {
+          if (settings.mode === "Robot" || effectKey === "Android" || effectKey === "Synth Mind") {
             // Hard-lock to root or fifth in the chosen key
             const robotPcs = [rootPc, (rootPc + 7) % 12];
             let bestDist = 99;
@@ -1718,7 +1738,7 @@ class YartAudioEngine {
             }
           } else {
             let bestDist = 99;
-            for (let cand = Math.floor(detectedMidi) - 3; cand <= Math.ceil(detectedMidi) + 3; cand++) {
+            for (let cand = Math.floor(detectedMidi) - 4; cand <= Math.ceil(detectedMidi) + 4; cand++) {
               const pc = ((cand % 12) + 12) % 12;
               if (!allowedPcs.has(pc)) continue;
               const d = Math.abs(cand - detectedMidi);
@@ -1731,16 +1751,12 @@ class YartAudioEngine {
 
           const snappedMidi = detectedMidi + (targetMidi - detectedMidi) * strengthFactor + extraSemitones;
           const rawRatio = Math.pow(2, (snappedMidi - detectedMidi) / 12);
-          ratio = Math.max(0.62, Math.min(1.58, rawRatio));
-        } else if (extraSemitones !== 0) {
-          ratio = Math.max(0.5, Math.min(2.0, Math.pow(2, extraSemitones / 12)));
+          ratio = Math.max(0.5, Math.min(2.0, rawRatio));
         }
-      } else if (extraSemitones !== 0) {
-        ratio = Math.max(0.5, Math.min(2.0, Math.pow(2, extraSemitones / 12)));
       }
 
-      // Hard zero-glide snap for Modern Rap / Robot; smooth retune for Classic / Duet / Big Harmony
-      const glide = settings.mode === "Modern Rap" || settings.mode === "Robot" ? 0.85 : 0.45;
+      // Instant zero-glide quantization for hard-tune modes; smooth retune for Classic/Melodic
+      const glide = hardLock ? 0.92 : 0.55;
       prevRatio = prevRatio + (ratio - prevRatio) * glide;
       ratios[f] = prevRatio;
     }
@@ -1774,8 +1790,8 @@ class YartAudioEngine {
       }
     }
 
-    // Keep cache compact (max 6 variants per buffer)
-    if (perBuf.size >= 6) {
+    // Keep cache compact (max 8 variants per buffer)
+    if (perBuf.size >= 8) {
       const firstKey = perBuf.keys().next().value;
       if (firstKey) perBuf.delete(firstKey);
     }
@@ -1810,12 +1826,27 @@ class YartAudioEngine {
 
     const apActive = Boolean(autoPitch?.enabled && (autoPitch.strength ?? 0) > 0);
     const apStrength = apActive ? Math.max(0, Math.min(1, (autoPitch?.strength ?? 65) / 100)) : 0;
+    const fxName = autoPitch?.effectName ?? autoPitch?.mode ?? "Classic";
+
+    // Distinct per-effect lead shift across all 24 BandLab AutoPitch effects
+    const leadShift =
+      !apActive
+        ? 0
+        : fxName === "Chipmunk Pop"
+          ? 7
+          : fxName === "Glitch Candy"
+            ? 4
+            : fxName === "Void Choir"
+              ? -3
+              : fxName === "Alien Lead"
+                ? 2
+                : 0;
 
     // Apply real scale-aware PSOLA pitch correction when AutoPitch is enabled
     let playBuf = buffer;
     if (apActive && autoPitch) {
       try {
-        playBuf = this.getAutoPitchedBuffer(ctx, buffer, autoPitch, 0);
+        playBuf = this.getAutoPitchedBuffer(ctx, buffer, autoPitch, leadShift);
       } catch {
         playBuf = buffer;
       }
@@ -1828,47 +1859,134 @@ class YartAudioEngine {
     let routed = false;
     if (apActive && autoPitch) {
       try {
-        // BandLab vocal presence & tight auto-leveling polish
+        const thirdSemi = autoPitch.scale === "Major" ? 4 : 3;
+        const keyMap: Record<string, number> = {
+          C: 130.81, "C#": 138.59, D: 146.83, "D#": 155.56, E: 164.81, F: 174.61,
+          "F#": 185.0, G: 196.0, "G#": 207.65, A: 220.0, "A#": 233.08, B: 246.94,
+        };
+        const carrierHz = keyMap[autoPitch.key] ?? 130.81;
+
+        // 1. Vocal presence EQ + tight AutoPitch leveling
         const presence = ctx.createBiquadFilter();
         presence.type = "peaking";
-        presence.frequency.value = autoPitch.mode === "Modern Rap" ? 3600 : 3000;
+        presence.frequency.value =
+          fxName === "Atlanta Glass" || fxName === "Starlight"
+            ? 5200
+            : fxName === "Drill Lead"
+              ? 2400
+              : fxName === "Modern Rap" || fxName === "Trap Snap"
+                ? 3600
+                : 3100;
         presence.Q.value = 1.15;
-        presence.gain.value = 2.0 + apStrength * (autoPitch.mode === "Modern Rap" ? 4.2 : 2.8);
+        presence.gain.value =
+          2.2 +
+          apStrength *
+            (fxName === "Atlanta Glass" || fxName === "Trap Snap" || fxName === "Modern Rap" ? 5.0 : 3.2);
 
         const tightComp = ctx.createDynamicsCompressor();
-        tightComp.threshold.value = autoPitch.mode === "Modern Rap" ? -26 : -22;
-        tightComp.ratio.value = Math.min(20, 4 + apStrength * 8);
+        tightComp.threshold.value = -25;
+        tightComp.ratio.value = Math.min(20, 5 + apStrength * 9);
         tightComp.attack.value = 0.003;
-        tightComp.release.value = 0.075;
+        tightComp.release.value = 0.07;
 
         src.connect(presence);
         presence.connect(tightComp);
+        let leadOut: AudioNode = tightComp;
 
-        if (autoPitch.mode === "Robot") {
-          // Key-tuned vocoder carrier blended with pitch-locked robotic lead
-          const keyMap: Record<string, number> = {
-            C: 130.81, "C#": 138.59, D: 146.83, "D#": 155.56, E: 164.81, F: 174.61,
-            "F#": 185.0, G: 196.0, "G#": 207.65, A: 220.0, "A#": 233.08, B: 246.94,
-          };
-          const carrierHz = keyMap[autoPitch.key] ?? 130.81;
+        // 2. Effect-specific character DSP (Bit Vox, Drill Lead, Hologram, Alien Lead, Vocoder modes)
+        if (fxName === "Bit Vox") {
+          const crusher = ctx.createWaveShaper();
+          crusher.curve = this.makeDriveCurve(5, "bitcrush");
+          crusher.oversample = "none";
+          const dryG = ctx.createGain();
+          const wetG = ctx.createGain();
+          const mixG = ctx.createGain();
+          dryG.gain.value = 0.35;
+          wetG.gain.value = 0.8 * apStrength;
+          leadOut.connect(dryG);
+          dryG.connect(mixG);
+          leadOut.connect(crusher);
+          crusher.connect(wetG);
+          wetG.connect(mixG);
+          leadOut = mixG;
+        } else if (fxName === "Drill Lead") {
+          const sat = ctx.createWaveShaper();
+          sat.curve = this.makeDriveCurve(45, "tube");
+          leadOut.connect(sat);
+          leadOut = sat;
+        } else if (fxName === "Hologram") {
+          const bp = ctx.createBiquadFilter();
+          bp.type = "bandpass";
+          bp.frequency.value = 1650;
+          bp.Q.value = 1.5;
+          const boost = ctx.createGain();
+          boost.gain.value = 1.75;
+          leadOut.connect(bp);
+          bp.connect(boost);
+          leadOut = boost;
+        } else if (fxName === "Alien Lead") {
+          // Sci-fi LFO-swept resonant filter + metallic ring shimmer
+          const filt = ctx.createBiquadFilter();
+          filt.type = "bandpass";
+          filt.frequency.value = 1400;
+          filt.Q.value = 2.4;
+          const lfo = ctx.createOscillator();
+          lfo.type = "sine";
+          lfo.frequency.value = 6.5;
+          const lfoG = ctx.createGain();
+          lfoG.gain.value = 850 * apStrength;
+          lfo.connect(lfoG);
+          lfoG.connect(filt.frequency);
+          this.activeClipSources.add(lfo);
+          lfo.onended = () => this.activeClipSources.delete(lfo);
+          lfo.start(ctx.currentTime);
+          lfo.stop(ctx.currentTime + effectiveDur + 0.05);
+
+          const dryG = ctx.createGain();
+          const wetG = ctx.createGain();
+          const mixG = ctx.createGain();
+          dryG.gain.value = 0.4;
+          wetG.gain.value = 1.35;
+          leadOut.connect(dryG);
+          dryG.connect(mixG);
+          leadOut.connect(filt);
+          filt.connect(wetG);
+          wetG.connect(mixG);
+          leadOut = mixG;
+        }
+
+        const isVocoder =
+          autoPitch.mode === "Robot" ||
+          fxName === "Robot" ||
+          fxName === "Android" ||
+          fxName === "Synth Mind" ||
+          fxName === "Glitch Candy" ||
+          fxName === "Pixel Hook";
+
+        if (isVocoder) {
           const ringGain = ctx.createGain();
           ringGain.gain.value = 0;
           const osc = ctx.createOscillator();
-          osc.type = "sawtooth";
-          osc.frequency.value = carrierHz;
+          osc.type = fxName === "Pixel Hook" || fxName === "Glitch Candy" ? "square" : "sawtooth";
+          osc.frequency.value =
+            fxName === "Android"
+              ? carrierHz * 0.75
+              : fxName === "Pixel Hook" || fxName === "Glitch Candy"
+                ? carrierHz * 2.0
+                : carrierHz;
           const oscDepth = ctx.createGain();
-          oscDepth.gain.value = 0.85;
+          oscDepth.gain.value = 0.9;
           osc.connect(oscDepth);
           oscDepth.connect(ringGain.gain);
 
           const dryMix = ctx.createGain();
-          dryMix.gain.value = Math.max(0.32, 1 - apStrength * 0.58);
+          dryMix.gain.value = Math.max(0.28, 1 - apStrength * 0.62);
           const wetMix = ctx.createGain();
-          wetMix.gain.value = 0.32 + apStrength * 0.62;
+          wetMix.gain.value = 0.4 + apStrength * 0.65;
 
-          tightComp.connect(dryMix);
+          leadOut.connect(dryMix);
           dryMix.connect(masterSum);
-          tightComp.connect(ringGain);
+          leadOut.connect(ringGain);
           ringGain.connect(wetMix);
           wetMix.connect(masterSum);
 
@@ -1877,37 +1995,74 @@ class YartAudioEngine {
           osc.start(ctx.currentTime);
           osc.stop(ctx.currentTime + effectiveDur + 0.05);
         } else {
-          tightComp.connect(masterSum);
-
-          // Scale-aware harmony / doubler voices for Duet and Big Harmony (and tight octave layer for Modern Rap)
-          const thirdSemi = autoPitch.scale === "Major" ? 4 : 3;
-          const harmonySpecs: Array<{ semitones: number; gain: number; panVal: number }> =
-            autoPitch.mode === "Big Harmony"
-              ? [
-                  { semitones: -12, gain: 0.28 * apStrength, panVal: -0.55 },
-                  { semitones: thirdSemi, gain: 0.26 * apStrength, panVal: 0.55 },
-                  { semitones: 7, gain: 0.22 * apStrength, panVal: 0.0 },
-                ]
-              : autoPitch.mode === "Duet"
-                ? [{ semitones: thirdSemi, gain: 0.36 * apStrength, panVal: 0.32 }]
-                : [];
-
-          for (const h of harmonySpecs) {
-            const hBuf = this.getAutoPitchedBuffer(ctx, buffer, autoPitch, h.semitones);
-            const hSrc = ctx.createBufferSource();
-            hSrc.buffer = hBuf;
-            const hGain = ctx.createGain();
-            hGain.gain.value = h.gain;
-            const hPan = ctx.createStereoPanner();
-            hPan.pan.value = h.panVal;
-            hSrc.connect(hGain);
-            hGain.connect(hPan);
-            hPan.connect(masterSum);
-            this.activeClipSources.add(hSrc);
-            hSrc.onended = () => this.activeClipSources.delete(hSrc);
-            hSrc.start(ctx.currentTime, safeOffset, safeDur);
-          }
+          leadOut.connect(masterSum);
         }
+
+        // 3. Per-effect scale-aware harmony / octave / choir stacks
+        const harmonyMap: Record<string, Array<{ semitones: number; gain: number; panVal: number }>> = {
+          Duet: [{ semitones: thirdSemi, gain: 0.44 * apStrength, panVal: 0.35 }],
+          "Big Harmony": [
+            { semitones: -12, gain: 0.34 * apStrength, panVal: -0.6 },
+            { semitones: thirdSemi, gain: 0.32 * apStrength, panVal: 0.6 },
+            { semitones: 7, gain: 0.28 * apStrength, panVal: 0.0 },
+          ],
+          Simulacrum: [
+            { semitones: -12, gain: 0.3 * apStrength, panVal: -0.55 },
+            { semitones: 12, gain: 0.28 * apStrength, panVal: 0.55 },
+          ],
+          "Trap Snap": [{ semitones: -12, gain: 0.22 * apStrength, panVal: 0.0 }],
+          "Melodic Flow": [
+            { semitones: 0, gain: 0.26 * apStrength, panVal: -0.45 },
+            { semitones: thirdSemi, gain: 0.22 * apStrength, panVal: 0.45 },
+          ],
+          "Cloud Stack": [
+            { semitones: 5, gain: 0.28 * apStrength, panVal: -0.6 },
+            { semitones: 7, gain: 0.28 * apStrength, panVal: 0.6 },
+            { semitones: 12, gain: 0.24 * apStrength, panVal: 0.0 },
+          ],
+          "Sub Doubler": [{ semitones: -12, gain: 0.52 * apStrength, panVal: 0.0 }],
+          "Atlanta Glass": [{ semitones: 12, gain: 0.2 * apStrength, panVal: 0.25 }],
+          "Neon Choir": [
+            { semitones: thirdSemi, gain: 0.32 * apStrength, panVal: -0.55 },
+            { semitones: 7, gain: 0.3 * apStrength, panVal: 0.55 },
+            { semitones: 12, gain: 0.28 * apStrength, panVal: 0.0 },
+          ],
+          Starlight: [{ semitones: 12, gain: 0.42 * apStrength, panVal: 0.3 }],
+          "Cyber Twin": [
+            { semitones: -5, gain: 0.36 * apStrength, panVal: -0.6 },
+            { semitones: 7, gain: 0.34 * apStrength, panVal: 0.6 },
+          ],
+          "Void Choir": [
+            { semitones: -12, gain: 0.44 * apStrength, panVal: -0.65 },
+            { semitones: -7, gain: 0.38 * apStrength, panVal: 0.65 },
+          ],
+          Hologram: [{ semitones: 12, gain: 0.25 * apStrength, panVal: -0.4 }],
+        };
+
+        const harmonySpecs =
+          harmonyMap[fxName] ??
+          (autoPitch.mode === "Big Harmony"
+            ? harmonyMap["Big Harmony"]
+            : autoPitch.mode === "Duet"
+              ? harmonyMap["Duet"]
+              : []);
+
+        for (const h of harmonySpecs) {
+          const hBuf = this.getAutoPitchedBuffer(ctx, buffer, autoPitch, h.semitones);
+          const hSrc = ctx.createBufferSource();
+          hSrc.buffer = hBuf;
+          const hGain = ctx.createGain();
+          hGain.gain.value = h.gain;
+          const hPan = ctx.createStereoPanner();
+          hPan.pan.value = h.panVal;
+          hSrc.connect(hGain);
+          hGain.connect(hPan);
+          hPan.connect(masterSum);
+          this.activeClipSources.add(hSrc);
+          hSrc.onended = () => this.activeClipSources.delete(hSrc);
+          hSrc.start(ctx.currentTime, safeOffset, safeDur);
+        }
+
         routed = true;
       } catch {
         routed = false;
