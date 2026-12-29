@@ -410,8 +410,9 @@ export default function LibraryPage() {
         open={importOpen}
         onClose={() => setImportOpen(false)}
         onImportComplete={({ projectName: nextName, bpm: nextBpm, tracks }) => {
+          const newId = `proj-imp-${Date.now()}`;
           const newProj: SavedProject = {
-            id: `proj-imp-${projects.length + 1}`,
+            id: newId,
             name: nextName || "Imported BandLab Project",
             collabCode: `YART-${1000 + projects.length}`,
             bpm: nextBpm || 120,
@@ -424,6 +425,7 @@ export default function LibraryPage() {
             tracks,
           };
           setProjects(saveProjectToStore(newProj));
+          window.location.href = `/studio?project=${encodeURIComponent(newId)}`;
         }}
       />
     </div>

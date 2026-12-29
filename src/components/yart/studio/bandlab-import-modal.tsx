@@ -300,15 +300,16 @@ export function BandLabImportModal({ open, onClose, onImportComplete }: BandLabI
 
       const importedTitle = data.title || params.fallbackName || "BandLab Project";
       const importedBpm = data.bpm ?? 120;
+      const tokenSuffix = accessToken ? `&token=${encodeURIComponent(accessToken)}` : "";
       const proxiedMixdown = data.audioUrl
-        ? `/api/bandlab-import?audio=${encodeURIComponent(data.audioUrl)}`
+        ? `/api/bandlab-import?audio=${encodeURIComponent(data.audioUrl)}${tokenSuffix}`
         : undefined;
 
       let builtTracks: DawTrack[] = [];
       if (Array.isArray(data.tracks) && data.tracks.length > 0) {
         builtTracks = data.tracks.map((tr, idx) => {
           const proxiedStem = tr.audioUrl
-            ? `/api/bandlab-import?audio=${encodeURIComponent(tr.audioUrl)}`
+            ? `/api/bandlab-import?audio=${encodeURIComponent(tr.audioUrl)}${tokenSuffix}`
             : idx === 0
               ? proxiedMixdown
               : undefined;

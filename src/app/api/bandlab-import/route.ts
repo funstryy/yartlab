@@ -22,7 +22,9 @@ function isAllowedBandLabUrl(raw: string): URL | null {
       ALLOWED_HOSTS.has(host) ||
       host.endsWith(".bandlab.com") ||
       host.endsWith(".azureedge.net") ||
-      host.endsWith(".blob.core.windows.net")
+      host.endsWith(".blob.core.windows.net") ||
+      host.endsWith(".cloudfront.net") ||
+      host.endsWith(".amazonaws.com")
     ) {
       return parsed;
     }
@@ -399,7 +401,7 @@ function parseRevisionTracks(data: BandLabRevisionPayload, bpm: number): Extract
 
     return {
       name: tr.name?.trim() || `Track ${idx + 1}`,
-      kind: mapBandLabTrackKind(tr.type, tr.name),
+      kind: audioUrl ? "audio" : mapBandLabTrackKind(tr.type, tr.name),
       volume: typeof tr.volume === "number" ? Math.max(0, Math.min(1.2, tr.volume)) : 0.85,
       pan: typeof tr.pan === "number" ? Math.max(-1, Math.min(1, tr.pan)) : 0,
       muted: Boolean(tr.isMuted),
@@ -423,6 +425,7 @@ function parseRevisionTracks(data: BandLabRevisionPayload, bpm: number): Extract
 
 export async function GET(req: NextRequest) {
   const audioParam = req.nextUrl.searchParams.get("audio");
+  const tokenParam = req.nextUrl.searchParams.get("token");
   if (!audioParam) {
     return NextResponse.json({ error: "Missing audio URL" }, { status: 400 });
   }
@@ -431,9 +434,11 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ error: "Only BandLab audio URLs are permitted" }, { status: 400 });
   }
   try {
-    const upstream = await fetch(safeUrl.toString(), {
-      headers: { "User-Agent": UA },
-    });
+    const upstreamHeaders: Record<string, string> = { "User-Agent": UA };
+    if (tokenParam) {
+      upstreamHeaders.Authorization = `Bearer ${tokenParam.replace(/^Bearer\s+/i, "")}`;
+    }
+    const upstream = await fetch(safeUrl.toString(), { headers: upstreamHeaders });
     if (!upstream.ok) {
       return NextResponse.json({ error: `Upstream audio returned ${upstream.status}` }, { status: 502 });
     }

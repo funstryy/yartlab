@@ -533,16 +533,32 @@ export function StudioDaw() {
         if (!audioBuffersRef.current[trk.id]) {
           try {
             const trackBlob = await loadAudioBlob(trk.id);
-            const arrBuf = trackBlob
-              ? await trackBlob.arrayBuffer()
-              : trk.audioDataUrl
-                ? await (await fetch(trk.audioDataUrl)).arrayBuffer()
-                : null;
+            let arrBuf: ArrayBuffer | null = null;
+            if (trackBlob) {
+              arrBuf = await trackBlob.arrayBuffer();
+            } else if (trk.audioDataUrl) {
+              const res = await fetch(trk.audioDataUrl);
+              if (res.ok) {
+                arrBuf = await res.arrayBuffer();
+              }
+            }
             if (arrBuf && !cancelled) {
               const decoded = await ctx.decodeAudioData(arrBuf);
               audioBuffersRef.current[trk.id] = decoded;
               const peaks = extractAudioBufferPeaks(decoded, 1024);
               setAudioPeaksByTrack((prev) => (prev[trk.id] ? prev : { ...prev, [trk.id]: peaks }));
+              // If track has a single placeholder-length clip (e.g. BandLab mixdown/stem fallback), match real audio duration
+              const barSec = (60 / Math.max(40, bpm)) * 4;
+              const realBars = Math.max(1, Math.round((decoded.duration / barSec) * 100) / 100);
+              if (trk.clips.length === 1 && Math.abs(trk.clips[0].lengthBars - 16) < 0.01 && Math.abs(realBars - 16) > 0.5) {
+                setTracks((prev) =>
+                  prev.map((t) =>
+                    t.id === trk.id && t.clips.length === 1
+                      ? { ...t, clips: [{ ...t.clips[0], lengthBars: realBars }] }
+                      : t,
+                  ),
+                );
+              }
             }
           } catch {
             // ignore undecodable stored audio
@@ -3737,7 +3753,10 @@ export function StudioDaw() {
         onImportComplete={({ projectName: nextName, bpm: nextBpm, tracks: importedTracks }) => {
           if (nextName) setProjectName(nextName);
           if (nextBpm) setBpm(nextBpm);
-          setTracks((prev) => [...prev, ...importedTracks]);
+          setTracks((prev) => {
+            const onlyEmptyStarter = prev.every((t) => t.clips.length === 0 && !t.audioDataUrl);
+            return onlyEmptyStarter ? importedTracks : [...prev, ...importedTracks];
+          });
           if (importedTracks[0]) setSelectedTrackId(importedTracks[0].id);
           flashBanner(`Imported ${importedTracks.length} track${importedTracks.length === 1 ? "" : "s"} from BandLab`);
         }}

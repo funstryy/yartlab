@@ -39,7 +39,6 @@ import {
   type SavedProject,
 } from "@/lib/projects-store";
 import { useAuth } from "@/components/yart/auth-provider";
-import { usePlayer } from "@/components/yart/global-player";
 import { InviteCollaboratorsModal } from "@/components/yart/invite-collaborators-modal";
 import {
   fetchAllCloudComments,
@@ -98,7 +97,6 @@ export default function ProjectOverviewPage() {
   const params = useParams<{ id: string }>();
   const router = useRouter();
   const { user } = useAuth();
-  const { currentTrack, isPlaying, toggleTrack } = usePlayer();
 
   const rawId = decodeURIComponent(params?.id ?? "");
   const [project, setProject] = useState<SavedProject | null>(null);
@@ -175,13 +173,43 @@ export default function ProjectOverviewPage() {
     [project?.id, project?.name, rawId],
   );
 
-  const isThisPlaying = Boolean(project && currentTrack?.id === project.id && isPlaying);
+  const realAudioUrls = useMemo(
+    () =>
+      (project?.tracks ?? [])
+        .map((t) => t.audioDataUrl || t.audioUrl)
+        .filter((u): u is string => Boolean(u)),
+    [project?.tracks],
+  );
+  const audioElsRef = React.useRef<HTMLAudioElement[]>([]);
+  const [realPlaying, setRealPlaying] = useState(false);
+
+  const stopRealAudio = () => {
+    for (const el of audioElsRef.current) {
+      el.pause();
+      el.currentTime = 0;
+    }
+    audioElsRef.current = [];
+    setRealPlaying(false);
+  };
+
+  useEffect(() => {
+    return () => {
+      for (const el of audioElsRef.current) el.pause();
+      audioElsRef.current = [];
+    };
+  }, []);
+
+  const isThisPlaying = realPlaying;
 
   useEffect(() => {
     if (!isThisPlaying) return;
     const timer = window.setInterval(() => {
-      setPlayProgress((p) => (p >= 1 ? 0 : +(p + 0.012).toFixed(4)));
-    }, 220);
+      const lead = audioElsRef.current[0];
+      if (lead && lead.duration && Number.isFinite(lead.duration)) {
+        setPlayProgress(Math.min(1, lead.currentTime / lead.duration));
+        if (lead.ended) stopRealAudio();
+      }
+    }, 150);
     return () => window.clearInterval(timer);
   }, [isThisPlaying]);
 
@@ -228,14 +256,26 @@ export default function ProjectOverviewPage() {
         ];
 
   const handleTogglePlay = () => {
-    toggleTrack({
-      id: project.id,
-      title: project.name,
-      artist: user?.displayName ?? project.collaborators[0]?.name ?? "You",
-      bpm: project.bpm,
-      seed: (coverIdx + 1) * 17,
-      cover: COVERS[coverIdx],
+    if (realPlaying) {
+      stopRealAudio();
+      return;
+    }
+    if (realAudioUrls.length === 0) {
+      flashToast("No recorded or imported audio on this project yet — open in Studio to play/record.");
+      return;
+    }
+    const els = realAudioUrls.map((url) => {
+      const a = new Audio(url);
+      a.preload = "auto";
+      return a;
     });
+    audioElsRef.current = els;
+    setRealPlaying(true);
+    for (const a of els) {
+      void a.play().catch(() => {
+        flashToast("Could not stream audio track — open in Studio to inspect tracks.");
+      });
+    }
   };
 
   const handleTogglePublish = () => {
