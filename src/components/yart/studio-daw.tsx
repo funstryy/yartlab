@@ -86,6 +86,7 @@ import {
 } from "@/components/yart/real-waveform";
 import { FxPedalboard } from "@/components/yart/studio/fx-pedalboard";
 import { AutoPitchPanel } from "@/components/yart/studio/autopitch-panel";
+import { AudioRegionEditor } from "@/components/yart/studio/audio-region-editor";
 
 const InviteCollaboratorsModal = dynamic(
   () => import("@/components/yart/invite-collaborators-modal").then((m) => m.InviteCollaboratorsModal),
@@ -3201,29 +3202,24 @@ export function StudioDaw() {
             )}
 
             {editorTab === "editor" && selectedTrack.kind === "audio" && (
-              <div className="flex h-full flex-col items-center justify-center text-center space-y-3">
-                <Mic className="h-6 w-6 text-[#a855f7]" />
-                <div className="text-sm font-medium text-white">{selectedTrack.name} · Vocal / Audio Source</div>
-                <p className="max-w-lg text-xs text-[#8e95a3]">
-                  Decoded PCM audio waveform renders directly on the timeline. Open FX for 42+ stompbox plugins &amp; BandLab Preset Transfer, or AutoPitch for real-time vocal tuning.
-                </p>
-                <div className="flex flex-wrap items-center justify-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => setEditorTab("fx")}
-                    className="rounded-full bg-[#a855f7] px-4 py-1.5 text-xs font-semibold text-white hover:bg-[#7c3aed] cursor-pointer"
-                  >
-                    Open FX Pedalboard ({selectedTrack.fxChain?.length ?? 0})
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setEditorTab("autopitch")}
-                    className="rounded-full border border-[#2f3442] bg-[#1a1c24] px-4 py-1.5 text-xs font-semibold text-white hover:border-[#a855f7] cursor-pointer"
-                  >
-                    Open AutoPitch
-                  </button>
-                </div>
-              </div>
+              <AudioRegionEditor
+                track={selectedTrack}
+                clip={
+                  selectedClipRef?.trackId === selectedTrack.id
+                    ? selectedTrack.clips.find((c) => c.id === selectedClipRef.clipId)
+                    : selectedTrack.clips[0]
+                }
+                rawPeaks={audioPeaksByTrack[selectedTrack.id]}
+                smoothStep={smoothStep}
+                totalBars={TOTAL_BARS}
+                onSeekStep={(step) => {
+                  stepRef.current = Math.floor(step);
+                  setPlayheadStep(Math.floor(step));
+                  setSmoothStep(step);
+                }}
+                onOpenAutoPitch={() => setEditorTab("autopitch")}
+                onClose={() => setEditorOpen(false)}
+              />
             )}
 
             {editorTab === "fx" && (
