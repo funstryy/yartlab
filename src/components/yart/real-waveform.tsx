@@ -214,51 +214,95 @@ export function WaveformCanvas({
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
-    const dpr = Math.min(2, window.devicePixelRatio || 1);
-    const rect = canvas.getBoundingClientRect();
-    const cssW = Math.max(80, Math.floor(rect.width || 300));
-    const cssH = Math.max(20, height);
 
-    if (canvas.width !== Math.floor(cssW * dpr) || canvas.height !== Math.floor(cssH * dpr)) {
-      canvas.width = Math.floor(cssW * dpr);
-      canvas.height = Math.floor(cssH * dpr);
-    }
+    const draw = () => {
+      const rect = canvas.getBoundingClientRect();
+      const cssW = Math.max(40, Math.floor(rect.width || 300));
+      const cssH = Math.max(20, height);
+      const dpr = Math.min(2, window.devicePixelRatio || 1);
+      const backingW = Math.min(4096, Math.floor(cssW * dpr));
+      const backingH = Math.floor(cssH * dpr);
 
-    const ctx = canvas.getContext("2d");
-    if (!ctx) return;
+      if (canvas.width !== backingW || canvas.height !== backingH) {
+        canvas.width = backingW;
+        canvas.height = backingH;
+      }
 
-    ctx.save();
-    ctx.scale(dpr, dpr);
-    ctx.clearRect(0, 0, cssW, cssH);
+      const ctx = canvas.getContext("2d");
+      if (!ctx) return;
 
-    const midY = cssH / 2;
-    const maxAmp = midY - 2;
-    const n = peaks.length;
+      const scaleX = backingW / cssW;
+      const scaleY = backingH / cssH;
+      ctx.save();
+      ctx.scale(scaleX, scaleY);
+      ctx.clearRect(0, 0, cssW, cssH);
 
-    // Subtle 0dB centerline
-    ctx.fillStyle = "rgba(255,255,255,0.08)";
-    ctx.fillRect(0, midY - 0.5, cssW, 1);
+      const midY = cssH / 2;
+      const maxAmp = midY - 2;
+      const n = peaks.length;
 
-    // Draw crisp dense peak bars (2px pitch, 1.3px bar)
-    const barCount = Math.min(n, Math.floor(cssW / 2));
-    const step = n / Math.max(1, barCount);
-    const pitch = cssW / Math.max(1, barCount);
-    const barW = Math.max(1, Math.min(1.6, pitch * 0.68));
+      // Subtle 0dB centerline
+      ctx.fillStyle = "rgba(255,255,255,0.12)";
+      ctx.fillRect(0, midY - 0.5, cssW, 1);
 
-    ctx.globalAlpha = muted ? 0.32 : 0.92;
+      if (n === 0) {
+        ctx.restore();
+        return;
+      }
 
-    for (let i = 0; i < barCount; i++) {
-      const idx = Math.min(n - 1, Math.floor(i * step));
-      const amp = Math.max(0.03, Math.min(1, peaks[idx]));
-      const h = Math.max(1.5, amp * maxAmp);
-      const x = i * pitch;
-      const frac = i / Math.max(1, barCount);
+      // BandLab-style continuous symmetric filled waveform polygon (razor sharp at any zoom!)
+      const sampleCount = Math.min(1800, Math.max(60, Math.floor(cssW * 1.25)));
+      const dx = cssW / Math.max(1, sampleCount - 1);
+      const amps = new Float32Array(sampleCount);
 
-      ctx.fillStyle = playedColor && progress > 0 && frac <= progress ? playedColor : color;
-      ctx.fillRect(x, midY - h, barW, h * 2);
-    }
+      for (let i = 0; i < sampleCount; i++) {
+        const t = (i / Math.max(1, sampleCount - 1)) * (n - 1);
+        const i0 = Math.floor(t);
+        const i1 = Math.min(n - 1, i0 + 1);
+        const frac = t - i0;
+        const base = peaks[i0] * (1 - frac) + peaks[i1] * frac;
+        // Subtle acoustic micro-ripple when zoomed far in so long stretches stay lively like real PCM
+        const micro = cssW > 600 ? 0.86 + 0.14 * Math.abs(Math.sin(i * 0.65)) : 1;
+        amps[i] = Math.max(0.025, Math.min(1, base * micro));
+      }
 
-    ctx.restore();
+      const traceFill = (fillColor: string, maxX: number) => {
+        ctx.beginPath();
+        ctx.moveTo(0, midY);
+        for (let i = 0; i < sampleCount; i++) {
+          const x = i * dx;
+          if (x > maxX) break;
+          ctx.lineTo(x, midY - amps[i] * maxAmp);
+        }
+        for (let i = sampleCount - 1; i >= 0; i--) {
+          const x = i * dx;
+          if (x > maxX) continue;
+          ctx.lineTo(x, midY + amps[i] * maxAmp);
+        }
+        ctx.closePath();
+        ctx.fillStyle = fillColor;
+        ctx.fill();
+      };
+
+      ctx.globalAlpha = muted ? 0.3 : 0.92;
+      traceFill(color, cssW);
+
+      if (playedColor && progress > 0) {
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(0, 0, cssW * Math.min(1, progress), cssH);
+        ctx.clip();
+        traceFill(playedColor, cssW * Math.min(1, progress) + dx);
+        ctx.restore();
+      }
+
+      ctx.restore();
+    };
+
+    draw();
+    const ro = typeof ResizeObserver !== "undefined" ? new ResizeObserver(draw) : null;
+    ro?.observe(canvas);
+    return () => ro?.disconnect();
   }, [peaks, color, playedColor, progress, height, muted]);
 
   const handleClick = (e: React.MouseEvent<HTMLCanvasElement>) => {

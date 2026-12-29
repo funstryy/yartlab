@@ -237,7 +237,7 @@ export function StudioDaw() {
       e.preventDefault();
       const prevZoom = zoomLevelRef.current;
       const factor = Math.exp(-e.deltaY * 0.008);
-      const nextZoom = Math.max(0.25, Math.min(6, Number((prevZoom * factor).toFixed(3))));
+      const nextZoom = Math.max(0.35, Math.min(16, Number((prevZoom * factor).toFixed(3))));
       if (nextZoom === prevZoom) return;
 
       const rect = el.getBoundingClientRect();
@@ -2356,17 +2356,21 @@ export function StudioDaw() {
                     <div
                       key={bar}
                       style={{ width: barWidth }}
-                      className="relative flex items-end justify-between border-r border-[#2c1e4a] px-1.5 pb-1 text-left font-mono text-[10px] text-[#a493c9] pointer-events-none"
+                      className="relative grid grid-cols-4 border-r border-[#2c1e4a] pb-1 text-left font-mono text-[10px] text-[#a493c9] pointer-events-none"
                     >
-                      <span className="inline-flex items-center gap-1 font-semibold text-[#efe8ff]">
+                      <span className="inline-flex items-end gap-1 pl-1.5 font-semibold text-[#efe8ff]">
                         {bar + 1}
-                        {hasComment && <span className="h-1.5 w-1.5 rounded-full bg-amber-400" />}
+                        {hasComment && <span className="h-1.5 w-1.5 rounded-full bg-amber-400 mb-0.5" />}
                       </span>
-                      {barWidth >= 100 && (
-                        <span className="text-[9px] text-[#6d5999]">
-                          {barWidth >= 220 ? `${bar + 1}.2   ${bar + 1}.3   ${bar + 1}.4` : ".2  .3  .4"}
-                        </span>
-                      )}
+                      <span className="flex items-end pl-1 text-[9px] text-[#7a66a8] border-l border-[#23173d]">
+                        {barWidth >= 140 ? `${bar + 1}.2` : ""}
+                      </span>
+                      <span className="flex items-end pl-1 text-[9px] text-[#7a66a8] border-l border-[#23173d]">
+                        {barWidth >= 140 ? `${bar + 1}.3` : ""}
+                      </span>
+                      <span className="flex items-end pl-1 text-[9px] text-[#7a66a8] border-l border-[#23173d]">
+                        {barWidth >= 140 ? `${bar + 1}.4` : ""}
+                      </span>
                     </div>
                   );
                 })}
@@ -2395,19 +2399,19 @@ export function StudioDaw() {
                 </button>
                 <button
                   type="button"
-                  onClick={() => setZoomLevel((z) => Math.max(0.4, Number((z - 0.25).toFixed(2))))}
+                  onClick={() => setZoomLevel((z) => Math.max(0.35, Number((z / 1.35).toFixed(2))))}
                   title="Zoom Out"
                   aria-label="Zoom Out"
                   className="flex h-7 w-7 items-center justify-center rounded-md text-[#c9bce8] hover:bg-[#1e1238] hover:text-white cursor-pointer"
                 >
                   <ZoomOut className="h-3.5 w-3.5" />
                 </button>
-                <span className="font-mono text-[10px] text-[#9b89c4] w-9 text-center">
+                <span className="font-mono text-[10px] text-[#9b89c4] w-10 text-center">
                   {Math.round(zoomLevel * 100)}%
                 </span>
                 <button
                   type="button"
-                  onClick={() => setZoomLevel((z) => Math.min(4, Number((z + 0.25).toFixed(2))))}
+                  onClick={() => setZoomLevel((z) => Math.min(16, Number((z * 1.35).toFixed(2))))}
                   title="Zoom In"
                   aria-label="Zoom In"
                   className="flex h-7 w-7 items-center justify-center rounded-md text-[#c9bce8] hover:bg-[#1e1238] hover:text-white cursor-pointer"
