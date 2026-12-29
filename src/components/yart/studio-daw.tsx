@@ -3289,6 +3289,8 @@ export function StudioDaw() {
                 smoothStep={smoothStep}
                 totalBars={TOTAL_BARS}
                 onSeekStep={(step) => {
+                  yartAudio.stopAllAudioClips();
+                  resyncAudioOnNextTickRef.current = true;
                   stepRef.current = Math.floor(step);
                   setPlayheadStep(Math.floor(step));
                   setSmoothStep(step);
@@ -3305,13 +3307,17 @@ export function StudioDaw() {
                 activePresetName={selectedTrack.activePresetName}
                 userPlugins={userPlugins}
                 userPresets={userPresets}
-                onChangeChain={(nextChain, presetName) =>
+                onChangeChain={(nextChain, presetName) => {
                   updateTrack(selectedTrack.id, (t) => ({
                     ...t,
                     fxChain: nextChain,
                     activePresetName: presetName ?? t.activePresetName,
-                  }))
-                }
+                  }));
+                  if (isPlaying && selectedTrack.kind === "audio") {
+                    yartAudio.stopAllAudioClips();
+                    resyncAudioOnNextTickRef.current = true;
+                  }
+                }}
                 onSaveUserPreset={(preset) => {
                   setUserPresets((prev) => [preset, ...prev.filter((p) => p.id !== preset.id)]);
                   flashBanner(`Saved preset "${preset.name}"`);
