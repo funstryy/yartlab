@@ -460,6 +460,35 @@ export function StudioDaw() {
     return () => window.cancelAnimationFrame(raf);
   }, [flashBanner]);
 
+  // Hydrate any saved recording audioDataUrl into AudioBuffers so reopened projects play with AutoPitch & FX
+  useEffect(() => {
+    const missing = tracks.filter((t) => t.kind === "audio" && t.audioDataUrl && !audioBuffersRef.current[t.id]);
+    if (missing.length === 0) return;
+    let cancelled = false;
+    (async () => {
+      const ctx = yartAudio.ensureContext();
+      if (!ctx) return;
+      for (const trk of missing) {
+        if (cancelled || !trk.audioDataUrl || audioBuffersRef.current[trk.id]) continue;
+        try {
+          const res = await fetch(trk.audioDataUrl);
+          const arrBuf = await res.arrayBuffer();
+          const decoded = await ctx.decodeAudioData(arrBuf);
+          if (!cancelled) {
+            audioBuffersRef.current[trk.id] = decoded;
+            const peaks = extractAudioBufferPeaks(decoded, 1024);
+            setAudioPeaksByTrack((prev) => (prev[trk.id] ? prev : { ...prev, [trk.id]: peaks }));
+          }
+        } catch {
+          // ignore undecodable stored audio
+        }
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [tracks]);
+
   // Real-time dual-layer conflict-free collab transport (BroadcastChannel + Supabase Realtime)
   useEffect(() => {
     if (typeof window === "undefined") return;
@@ -1430,7 +1459,7 @@ export function StudioDaw() {
         const elapsedBars = Math.max(0.1, (performance.now() - recStartWall) / msPerBar);
         stream.getTracks().forEach((t) => t.stop());
         localRecStreamRef.current = null;
-        const blob = new Blob(chunks, { type: "audio/webm" });
+        const blob = new Blob(chunks, { type: recorder.mimeType || "audio/webm" });
         const url = URL.createObjectURL(blob);
         let finalPeaks = livePeaksBuf.length > 0 ? livePeaksBuf : [0.2, 0.5, 0.4];
         let audioDataUrl: string | undefined;

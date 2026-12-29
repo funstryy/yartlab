@@ -1561,25 +1561,74 @@ class YartAudioEngine {
     }
   }
 
+  private auditionVocalBuffer: AudioBuffer | null = null;
+
+  private getAuditionVocalBuffer(ctx: AudioContext): AudioBuffer {
+    if (this.auditionVocalBuffer && this.auditionVocalBuffer.sampleRate === ctx.sampleRate) {
+      return this.auditionVocalBuffer;
+    }
+    // Synthesize a realistic 2.2s singing vocal phrase ("aaah-oooh-eeeh") with natural pitch drift
+    // so clicking Audition demonstrates AutoPitch snapping & every category's vocal DSP unmistakably
+    const sr = ctx.sampleRate;
+    const dur = 2.2;
+    const len = Math.floor(sr * dur);
+    const buf = ctx.createBuffer(1, len, sr);
+    const out = buf.getChannelData(0);
+
+    // Slightly off-pitch sung melody (Hz) so AutoPitch quantization is immediately audible
+    const notes = [
+      { t0: 0.0, t1: 0.52, hzStart: 252, hzEnd: 268 }, // drifts around C4 (261.6Hz)
+      { t0: 0.54, t1: 1.06, hzStart: 302, hzEnd: 319 }, // drifts around D#4 (311.1Hz)
+      { t0: 1.08, t1: 1.62, hzStart: 382, hzEnd: 402 }, // drifts around G4 (392.0Hz)
+      { t0: 1.64, t1: 2.18, hzStart: 340, hzEnd: 355 }, // drifts around F4 (349.2Hz)
+    ];
+
+    let phase = 0;
+    // Simple 2-pole resonant formant filters (F1=720Hz, F2=1280Hz — "ah" vowel)
+    let y1a = 0, y2a = 0, y1b = 0, y2b = 0;
+    const r1 = Math.exp((-Math.PI * 90) / sr);
+    const c1 = 2 * r1 * Math.cos((2 * Math.PI * 720) / sr);
+    const r2 = Math.exp((-Math.PI * 130) / sr);
+    const c2 = 2 * r2 * Math.cos((2 * Math.PI * 1280) / sr);
+
+    for (let i = 0; i < len; i++) {
+      const t = i / sr;
+      const seg = notes.find((n) => t >= n.t0 && t < n.t1);
+      if (!seg) {
+        out[i] = 0;
+        continue;
+      }
+      const u = (t - seg.t0) / (seg.t1 - seg.t0);
+      const env = Math.sin(Math.min(1, u * 10) * (Math.PI / 2)) * Math.sin(Math.min(1, (1 - u) * 8) * (Math.PI / 2));
+      const vib = Math.sin(2 * Math.PI * 5.2 * t) * 4.5;
+      const hz = seg.hzStart + (seg.hzEnd - seg.hzStart) * u + vib;
+
+      phase += hz / sr;
+      if (phase >= 1) phase -= 1;
+      // Glottal pulse wave (rich vocal harmonics)
+      const glottal = (2 * phase - 1) * 0.55 + Math.sin(2 * Math.PI * phase) * 0.45;
+
+      const f1 = glottal * 0.14 + c1 * y1a - r1 * r1 * y2a;
+      y2a = y1a;
+      y1a = f1;
+
+      const f2 = glottal * 0.09 + c2 * y1b - r2 * r2 * y2b;
+      y2b = y1b;
+      y1b = f2;
+
+      out[i] = Math.max(-0.9, Math.min(0.9, (f1 * 0.72 + f2 * 0.55) * env * 0.65));
+    }
+
+    this.auditionVocalBuffer = buf;
+    return buf;
+  }
+
   public triggerAutoPitchDemo(settings: AutoPitchSettings, fxChain?: FxModuleInstance[]): void {
-    const keyOffsets: Record<string, number> = {
-      C: 0, "C#": 1, D: 2, "D#": 3, E: 4, F: 5, "F#": 6, G: 7, "G#": 8, A: 9, "A#": 10, B: 11,
-    };
-    const root = 60 + (keyOffsets[settings.key] ?? 0);
-    const phrase = settings.scale === "Major" ? [0, 4, 7, 9, 7] : [0, 3, 7, 10, 7];
-    phrase.forEach((semi, idx) => {
-      window.setTimeout(() => {
-        this.triggerInstrumentNote(
-          root + semi,
-          settings.mode === "Robot" ? "synthLead" : "rhodes",
-          0.72,
-          0,
-          fxChain,
-          { ...settings, enabled: true },
-          0.22,
-        );
-      }, idx * 170);
-    });
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    this.stopAllAudioClips();
+    const vocalBuf = this.getAuditionVocalBuffer(ctx);
+    this.playAudioBufferClip(vocalBuf, 0.85, 0, fxChain, 0, vocalBuf.duration, { ...settings, enabled: true });
   }
 
   public playReferenceTone(hz: number, durationSec = 0.8): void {
@@ -1614,15 +1663,20 @@ class YartAudioEngine {
 
   private autoPitchCache = new WeakMap<AudioBuffer, Map<string, AudioBuffer>>();
 
+  /**
+   * Industry-standard YIN (CMNDF) pitch detector + TD-PSOLA pitch-synchronous overlap-add resynthesis.
+   * Preserves vocal formants and exact clip timing while snapping voiced pitch cleanly to the target Key & Scale.
+   */
   private getAutoPitchedBuffer(
     ctx: AudioContext,
     buffer: AudioBuffer,
     settings: AutoPitchSettings,
     extraSemitones = 0,
+    shiftFormants = false,
   ): AudioBuffer {
     const strength = Math.max(0, Math.min(100, Math.round(settings.strength ?? 65)));
     const effectKey = settings.effectName ?? settings.mode;
-    const cacheKey = `${settings.key}:${settings.scale}:${settings.mode}:${effectKey}:${strength}:${extraSemitones}`;
+    const cacheKey = `${settings.key}:${settings.scale}:${settings.mode}:${effectKey}:${strength}:${extraSemitones}:${shiftFormants ? 1 : 0}`;
     let perBuf = this.autoPitchCache.get(buffer);
     if (!perBuf) {
       perBuf = new Map<string, AudioBuffer>();
@@ -1631,7 +1685,6 @@ class YartAudioEngine {
     const existing = perBuf.get(cacheKey);
     if (existing) return existing;
 
-    // Limit heavy PSOLA processing to reasonable clip sizes (< 45s) so UI never stalls
     if (buffer.duration > 45) return buffer;
 
     const keyOffsets: Record<string, number> = {
@@ -1649,148 +1702,245 @@ class YartAudioEngine {
     const sr = buffer.sampleRate;
     const len = buffer.length;
     const outBuf = ctx.createBuffer(buffer.numberOfChannels, len, sr);
-    const frameSize = 1024;
-    const hop = 256;
-    const hann = new Float32Array(frameSize);
-    for (let i = 0; i < frameSize; i++) {
-      hann[i] = 0.5 * (1 - Math.cos((2 * Math.PI * i) / (frameSize - 1)));
-    }
+    const refData = buffer.getChannelData(0);
 
+    const isRobotLock = settings.mode === "Robot" || effectKey === "Android" || effectKey === "Synth Mind";
     const hardLock =
-      settings.mode === "Robot" ||
+      isRobotLock ||
       settings.mode === "Modern Rap" ||
       effectKey === "Trap Snap" ||
       effectKey === "Atlanta Glass" ||
       effectKey === "Glitch Candy" ||
-      effectKey === "Android" ||
-      effectKey === "Synth Mind" ||
       effectKey === "Pixel Hook";
-    const strengthFactor = settings.mode === "Robot" ? 1 : strength / 100;
-    const minLag = Math.max(24, Math.floor(sr / 850));
-    const maxLag = Math.min(Math.floor(frameSize / 2) - 2, Math.floor(sr / 75));
+    const strengthFactor = isRobotLock ? 1 : strength / 100;
 
-    // Analyze pitch track on mono channel 0 once for phase-coherent stereo correction
-    const refData = buffer.getChannelData(0);
-    const numFrames = Math.max(1, Math.floor((len - frameSize) / hop) + 1);
-    const ratios = new Float32Array(numFrames);
-    let prevRatio = extraSemitones !== 0 ? Math.pow(2, extraSemitones / 12) : 1.0;
+    // 1. Frame-level YIN (Cumulative Mean Normalized Difference Function) pitch analysis
+    const winSize = 1024;
+    const halfWin = 512;
+    const analysisHop = 256;
+    const minTau = Math.max(24, Math.floor(sr / 820));
+    const maxTau = Math.min(halfWin - 2, Math.floor(sr / 75));
+    const numFrames = Math.max(1, Math.floor((len - winSize) / analysisHop) + 1);
+
+    const detectedPeriods = new Float32Array(numFrames); // 0 = unvoiced
+    const targetPeriods = new Float32Array(numFrames);
+    const diffBuf = new Float32Array(maxTau + 2);
+    const cmndf = new Float32Array(maxTau + 2);
+
+    let prevTargetMidi = -1;
 
     for (let f = 0; f < numFrames; f++) {
-      const start = f * hop;
-      // Remove DC offset and compute sensitive RMS (works on quiet laptop mics down to 0.0025)
-      let mean = 0;
-      for (let i = 0; i < frameSize; i += 2) mean += refData[start + i];
-      mean /= frameSize / 2;
-
+      const start = f * analysisHop;
       let energy = 0;
-      for (let i = 0; i < frameSize; i += 2) {
-        const s = refData[start + i] - mean;
+      for (let i = 0; i < halfWin; i += 2) {
+        const s = refData[start + i];
         energy += s * s;
       }
-      const rms = Math.sqrt(energy / (frameSize / 2));
-      let ratio = extraSemitones !== 0 ? Math.max(0.5, Math.min(2.0, Math.pow(2, extraSemitones / 12))) : 1.0;
+      const rms = Math.sqrt(energy / (halfWin / 2));
+      if (rms < 0.003) {
+        detectedPeriods[f] = 0;
+        targetPeriods[f] = 0;
+        prevTargetMidi = -1;
+        continue;
+      }
 
-      if (rms > 0.0025 && strengthFactor > 0.01) {
-        // Properly normalized autocorrelation: corr / sqrt(e0 * eLag)
-        let bestLag = -1;
-        let bestCorr = 0;
-        let e0 = 0;
-        for (let i = 0; i < frameSize / 2; i += 2) {
-          const s = refData[start + i] - mean;
-          e0 += s * s;
+      // Compute YIN difference function
+      diffBuf[0] = 0;
+      cmndf[0] = 1;
+      let runningSum = 0;
+      let bestTau = -1;
+      let bestVal = 1.0;
+
+      for (let tau = 1; tau <= maxTau; tau++) {
+        let sum = 0;
+        for (let i = 0; i < halfWin; i += 2) {
+          const d = refData[start + i] - refData[start + i + tau];
+          sum += d * d;
         }
-        if (e0 > 1e-7) {
-          for (let lag = minLag; lag <= maxLag; lag += 2) {
-            let corr = 0;
-            let eLag = 0;
-            for (let i = 0; i < frameSize / 2; i += 2) {
-              const a = refData[start + i] - mean;
-              const b = refData[start + i + lag] - mean;
-              corr += a * b;
-              eLag += b * b;
-            }
-            const denom = Math.sqrt(e0 * eLag);
-            const norm = denom > 1e-7 ? corr / denom : 0;
-            if (norm > bestCorr) {
-              bestCorr = norm;
-              bestLag = lag;
-            }
-          }
-        }
-
-        if (bestLag > 0 && bestCorr > 0.22) {
-          const detectedHz = sr / bestLag;
-          const detectedMidi = 69 + 12 * Math.log2(detectedHz / 440);
-          let targetMidi = Math.round(detectedMidi);
-
-          if (settings.mode === "Robot" || effectKey === "Android" || effectKey === "Synth Mind") {
-            // Hard-lock to root or fifth in the chosen key
-            const robotPcs = [rootPc, (rootPc + 7) % 12];
-            let bestDist = 99;
-            for (let cand = Math.floor(detectedMidi) - 6; cand <= Math.ceil(detectedMidi) + 6; cand++) {
-              const pc = ((cand % 12) + 12) % 12;
-              if (!robotPcs.includes(pc)) continue;
-              const d = Math.abs(cand - detectedMidi);
-              if (d < bestDist) {
-                bestDist = d;
-                targetMidi = cand;
-              }
-            }
-          } else {
-            let bestDist = 99;
-            for (let cand = Math.floor(detectedMidi) - 4; cand <= Math.ceil(detectedMidi) + 4; cand++) {
-              const pc = ((cand % 12) + 12) % 12;
-              if (!allowedPcs.has(pc)) continue;
-              const d = Math.abs(cand - detectedMidi);
-              if (d < bestDist) {
-                bestDist = d;
-                targetMidi = cand;
-              }
-            }
-          }
-
-          const snappedMidi = detectedMidi + (targetMidi - detectedMidi) * strengthFactor + extraSemitones;
-          const rawRatio = Math.pow(2, (snappedMidi - detectedMidi) / 12);
-          ratio = Math.max(0.5, Math.min(2.0, rawRatio));
+        diffBuf[tau] = sum;
+        runningSum += sum;
+        const val = runningSum > 1e-9 ? (sum * tau) / runningSum : 1.0;
+        cmndf[tau] = val;
+        if (tau >= minTau && val < bestVal) {
+          bestVal = val;
+          bestTau = tau;
         }
       }
 
-      // Instant zero-glide quantization for hard-tune modes; smooth retune for Classic/Melodic
-      const glide = hardLock ? 0.92 : 0.55;
-      prevRatio = prevRatio + (ratio - prevRatio) * glide;
-      ratios[f] = prevRatio;
+      // Pick first local minimum below 0.28 threshold (prevents octave-down errors)
+      let chosenTau = -1;
+      for (let tau = minTau + 1; tau < maxTau; tau++) {
+        if (cmndf[tau] < 0.28 && cmndf[tau] <= cmndf[tau - 1] && cmndf[tau] <= cmndf[tau + 1]) {
+          chosenTau = tau;
+          break;
+        }
+      }
+      if (chosenTau < 0 && bestVal < 0.42) {
+        chosenTau = bestTau;
+      }
+
+      if (chosenTau <= 0) {
+        detectedPeriods[f] = 0;
+        targetPeriods[f] = 0;
+        continue;
+      }
+
+      // Parabolic interpolation around chosenTau for sub-sample pitch accuracy
+      let refinedTau = chosenTau;
+      if (chosenTau > minTau && chosenTau < maxTau) {
+        const s0 = cmndf[chosenTau - 1];
+        const s1 = cmndf[chosenTau];
+        const s2 = cmndf[chosenTau + 1];
+        const denom = 2 * (2 * s1 - s2 - s0);
+        if (Math.abs(denom) > 1e-6) {
+          refinedTau = chosenTau + (s2 - s0) / denom;
+        }
+      }
+
+      const detectedHz = sr / refinedTau;
+      const detectedMidi = 69 + 12 * Math.log2(detectedHz / 440);
+      let snappedNote = Math.round(detectedMidi);
+
+      if (isRobotLock) {
+        // Hard-lock to root note in the selected key
+        const candidates = [rootPc, (rootPc + 7) % 12];
+        let bestDist = 99;
+        for (let cand = Math.floor(detectedMidi) - 6; cand <= Math.ceil(detectedMidi) + 6; cand++) {
+          const pc = ((cand % 12) + 12) % 12;
+          if (!candidates.includes(pc)) continue;
+          const d = Math.abs(cand - detectedMidi);
+          if (d < bestDist) {
+            bestDist = d;
+            snappedNote = cand;
+          }
+        }
+      } else {
+        let bestDist = 99;
+        for (let cand = Math.floor(detectedMidi) - 4; cand <= Math.ceil(detectedMidi) + 4; cand++) {
+          const pc = ((cand % 12) + 12) % 12;
+          if (!allowedPcs.has(pc)) continue;
+          const d = Math.abs(cand - detectedMidi);
+          if (d < bestDist) {
+            bestDist = d;
+            snappedNote = cand;
+          }
+        }
+      }
+
+      let targetMidi = detectedMidi + (snappedNote - detectedMidi) * strengthFactor + extraSemitones;
+      if (prevTargetMidi > 0 && !hardLock) {
+        // Smooth retune speed for Classic / Melodic
+        targetMidi = prevTargetMidi + (targetMidi - prevTargetMidi) * 0.55;
+      }
+      prevTargetMidi = targetMidi;
+
+      const targetHz = 440 * Math.pow(2, (targetMidi - 69) / 12);
+      detectedPeriods[f] = refinedTau;
+      targetPeriods[f] = Math.max(minTau * 0.5, Math.min(maxTau * 2.2, sr / targetHz));
     }
 
-    // Overlap-Add resynthesis per channel (preserves exact clip duration!)
+    // 2. Find pitch-synchronous marks (exact local waveform peaks) across the buffer
+    const marks: number[] = [];
+    const markPeriods: number[] = [];
+    let pos = 0;
+    while (pos < len - 16) {
+      const fIdx = Math.min(numFrames - 1, Math.floor(pos / analysisHop));
+      const p = detectedPeriods[fIdx];
+      if (p <= 0) {
+        // Unvoiced region: advance cleanly in 128-sample steps
+        pos += 128;
+        continue;
+      }
+      // Snap pitch mark to the strongest local peak within +-0.25*period so every grain is phase-aligned
+      const searchR = Math.max(4, Math.floor(p * 0.25));
+      const lo = Math.max(0, Math.floor(pos - searchR));
+      const hi = Math.min(len - 1, Math.floor(pos + searchR));
+      let peakIdx = Math.floor(pos);
+      let peakVal = -1e9;
+      for (let i = lo; i <= hi; i++) {
+        if (refData[i] > peakVal) {
+          peakVal = refData[i];
+          peakIdx = i;
+        }
+      }
+      marks.push(peakIdx);
+      markPeriods.push(p);
+      pos = peakIdx + p;
+    }
+
+    // 3. TD-PSOLA Resynthesis per channel (100% phase-aligned, formant-preserving, exact duration!)
     for (let ch = 0; ch < buffer.numberOfChannels; ch++) {
       const inp = buffer.getChannelData(ch);
       const out = outBuf.getChannelData(ch);
       const norm = new Float32Array(len);
 
+      // Copy unvoiced regions directly (preserves crisp breaths, "s", "t", "k" consonants!)
       for (let f = 0; f < numFrames; f++) {
-        const start = f * hop;
-        const r = ratios[f];
-        const center = frameSize * 0.5;
-        for (let i = 0; i < frameSize; i++) {
-          const outIdx = start + i;
-          if (outIdx >= len) break;
-          const w = hann[i];
-          const srcPos = start + center + (i - center) * r;
-          const idx0 = Math.floor(srcPos);
-          const frac = srcPos - idx0;
-          if (idx0 >= 0 && idx0 + 1 < len) {
-            const sample = inp[idx0] * (1 - frac) + inp[idx0 + 1] * frac;
-            out[outIdx] += sample * w;
-            norm[outIdx] += w;
-          }
+        if (detectedPeriods[f] > 0) continue;
+        const start = f * analysisHop;
+        const end = Math.min(len, start + analysisHop);
+        for (let i = start; i < end; i++) {
+          out[i] += inp[i] * 0.5;
+          norm[i] += 0.5;
         }
       }
+
+      // Synthesize voiced regions pitch-period by pitch-period at exact targetPeriod
+      if (marks.length > 0) {
+        let mCursor = 0;
+        let synthPos = marks[0];
+
+        while (synthPos < len - 16) {
+          const fIdx = Math.min(numFrames - 1, Math.floor(synthPos / analysisHop));
+          const tPer = targetPeriods[fIdx];
+          const dPer = detectedPeriods[fIdx];
+
+          if (tPer <= 0 || dPer <= 0) {
+            // Jump to next voiced mark
+            while (mCursor < marks.length && marks[mCursor] <= synthPos + 64) mCursor++;
+            if (mCursor >= marks.length) break;
+            synthPos = marks[mCursor];
+            continue;
+          }
+
+          // Find closest input pitch mark to synthPos
+          while (mCursor + 1 < marks.length && Math.abs(marks[mCursor + 1] - synthPos) <= Math.abs(marks[mCursor] - synthPos)) {
+            mCursor++;
+          }
+
+          const srcCenter = marks[mCursor];
+          const srcPeriod = markPeriods[mCursor];
+          // For Chipmunk Pop / Glitch Candy, resample inside the grain to intentionally shift vocal formants
+          const formantScale = shiftFormants ? Math.max(0.55, Math.min(1.85, srcPeriod / tPer)) : 1.0;
+          // True TD-PSOLA: grain half-width = 1 input period (srcPeriod) so downward shifts (-12 st) never copy 2 cycles!
+          const halfGrain = Math.max(20, Math.round(shiftFormants ? tPer : srcPeriod));
+          const grainLen = halfGrain * 2;
+          const dstCenter = Math.round(synthPos);
+
+          for (let i = -halfGrain; i < halfGrain; i++) {
+            const dstIdx = dstCenter + i;
+            if (dstIdx < 0 || dstIdx >= len) continue;
+            const w = 0.5 * (1 + Math.cos((Math.PI * i) / halfGrain)); // symmetric Hann window centered at 0
+            const srcPos = srcCenter + i * formantScale;
+            const idx0 = Math.floor(srcPos);
+            const frac = srcPos - idx0;
+            if (idx0 >= 0 && idx0 + 1 < len) {
+              const sample = inp[idx0] * (1 - frac) + inp[idx0 + 1] * frac;
+              out[dstIdx] += sample * w;
+              norm[dstIdx] += w;
+            }
+          }
+
+          synthPos += tPer;
+          if (grainLen <= 0) break;
+        }
+      }
+
       for (let i = 0; i < len; i++) {
-        out[i] = norm[i] > 1e-4 ? out[i] / norm[i] : inp[i];
+        out[i] = norm[i] > 1e-4 ? out[i] / norm[i] : 0;
       }
     }
 
-    // Keep cache compact (max 8 variants per buffer)
     if (perBuf.size >= 8) {
       const firstKey = perBuf.keys().next().value;
       if (firstKey) perBuf.delete(firstKey);
@@ -1842,11 +1992,13 @@ class YartAudioEngine {
                 ? 2
                 : 0;
 
-    // Apply real scale-aware PSOLA pitch correction when AutoPitch is enabled
+    const shiftFormants = fxName === "Chipmunk Pop" || fxName === "Glitch Candy";
+
+    // Apply real scale-aware YIN + TD-PSOLA pitch correction when AutoPitch is enabled
     let playBuf = buffer;
     if (apActive && autoPitch) {
       try {
-        playBuf = this.getAutoPitchedBuffer(ctx, buffer, autoPitch, leadShift);
+        playBuf = this.getAutoPitchedBuffer(ctx, buffer, autoPitch, leadShift, shiftFormants);
       } catch {
         playBuf = buffer;
       }
