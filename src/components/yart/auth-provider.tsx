@@ -142,6 +142,13 @@ function writeLocalSession(user: AuthUser | null): void {
   }
 }
 
+function getAuthRedirectUrl(): string | undefined {
+  if (typeof window === "undefined") return undefined;
+  const envOrigin = process.env.NEXT_PUBLIC_SITE_URL?.trim().replace(/\/+$/, "");
+  const origin = envOrigin && /^https?:\/\//i.test(envOrigin) ? envOrigin : window.location.origin.replace(/\/+$/, "");
+  return `${origin}/auth/callback`;
+}
+
 export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [user, setUser] = useState<AuthUser | null>(null);
   const [loading, setLoading] = useState(true);
@@ -158,11 +165,28 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }
 
     let mounted = true;
-    void sb.auth.getSession().then(({ data }) => {
+    const init = async () => {
+      // Handle OAuth / email verification ?code= even if Supabase redirected to "/" instead of "/auth/callback"
+      if (typeof window !== "undefined") {
+        const params = new URLSearchParams(window.location.search);
+        const code = params.get("code");
+        if (code && window.location.pathname !== "/auth/callback") {
+          try {
+            await sb.auth.exchangeCodeForSession(code);
+            params.delete("code");
+            const cleanUrl = `${window.location.pathname}${params.toString() ? `?${params.toString()}` : ""}${window.location.hash}`;
+            window.history.replaceState({}, "", cleanUrl);
+          } catch {
+            // ignore if already exchanged
+          }
+        }
+      }
+      const { data } = await sb.auth.getSession();
       if (!mounted) return;
       setUser(data.session?.user ? mapSupabaseUser(data.session.user) : null);
       setLoading(false);
-    });
+    };
+    void init();
 
     const { data: sub } = sb.auth.onAuthStateChange((_event, session) => {
       if (!mounted) return;
@@ -201,8 +225,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
       const sb = getSupabaseClient();
       if (sb) {
-        const redirectTo =
-          typeof window !== "undefined" ? `${window.location.origin}/auth/callback` : undefined;
+        const redirectTo = getAuthRedirectUrl();
         const { data, error } = await sb.auth.signUp({
           email: cleanEmail,
           password,
@@ -313,7 +336,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       };
     }
 
-    const redirectTo = `${window.location.origin}/auth/callback`;
+    const redirectTo = getAuthRedirectUrl();
     const { error } = await sb.auth.signInWithOAuth({
       provider: "google",
       options: {

@@ -93,8 +93,33 @@ export function AutoPitchPanel({
 }: AutoPitchPanelProps) {
   const [category, setCategory] = useState<AutoPitchCategory>(settings.category ?? "Essentials");
   const [monitoring, setMonitoring] = useState(false);
+  const [inputLevel, setInputLevel] = useState(0);
   const [advOpen, setAdvOpen] = useState(false);
   const dialDrag = useRef<{ y: number; v: number } | null>(null);
+
+  React.useEffect(() => {
+    if (!monitoring) {
+      yartAudio.stopLiveMonitoring();
+      return;
+    }
+    let active = true;
+    let rafId = 0;
+    void yartAudio.startLiveMonitoring(fxChain).then((ok) => {
+      if (!ok && active) setMonitoring(false);
+    });
+    const meterLoop = () => {
+      if (!active) return;
+      setInputLevel(yartAudio.getMonitorLevel());
+      rafId = window.requestAnimationFrame(meterLoop);
+    };
+    rafId = window.requestAnimationFrame(meterLoop);
+    return () => {
+      active = false;
+      window.cancelAnimationFrame(rafId);
+      yartAudio.stopLiveMonitoring();
+      setInputLevel(0);
+    };
+  }, [monitoring, fxChain]);
 
   const selectedEffect = settings.effectName ?? settings.mode;
   const visibleEffects = BANDLAB_AUTOPITCH_EFFECTS.filter((fx) => fx.category === category);
@@ -114,7 +139,7 @@ export function AutoPitchPanel({
 
   return (
     <div className="flex h-full items-stretch justify-between gap-4 px-2 select-none">
-      {/* LEFT: BANDLAB INPUT COLUMN (s04.png) */}
+      {/* LEFT: BANDLAB INPUT COLUMN (s04.png) WITH REAL LIVE MONITORING & LEVEL METER */}
       <div className="hidden lg:flex w-[184px] shrink-0 flex-col justify-center gap-2.5 pr-2">
         <div className="text-xs font-semibold text-white">Input</div>
         <div className="rounded-lg border border-white/10 bg-[#140e24] px-3 py-1.5 text-xs text-white/60 flex items-center gap-2">
@@ -124,18 +149,30 @@ export function AutoPitchPanel({
         <div className="rounded-lg border border-white/10 bg-[#140e24] px-3 py-1.5 text-xs text-white/60">
           Channel 1
         </div>
-        <div className="flex items-center gap-2 pt-1">
+        <div className="space-y-1">
+          <div className="flex items-center justify-between text-[10px] text-white/50">
+            <span>Input Level</span>
+            <span>{monitoring ? `${Math.round(inputLevel * 100)}%` : "Idle"}</span>
+          </div>
+          <div className="h-1.5 w-full rounded-full bg-white/10 overflow-hidden">
+            <div
+              className="h-full rounded-full bg-gradient-to-r from-[#22c55e] via-[#a855f7] to-[#f43f5e] transition-all duration-75"
+              style={{ width: `${Math.round(inputLevel * 100)}%` }}
+            />
+          </div>
+        </div>
+        <div className="flex items-center gap-2 pt-0.5">
           <button
             type="button"
             onClick={() => setMonitoring((m) => !m)}
             className={`inline-flex flex-1 items-center justify-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-semibold transition cursor-pointer ${
               monitoring
-                ? "bg-[#7c3aed] text-white"
+                ? "bg-[#7c3aed] text-white shadow-[0_0_12px_rgba(124,58,237,0.5)]"
                 : "border border-white/15 bg-[#18102b] text-white/80 hover:text-white"
             }`}
           >
             <Headphones className="h-3.5 w-3.5" />
-            Monitoring
+            {monitoring ? "Monitoring ON" : "Monitoring"}
           </button>
         </div>
         <label className="inline-flex items-center gap-2 text-[11px] text-[#b6a6d9] cursor-pointer pt-0.5">

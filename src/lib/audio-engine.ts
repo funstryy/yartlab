@@ -505,10 +505,24 @@ class YartAudioEngine {
       volume: number;
       pan: number;
     }>,
+    audioClips?: Array<{
+      buffer: AudioBuffer;
+      startSec: number;
+      durationSec: number;
+      volume: number;
+      pan: number;
+      fxChain?: FxModuleInstance[];
+      autoPitch?: AutoPitchSettings;
+    }>,
   ): Promise<Blob> {
     const sampleRate = 44100;
     const stepSec = 60 / bpm / 4;
-    const totalSec = bars * 16 * stepSec + 0.8;
+    let totalSec = bars * 16 * stepSec + 0.8;
+    if (audioClips) {
+      for (const c of audioClips) {
+        totalSec = Math.max(totalSec, c.startSec + c.durationSec + 0.8);
+      }
+    }
     const offline = new OfflineAudioContext(2, Math.ceil(totalSec * sampleRate), sampleRate);
     const noiseBuf = this.createNoiseBuffer(offline);
 
@@ -535,6 +549,33 @@ class YartAudioEngine {
         osc.stop(when + 0.28);
       } else {
         this.scheduleVoiceOnContext(offline, master, noiseBuf, ev.instrument, ev.step, when, ev.volume, false, ev.pan);
+      }
+    }
+
+    // Mix real recorded vocal takes & imported audio stems into the offline WAV bounce!
+    if (audioClips && audioClips.length > 0) {
+      const liveCtx = this.ensureContext();
+      for (const clip of audioClips) {
+        try {
+          let bufToPlay = clip.buffer;
+          if (liveCtx && clip.autoPitch?.enabled && (clip.autoPitch.strength ?? 0) > 0) {
+            const fxName = clip.autoPitch.effectName ?? clip.autoPitch.mode ?? "Classic";
+            const leadShift = fxName === "Chip" ? 7 : fxName === "Gorgon" ? -12 : 0;
+            bufToPlay = this.getAutoPitchedBuffer(liveCtx, clip.buffer, clip.autoPitch, leadShift, fxName === "Chip");
+          }
+          const src = offline.createBufferSource();
+          src.buffer = bufToPlay;
+          const g = offline.createGain();
+          g.gain.value = Math.max(0, Math.min(1.25, clip.volume));
+          const p = offline.createStereoPanner();
+          p.pan.value = Math.max(-1, Math.min(1, clip.pan));
+          src.connect(g);
+          g.connect(p);
+          p.connect(master);
+          src.start(Math.max(0, clip.startSec), 0, Math.min(bufToPlay.duration, clip.durationSec));
+        } catch {
+          // skip corrupt clip
+        }
       }
     }
 
@@ -1951,6 +1992,90 @@ class YartAudioEngine {
     return outBuf;
   }
 
+  private trackBuses = new Map<string, { gain: GainNode; panner: StereoPannerNode }>();
+  private monitorStream: MediaStream | null = null;
+  private monitorSource: MediaStreamAudioSourceNode | null = null;
+  private monitorAnalyser: AnalyserNode | null = null;
+  private monitorGain: GainNode | null = null;
+
+  private getTrackBus(ctx: AudioContext, trackId: string): { gain: GainNode; panner: StereoPannerNode } | null {
+    if (!this.lowShelf) return null;
+    const existing = this.trackBuses.get(trackId);
+    if (existing && existing.gain.context === ctx) return existing;
+    const gain = ctx.createGain();
+    const panner = ctx.createStereoPanner();
+    gain.connect(panner);
+    panner.connect(this.lowShelf);
+    const bus = { gain, panner };
+    this.trackBuses.set(trackId, bus);
+    return bus;
+  }
+
+  public updateTrackMix(trackId: string, volume: number, pan: number, audible: boolean): void {
+    const ctx = this.ctx;
+    if (!ctx) return;
+    const bus = this.trackBuses.get(trackId);
+    if (!bus) return;
+    const now = ctx.currentTime;
+    const targetVol = audible ? Math.max(0, Math.min(1.25, volume)) : 0;
+    bus.gain.gain.setTargetAtTime(targetVol, now, 0.015);
+    bus.panner.pan.setTargetAtTime(Math.max(-1, Math.min(1, pan)), now, 0.015);
+  }
+
+  public async startLiveMonitoring(fxChain?: FxModuleInstance[]): Promise<boolean> {
+    this.stopLiveMonitoring();
+    const ctx = this.ensureContext();
+    if (!ctx || !this.lowShelf || typeof navigator === "undefined" || !navigator.mediaDevices?.getUserMedia) {
+      return false;
+    }
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({
+        audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false },
+      });
+      this.monitorStream = stream;
+      const src = ctx.createMediaStreamSource(stream);
+      const analyser = ctx.createAnalyser();
+      analyser.fftSize = 256;
+      const outGain = ctx.createGain();
+      outGain.gain.value = 0.85;
+      src.connect(analyser);
+      this.connectThroughFxChain(ctx, analyser, outGain, fxChain, 600, false);
+      outGain.connect(this.lowShelf);
+      this.monitorSource = src;
+      this.monitorAnalyser = analyser;
+      this.monitorGain = outGain;
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  public stopLiveMonitoring(): void {
+    try {
+      this.monitorSource?.disconnect();
+      this.monitorGain?.disconnect();
+    } catch {
+      // ignore
+    }
+    this.monitorStream?.getTracks().forEach((t) => t.stop());
+    this.monitorStream = null;
+    this.monitorSource = null;
+    this.monitorAnalyser = null;
+    this.monitorGain = null;
+  }
+
+  public getMonitorLevel(): number {
+    if (!this.monitorAnalyser) return 0;
+    const data = new Uint8Array(this.monitorAnalyser.fftSize);
+    this.monitorAnalyser.getByteTimeDomainData(data);
+    let sum = 0;
+    for (let i = 0; i < data.length; i++) {
+      const v = (data[i] - 128) / 128;
+      sum += v * v;
+    }
+    return Math.min(1, Math.sqrt(sum / data.length) * 3.5);
+  }
+
   public playAudioBufferClip(
     buffer: AudioBuffer,
     volume = 0.8,
@@ -1959,6 +2084,7 @@ class YartAudioEngine {
     offsetSec = 0,
     durationSec?: number,
     autoPitch?: AutoPitchSettings,
+    trackId?: string,
   ): AudioBufferSourceNode | null {
     const ctx = this.ensureContext();
     if (!ctx || !this.lowShelf) return null;
@@ -1971,10 +2097,16 @@ class YartAudioEngine {
     const safeDur = durationSec !== undefined ? Math.max(0.05, Math.min(buffer.duration - safeOffset, durationSec)) : undefined;
     const effectiveDur = safeDur ?? buffer.duration - safeOffset;
 
+    const liveBus = trackId ? this.getTrackBus(ctx, trackId) : null;
+    if (liveBus) {
+      liveBus.gain.gain.setValueAtTime(Math.max(0, Math.min(1.25, volume)), ctx.currentTime);
+      liveBus.panner.pan.setValueAtTime(Math.max(-1, Math.min(1, pan)), ctx.currentTime);
+    }
+
     const masterSum = ctx.createGain();
-    masterSum.gain.value = Math.max(0, Math.min(1.25, volume));
+    masterSum.gain.value = liveBus ? 1.0 : Math.max(0, Math.min(1.25, volume));
     const panner = ctx.createStereoPanner();
-    panner.pan.value = Math.max(-1, Math.min(1, pan));
+    panner.pan.value = liveBus ? 0 : Math.max(-1, Math.min(1, pan));
 
     const apActive = Boolean(autoPitch?.enabled && (autoPitch.strength ?? 0) > 0);
     const apStrength = apActive ? Math.max(0, Math.min(1, (autoPitch?.strength ?? 65) / 100)) : 0;
@@ -2252,7 +2384,7 @@ class YartAudioEngine {
     }
 
     masterSum.connect(panner);
-    this.connectThroughFxChain(ctx, panner, this.lowShelf, fxChain, effectiveDur, true);
+    this.connectThroughFxChain(ctx, panner, liveBus ? liveBus.gain : this.lowShelf, fxChain, effectiveDur, true);
 
     this.activeClipSources.add(src);
     src.onended = () => this.activeClipSources.delete(src);

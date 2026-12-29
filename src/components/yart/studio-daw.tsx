@@ -61,6 +61,7 @@ import {
   type ProjectRevision,
   type TrackKind,
 } from "@/lib/projects-store";
+import { saveAudioBlob, loadAudioBlob } from "@/lib/audio-storage";
 import {
   BUILTIN_FX_PRESETS,
   DEFAULT_AUTOPITCH,
@@ -69,6 +70,7 @@ import {
   getAllFxPlugins,
   loadUserPlugins,
   loadUserPresets,
+  type AutoPitchSettings,
   type FxModuleInstance,
   type FxPluginDef,
   type FxPreset,
@@ -463,27 +465,66 @@ export function StudioDaw() {
     return () => window.cancelAnimationFrame(raf);
   }, [flashBanner]);
 
-  // Hydrate any saved recording audioDataUrl into AudioBuffers so reopened projects play with AutoPitch & FX
+  // Real-time live mixer bus sync (Volume, Pan, Mute, Solo update playing audio with 0ms latency!)
   useEffect(() => {
-    const missing = tracks.filter((t) => t.kind === "audio" && t.audioDataUrl && !audioBuffersRef.current[t.id]);
+    const anySolo = tracks.some((t) => t.solo);
+    const gainScale = tracks.length > 10 ? 6 / tracks.length : 1;
+    for (const t of tracks) {
+      const audible = anySolo ? t.solo : !t.muted;
+      yartAudio.updateTrackMix(t.id, t.volume * gainScale, t.pan, audible && !t.isLiveRecording);
+    }
+  }, [tracks]);
+
+  // Hydrate saved recordings & imported stems from IndexedDB (unlimited size) or audioDataUrl
+  useEffect(() => {
+    const missing = tracks.filter(
+      (t) =>
+        t.kind === "audio" &&
+        (!audioBuffersRef.current[t.id] || t.clips.some((c) => !clipBuffersRef.current[c.id])),
+    );
     if (missing.length === 0) return;
     let cancelled = false;
     (async () => {
       const ctx = yartAudio.ensureContext();
       if (!ctx) return;
       for (const trk of missing) {
-        if (cancelled || !trk.audioDataUrl || audioBuffersRef.current[trk.id]) continue;
-        try {
-          const res = await fetch(trk.audioDataUrl);
-          const arrBuf = await res.arrayBuffer();
-          const decoded = await ctx.decodeAudioData(arrBuf);
-          if (!cancelled) {
-            audioBuffersRef.current[trk.id] = decoded;
-            const peaks = extractAudioBufferPeaks(decoded, 1024);
-            setAudioPeaksByTrack((prev) => (prev[trk.id] ? prev : { ...prev, [trk.id]: peaks }));
+        if (cancelled) return;
+        // 1. Try per-clip IndexedDB blobs first
+        for (const clip of trk.clips) {
+          if (cancelled || clipBuffersRef.current[clip.id]) continue;
+          try {
+            const blob = await loadAudioBlob(clip.id);
+            if (blob && !cancelled) {
+              const decoded = await ctx.decodeAudioData(await blob.arrayBuffer());
+              clipBuffersRef.current[clip.id] = decoded;
+              if (!audioBuffersRef.current[trk.id]) {
+                audioBuffersRef.current[trk.id] = decoded;
+                const peaks = extractAudioBufferPeaks(decoded, 1024);
+                setAudioPeaksByTrack((prev) => (prev[trk.id] ? prev : { ...prev, [trk.id]: peaks }));
+              }
+            }
+          } catch {
+            // ignore
           }
-        } catch {
-          // ignore undecodable stored audio
+        }
+        // 2. Fallback to track-level IndexedDB blob or audioDataUrl
+        if (!audioBuffersRef.current[trk.id]) {
+          try {
+            const trackBlob = await loadAudioBlob(trk.id);
+            const arrBuf = trackBlob
+              ? await trackBlob.arrayBuffer()
+              : trk.audioDataUrl
+                ? await (await fetch(trk.audioDataUrl)).arrayBuffer()
+                : null;
+            if (arrBuf && !cancelled) {
+              const decoded = await ctx.decodeAudioData(arrBuf);
+              audioBuffersRef.current[trk.id] = decoded;
+              const peaks = extractAudioBufferPeaks(decoded, 1024);
+              setAudioPeaksByTrack((prev) => (prev[trk.id] ? prev : { ...prev, [trk.id]: peaks }));
+            }
+          } catch {
+            // ignore undecodable stored audio
+          }
         }
       }
     })();
@@ -955,6 +996,7 @@ export function StudioDaw() {
               offsetSec,
               remainingSec,
               track.autoPitch,
+              track.id,
             );
           }
         }
@@ -1475,6 +1517,8 @@ export function StudioDaw() {
         stream.getTracks().forEach((t) => t.stop());
         localRecStreamRef.current = null;
         const blob = new Blob(chunks, { type: recorder.mimeType || "audio/webm" });
+        void saveAudioBlob(recClipId, blob);
+        void saveAudioBlob(recId, blob);
         const url = URL.createObjectURL(blob);
         let finalPeaks = livePeaksBuf.length > 0 ? livePeaksBuf : [0.2, 0.5, 0.4];
         let audioDataUrl: string | undefined;
@@ -1594,6 +1638,7 @@ export function StudioDaw() {
     const file = e.target.files?.[0];
     if (!file) return;
     const trackId = nextId("trk-imp");
+    void saveAudioBlob(trackId, file);
     const ctx = yartAudio.ensureContext();
     let importedBars = 4;
     if (ctx) {
@@ -1671,7 +1716,37 @@ export function StudioDaw() {
         }
       }
 
-      const blob = await yartAudio.renderOfflineWav(bpm, bars, events);
+      const audioClips: Array<{
+        buffer: AudioBuffer;
+        startSec: number;
+        durationSec: number;
+        volume: number;
+        pan: number;
+        fxChain?: FxModuleInstance[];
+        autoPitch?: AutoPitchSettings;
+      }> = [];
+      const secPerBar = (60 / bpm) * 4;
+
+      for (const track of tracks) {
+        if (track.kind !== "audio" || track.isLiveRecording) continue;
+        const audible = anySolo ? track.solo : !track.muted;
+        if (!audible) continue;
+        for (const clip of track.clips) {
+          const buf = clipBuffersRef.current[clip.id] ?? audioBuffersRef.current[track.id];
+          if (!buf) continue;
+          audioClips.push({
+            buffer: buf,
+            startSec: clip.startBar * secPerBar,
+            durationSec: clip.lengthBars * secPerBar,
+            volume: track.volume,
+            pan: track.pan,
+            fxChain: track.fxChain,
+            autoPitch: track.autoPitch,
+          });
+        }
+      }
+
+      const blob = await yartAudio.renderOfflineWav(bpm, bars, events, audioClips);
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
       a.href = url;
