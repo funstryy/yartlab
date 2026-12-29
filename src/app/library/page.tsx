@@ -315,7 +315,7 @@ export default function LibraryPage() {
                   className="flex items-center justify-between gap-3 py-3 px-2 rounded-xl hover:bg-[#14141a] transition group"
                 >
                   <Link
-                    href={`/studio?project=${encodeURIComponent(proj.id)}`}
+                    href={`/projects/${encodeURIComponent(proj.id)}`}
                     className="flex items-center gap-3.5 min-w-0 flex-1"
                   >
                     <img
