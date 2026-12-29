@@ -1,5 +1,6 @@
 "use client";
 
+import { Knob } from "./knob";
 import React, { useMemo, useRef, useState } from "react";
 import {
   Plus,
@@ -366,38 +367,29 @@ export function FxPedalboard({
                   </div>
                 </div>
 
-                <div className="flex-1 flex flex-col justify-center gap-1.5 pt-1.5">
+                <div className="flex-1 flex flex-wrap content-center justify-center gap-x-1 gap-y-1 pt-1.5">
                   {def.params.map((param) => {
                     const val = mod.params[param.key] ?? param.defaultValue;
                     return (
-                      <label key={param.key} className="block">
-                        <div className="flex justify-between text-[10px] mb-0.5">
-                          <span className="text-[#9aa0ab]">{param.label}</span>
-                          <span className="font-mono text-white">
-                            {val}
-                            {param.unit ?? ""}
-                          </span>
-                        </div>
-                        <input
-                          type="range"
-                          min={param.min}
-                          max={param.max}
-                          step={param.step}
-                          value={val}
-                          onChange={(e) => {
-                            const num = Number(e.target.value);
-                            onChangeChain(
-                              fxChain.map((item) =>
-                                item.instanceId === mod.instanceId
-                                  ? { ...item, params: { ...item.params, [param.key]: num } }
-                                  : item,
-                              ),
-                              activePresetName,
-                            );
-                          }}
-                          className="w-full h-1 accent-[#a855f7]"
-                        />
-                      </label>
+                      <Knob
+                        key={param.key}
+                        label={param.label}
+                        value={val}
+                        min={param.min}
+                        max={param.max}
+                        step={param.step}
+                        unit={param.unit}
+                        onChange={(num) =>
+                          onChangeChain(
+                            fxChain.map((item) =>
+                              item.instanceId === mod.instanceId
+                                ? { ...item, params: { ...item.params, [param.key]: num } }
+                                : item,
+                            ),
+                            activePresetName,
+                          )
+                        }
+                      />
                     );
                   })}
                 </div>
@@ -409,7 +401,7 @@ export function FxPedalboard({
         <button
           type="button"
           onClick={() => setAddModalOpen(true)}
-          className="w-[124px] shrink-0 rounded-lg border border-dashed border-[#2d323e] bg-[#12141a] flex flex-col items-center justify-center gap-1.5 text-[#8e95a3] hover:border-[#3b5bff] hover:text-white cursor-pointer"
+          className="w-[172px] shrink-0 rounded-lg border border-dashed border-[#2d323e] bg-[#12141a] flex flex-col items-center justify-center gap-1.5 text-[#8e95a3] hover:border-[#3b5bff] hover:text-white cursor-pointer"
         >
           <Plus className="h-5 w-5" />
           <span className="text-[11px] font-medium">Add Effect</span>

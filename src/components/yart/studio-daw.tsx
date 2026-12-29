@@ -1601,7 +1601,7 @@ export function StudioDaw() {
           >
             <Menu className="h-4 w-4" />
           </Link>
-          <Link href="/" className="flex items-center" aria-label="YartStudio Home">
+          <Link href="/" className="flex items-center" aria-label="YartLab Home">
             <BrandLogo inverted />
           </Link>
           <span className="hidden xl:inline-flex items-center gap-1.5 rounded-full border border-purple-500/30 bg-purple-500/10 px-2.5 py-0.5 text-[10px] font-medium text-purple-200">
@@ -1839,19 +1839,6 @@ export function StudioDaw() {
           >
             <Cpu className="h-3.5 w-3.5" />
             <span className="hidden md:inline">Plugins &amp; VST</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setRightDrawer((d) => (d === "sounds" ? "none" : "sounds"))}
-            className={`inline-flex h-7 items-center gap-1.5 rounded-full px-3 text-xs font-medium cursor-pointer ${
-              rightDrawer === "sounds"
-                ? "bg-white text-[#110a1f]"
-                : "border border-[#38255e] bg-[#170d2e] text-[#d9ccfa] hover:text-white"
-            }`}
-          >
-            <Disc3 className="h-3.5 w-3.5" />
-            <span className="hidden sm:inline">Sounds</span>
           </button>
 
           <button
@@ -2420,76 +2407,6 @@ export function StudioDaw() {
           </aside>
         )}
 
-        {/* RIGHT BANDLAB SOUNDS PANEL — PURPLE-BLACK OMBRE */}
-        {rightDrawer === "sounds" && (
-          <aside
-            className="w-[290px] shrink-0 border-l border-[#2e1f4d] flex flex-col"
-            style={{ background: "linear-gradient(180deg, #130a29 0%, #090612 100%)" }}
-          >
-            <div className="flex items-center justify-between border-b border-[#2e1f4d] px-3 py-2.5">
-              <span className="text-xs font-semibold text-white">YartStudio Sounds</span>
-              <button
-                type="button"
-                onClick={() => {
-                  yartAudio.stopPreview();
-                  setPreviewLoopId(null);
-                  setRightDrawer("none");
-                }}
-                className="text-[#a493c9] hover:text-white cursor-pointer"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-            <div className="flex-1 overflow-y-auto divide-y divide-[#23173d]">
-              {libraryLoops.map((loop) => {
-                const isPrev = previewLoopId === loop.id;
-                return (
-                  <div key={loop.id} className="p-2.5 hover:bg-purple-500/[0.06] space-y-2">
-                    <div className="flex items-center justify-between gap-2">
-                      <div className="min-w-0">
-                        <div className="truncate text-xs font-medium text-white">{loop.title}</div>
-                        <div className="text-[10px] text-[#9b89c4]">
-                          {loop.genre} · {loop.bpm} BPM · {loop.musicalKey}
-                        </div>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          if (isPrev) {
-                            yartAudio.stopPreview();
-                            setPreviewLoopId(null);
-                          } else {
-                            setPreviewLoopId(loop.id);
-                            yartAudio.startGroovePreview(loop.seed, loop.bpm, () => setPreviewLoopId(null), 2);
-                          }
-                        }}
-                        className={`h-6 w-6 shrink-0 rounded-full flex items-center justify-center cursor-pointer ${
-                          isPrev
-                            ? "bg-gradient-to-r from-[#7c3aed] to-[#a855f7] text-white"
-                            : "bg-[#241645] text-white hover:bg-[#7c3aed]"
-                        }`}
-                      >
-                        {isPrev ? <Square className="h-2.5 w-2.5 fill-current" /> : <Play className="h-2.5 w-2.5 fill-current ml-0.5" />}
-                      </button>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        addNewTrack(
-                          loop.instrument === "Drums" ? "drums" : loop.instrument === "Bass" ? "bass" : "synth",
-                          loop.title,
-                        )
-                      }
-                      className="w-full rounded border border-[#342259] bg-[#160c2e] py-1 text-[11px] font-medium text-[#d8c7ff] hover:border-[#a855f7] hover:text-white cursor-pointer"
-                    >
-                      + Add to Track
-                    </button>
-                  </div>
-                );
-              })}
-            </div>
-          </aside>
-        )}
 
         {/* RIGHT PLUGINS, VSTS & BANDLAB PRESETS DRAWER — PURPLE-BLACK OMBRE */}
         {rightDrawer === "plugins" && (
@@ -2984,7 +2901,7 @@ export function StudioDaw() {
                 className="flex items-center justify-center gap-2 rounded-xl border border-[#2d323e] bg-[#101115] py-3 text-xs font-medium text-[#c7cdd8] hover:border-[#3b5bff] hover:text-white cursor-pointer"
               >
                 <Disc3 className="h-4 w-4 text-[#3b5bff]" />
-                Browse YartStudio Loops
+                Browse YartLab Loops
               </button>
             </div>
           </div>
