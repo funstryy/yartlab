@@ -157,41 +157,35 @@ export function StudioDaw() {
   const activeHandle = user ? `@${user.handle}` : "@yart_creator";
   const activeDisplayName = user ? user.displayName : "You";
 
-  const [projectId, setProjectId] = useState("proj-cobalt");
-  const [projectName, setProjectName] = useState("Cobalt Session");
-  const [collabCode, setCollabCode] = useState("YART-4920");
-  const [tracks, setTracks] = useState<DawTrack[]>(() => createStarterTracks());
-  const [audioPeaksByTrack, setAudioPeaksByTrack] = useState<Record<string, Float32Array>>({});
-  const [selectedTrackId, setSelectedTrackId] = useState<string>("trk-drums");
-  const [selectedClipRef, setSelectedClipRef] = useState<{ trackId: string; clipId: string } | null>({
-    trackId: "trk-drums",
-    clipId: "c-d1",
-  });
-
-  const [collaborators, setCollaborators] = useState<Collaborator[]>(DEFAULT_COLLABORATORS);
-  const [comments, setComments] = useState<CollabComment[]>(DEFAULT_COMMENTS);
-  const [revisions, setRevisions] = useState<ProjectRevision[]>(() => [
+  const [projectId, setProjectId] = useState("proj-new");
+  const [projectName, setProjectName] = useState("New Project");
+  const [collabCode, setCollabCode] = useState("YART-NEW");
+  const [tracks, setTracks] = useState<DawTrack[]>(() => [
     {
-      id: "rev-2",
-      version: 2,
-      note: "Added Cobalt Keys arp + sub bass drop on Bar 5",
-      author: "@milavance",
-      createdAt: "10m ago",
-      bpm: 120,
-      musicalKey: "C Minor",
-      tracks: createStarterTracks(),
-    },
-    {
-      id: "rev-1",
-      version: 1,
-      note: "Initial 808 drum skeleton",
-      author: "@yart_creator",
-      createdAt: "42m ago",
-      bpm: 120,
-      musicalKey: "C Minor",
-      tracks: createStarterTracks().slice(0, 2),
+      id: "trk-1",
+      name: "Voice/Audio",
+      kind: "audio",
+      color: "#a855f7",
+      volume: 0.85,
+      pan: 0,
+      muted: false,
+      solo: false,
+      fx: { ...DEFAULT_FX },
+      fxChain: [],
+      autoPitch: { ...DEFAULT_AUTOPITCH },
+      addedBy: "@you",
+      clips: [],
     },
   ]);
+  const [audioPeaksByTrack, setAudioPeaksByTrack] = useState<Record<string, Float32Array>>({});
+  const [selectedTrackId, setSelectedTrackId] = useState<string>("trk-1");
+  const [selectedClipRef, setSelectedClipRef] = useState<{ trackId: string; clipId: string } | null>(null);
+
+  const [collaborators, setCollaborators] = useState<Collaborator[]>(() => [
+    { id: "col-owner", name: "You", handle: "@you", role: "Owner", color: "#a855f7", online: true },
+  ]);
+  const [comments, setComments] = useState<CollabComment[]>([]);
+  const [revisions, setRevisions] = useState<ProjectRevision[]>([]);
 
   const [bpm, setBpm] = useState(120);
   const [musicalKey, setMusicalKey] = useState("C min");
@@ -330,6 +324,7 @@ export function StudioDaw() {
           flashBanner(`Joined live collab session ${matched.collabCode}`);
         }
       } else {
+        const randNum = Math.floor(Math.random() * 9000 + 1000);
         if (paramCollab) {
           const cleanCode = paramCollab.toUpperCase();
           setCollabCode(cleanCode);
@@ -337,12 +332,21 @@ export function StudioDaw() {
           setProjectName(`Collab Session ${cleanCode}`);
           setInviteModalOpen(true);
           flashBanner(`Opened live collab session ${cleanCode}`);
-        }
-        if (paramFork) {
-          setProjectId(`proj-fork-${Math.floor(Math.random() * 9000 + 1000)}`);
+        } else if (paramFork) {
+          const starter = createStarterTracks();
+          setProjectId(`proj-fork-${randNum}`);
           setProjectName(`${paramFork} (Fork)`);
-          setCollabCode(`YART-${Math.floor(Math.random() * 9000 + 1000)}`);
+          setCollabCode(`YART-${randNum}`);
+          setTracks(starter);
+          if (starter[0]) setSelectedTrackId(starter[0].id);
           flashBanner(`Forked "${paramFork}" into Studio`);
+        } else {
+          setProjectId(`proj-${randNum}`);
+          setCollabCode(`YART-${randNum}`);
+          setProjectName("New Project");
+          if (!paramPreset && !paramImporter) {
+            setAddTrackOpen(true);
+          }
         }
         if (paramBpm >= 70 && paramBpm <= 180) setBpm(paramBpm);
       }

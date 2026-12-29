@@ -182,57 +182,77 @@ export function FxPedalboard({
             </button>
 
             {presetPickerOpen && (
-              <div className="absolute left-0 bottom-full mb-2 z-40 w-[440px] max-w-[90vw] rounded-xl border border-[#2d313d] bg-[#16181f] p-3 shadow-2xl space-y-2.5">
-                <div className="flex items-center justify-between">
-                  <span className="text-xs font-semibold text-white">FX Presets ({allPresets.length})</span>
-                  <button
-                    type="button"
-                    onClick={() => setPresetPickerOpen(false)}
-                    className="text-[#8e95a3] hover:text-white cursor-pointer"
-                  >
-                    <X className="h-3.5 w-3.5" />
-                  </button>
-                </div>
-                <div className="flex flex-wrap gap-1">
-                  {presetCategories.map((cat) => (
+              <div
+                className="fixed inset-0 z-[130] flex items-center justify-center bg-black/65 p-4 backdrop-blur-xs"
+                onClick={() => setPresetPickerOpen(false)}
+              >
+                <div
+                  className="w-full max-w-2xl max-h-[80vh] rounded-2xl border border-[#322059] bg-[#120b22] text-white shadow-2xl flex flex-col overflow-hidden"
+                  onClick={(e) => e.stopPropagation()}
+                >
+                  <div className="flex items-center justify-between border-b border-[#2a1c47] px-4 py-3">
+                    <div className="flex items-center gap-2">
+                      <Sparkles className="h-4 w-4 text-[#a855f7]" />
+                      <span className="text-sm font-bold text-white">Presets ({allPresets.length})</span>
+                    </div>
                     <button
-                      key={cat}
                       type="button"
-                      onClick={() => setPresetCategory(cat)}
-                      className={`rounded-full px-2.5 py-0.5 text-[10px] font-medium cursor-pointer ${
-                        presetCategory === cat
-                          ? "bg-[#a855f7] text-white"
-                          : "bg-[#22252f] text-[#9aa0ab] hover:text-white"
-                      }`}
+                      onClick={() => setPresetPickerOpen(false)}
+                      aria-label="Close presets"
+                      className="rounded-lg p-1 text-[#9b89c4] hover:bg-[#241645] hover:text-white cursor-pointer"
                     >
-                      {cat}
+                      <X className="h-4 w-4" />
                     </button>
-                  ))}
-                </div>
-                <div className="max-h-56 overflow-y-auto grid grid-cols-1 gap-1.5 pr-1">
-                  {filteredPresets.map((preset) => (
-                    <button
-                      key={preset.id}
-                      type="button"
-                      onClick={() => handleApplyPreset(preset)}
-                      className="flex items-center justify-between rounded-lg border border-[#262a35] bg-[#111319] px-3 py-2 text-left hover:border-[#a855f7] cursor-pointer"
-                    >
-                      <div className="min-w-0 pr-2">
-                        <div className="flex items-center gap-1.5">
-                          <span className="text-xs font-semibold text-white truncate">{preset.name}</span>
-                          {preset.source === "bandlab-import" && (
-                            <span className="rounded bg-[#a855f7]/20 px-1.5 py-0.5 text-[9px] font-semibold text-[#8ca2ff]">
-                              Transferred
-                            </span>
-                          )}
-                        </div>
-                        <div className="text-[10px] text-[#7c828f] truncate">
-                          {preset.category} · {preset.modules.length} pedals · {preset.description}
-                        </div>
-                      </div>
-                      <span className="text-[10px] font-semibold text-[#7c94ff] shrink-0">Apply</span>
-                    </button>
-                  ))}
+                  </div>
+
+                  <div className="flex flex-1 min-h-0 overflow-hidden">
+                    {/* Left Category Sidebar (BandLab s05.png) */}
+                    <div className="w-40 shrink-0 border-r border-[#2a1c47] bg-[#0e081c] p-2 overflow-y-auto space-y-0.5">
+                      {presetCategories.map((cat) => (
+                        <button
+                          key={cat}
+                          type="button"
+                          onClick={() => setPresetCategory(cat)}
+                          className={`w-full rounded-lg px-3 py-2 text-left text-xs font-medium transition cursor-pointer ${
+                            presetCategory === cat
+                              ? "bg-[#26164a] text-white font-semibold"
+                              : "text-[#a493c9] hover:bg-[#190f30] hover:text-white"
+                          }`}
+                        >
+                          {cat}
+                        </button>
+                      ))}
+                    </div>
+
+                    {/* Right Preset List */}
+                    <div className="flex-1 overflow-y-auto p-3 space-y-1.5">
+                      {filteredPresets.map((preset) => (
+                        <button
+                          key={preset.id}
+                          type="button"
+                          onClick={() => handleApplyPreset(preset)}
+                          className="w-full flex items-center justify-between rounded-xl border border-[#2a1c47] bg-[#180f2e] px-3.5 py-2.5 text-left hover:border-[#a855f7] hover:bg-[#221440] transition cursor-pointer"
+                        >
+                          <div className="min-w-0 pr-3">
+                            <div className="flex items-center gap-1.5">
+                              <span className="text-xs font-semibold text-white truncate">{preset.name}</span>
+                              {preset.source === "bandlab-import" && (
+                                <span className="rounded bg-[#a855f7]/25 px-1.5 py-0.5 text-[9px] font-semibold text-[#e9d5ff]">
+                                  Transferred
+                                </span>
+                              )}
+                            </div>
+                            <div className="text-[11px] text-[#9b89c4] truncate mt-0.5">
+                              {preset.category} · {preset.modules.length} effects · {preset.description}
+                            </div>
+                          </div>
+                          <span className="rounded-full bg-[#7c3aed] px-3 py-1 text-[10px] font-semibold text-white shrink-0">
+                            Apply
+                          </span>
+                        </button>
+                      ))}
+                    </div>
+                  </div>
                 </div>
               </div>
             )}
