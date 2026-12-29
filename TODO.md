@@ -42,3 +42,11 @@
 - **Automation:** an automation lane toggled with the A key, volume/pan/FX breakpoints, and MIDI mapping.
 - **Removed from our Studio:** the Sounds drawer (not in BandLab). The remaining side drawers (Collab, Plugins) need review.
 - **Needed:** real BandLab screenshots, to match spacing, colors and iconography exactly.
+
+## Research notes (BandLab Studio, from their public docs and blog)
+- **Layout:** track list on the left (name, volume, pan, M/S). Timeline in the center. Per-track Effects/Instrument panel on the right. MIDI piano roll in the bottom panel, opened by double-clicking a region. There are Mix View and Track View modes, plus an Automation toggle on the timeline (volume, pan, FX params).
+- **FX UI:** you click an effect slot, pick from a browser by category, and each effect has its own preset list and knob controls. Presets are per effect type, and effects have a bypass toggle.
+- **AutoPitch:** the default view in the instrument panel for vocal tracks. It has 24 vocal effects in 4 categories (Essentials, Hip Hop, Hyperpop, Sci-Fi). Examples: Classic, Modern Rap, Big Harmony, Duet, Robot, Simulacrum. YartLab should use original names and presets.
+- **Other effects:** One Knobs (Brighter, Echo, Punchy, Room, Toasty, Bassy, Leveller, Dirty), Visual EQ, Vocal Verb, Gater.
+- **Import:** drag-and-drop or an Import Audio/MIDI button. Supported types are WAV/MP3/MIDI/video. Cakewalk can download BandLab projects as track regions, track mixdowns or a project mixdown.
+- **Import plan:** accept those stems and MIDI downloads as the YartLab import path. That is the legal and reliable route.
