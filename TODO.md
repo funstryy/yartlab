@@ -33,3 +33,12 @@
 - **Remove clutter:** delete the side sound-browser panel that isn't in BandLab. Reduce visible controls to what BandLab shows and move the rest into menus.
 - **FX:** replace slider rows with a BandLab-style effects panel. It has a preset list per effect type, and each effect has its own panel with rotary knobs. The plugin list and names must be accurate to BandLab's.
 - **Review:** compare against BandLab screenshots section by section before shipping.
+
+## BandLab fidelity reference (from BandLab's public help/blog)
+- **Studio layout:** the Mix Editor has the track list on the left with volume, pan, M and S, the timeline in the center, a MIDI editor (piano roll) as a bottom panel, and an effects panel for the selected track.
+- **FX presets by track type:** BandLab ships 50+ vocal, 40+ guitar and 20+ bass presets. Each preset is a chain, e.g. Noise Gate, EQ, Compressor, DeEsser, Reverb, Delay.
+- **Named effects to match:** Visual EQ, One Knob effects, Vocal Verb, Shimmer, Bit Bandit, Clean Limiter, Gater, Shaper, Multi-Band Comp, Voice Cleaner. Our current 44-plugin list is generic and must be replaced with BandLab's names and categories.
+- **AutoPitch:** 24 effects in 4 categories (Essentials, Hip Hop, Hyperpop, Sci-Fi). The free ones are Classic, Modern Rap, Big Harmony, Duet, Robot and Simulacrum.
+- **Automation:** an automation lane toggled with the A key, volume/pan/FX breakpoints, and MIDI mapping.
+- **Removed from our Studio:** the Sounds drawer (not in BandLab). The remaining side drawers (Collab, Plugins) need review.
+- **Needed:** real BandLab screenshots, to match spacing, colors and iconography exactly.
