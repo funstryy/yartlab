@@ -452,6 +452,8 @@ export async function fetchCloudProjects(): Promise<SavedProject[]> {
     .from("projects")
     .select("id, name, collab_code, bpm, musical_key, data, updated_at")
     .not("collab_code", "like", "SOCIAL-%")
+    .not("collab_code", "like", "FRIEND-%")
+    .not("collab_code", "like", "POST-%")
     .order("updated_at", { ascending: false })
     .limit(50);
 

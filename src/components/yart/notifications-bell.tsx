@@ -252,6 +252,10 @@ export function NotificationsBell({ variant = "dark", onOpenInvite }: Notificati
                               <span className="ml-1 text-[10px] text-[#a855f7]">({item.payload.role})</span>
                             ) : null}
                           </>
+                        ) : item.type === "friend_added" ? (
+                          <>
+                            <span className="font-semibold text-white">{sender}</span> added you as a friend!
+                          </>
                         ) : (
                           <span>{item.payload.message || "Project revision updated"}</span>
                         )}

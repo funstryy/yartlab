@@ -15,19 +15,64 @@ export interface PostCommentResult {
   error?: string;
 }
 
+export interface PublicProfile {
+  id: string;
+  handle: string;
+  display_name: string;
+  avatar_url: string | null;
+}
+
+export interface CloudFriendRecord {
+  toUserId: string;
+  toHandle: string;
+  toDisplayName: string;
+  createdAt: string;
+}
+
+export interface CloudFeedPost {
+  id: string;
+  trackId: string;
+  authorId?: string;
+  authorName: string;
+  authorHandle: string;
+  avatar: string;
+  createdAt: string;
+  caption: string;
+  songTitle: string;
+  songBpm: number;
+  songSeed: number;
+  cover: string;
+  videoUrl?: string;
+  audioUrl?: string;
+  trimStartSec: number;
+  trimEndSec: number;
+  filterId: string;
+  playbackRate: number;
+  overlayText: string;
+  overlayStyle: "bold" | "neon" | "minimal" | "vhs";
+  overlayPosition: "top" | "center" | "bottom";
+  beatPulse: boolean;
+  likes: number;
+}
+
 interface SocialRowPayload {
-  kind?: "yart_social_v1" | "yart_comment_v2";
+  kind?: "yart_social_v1" | "yart_comment_v2" | "yart_friend_v1" | "yart_post_v1";
   comment?: SocialComment;
   comments?: SocialComment[];
+  friend?: CloudFriendRecord;
+  post?: CloudFeedPost;
 }
 
 const LOCAL_COMMENTS_KEY = "yartlab_social_comments_v1";
 const LOCAL_LIKES_KEY = "yartlab_social_likes_v1";
+const LOCAL_FRIENDS_KEY = "yartlab_social_friends_v1";
+const LOCAL_POSTS_KEY = "yartlab_social_posts_v1";
 
 // Persistent singleton Realtime channel so posting NEVER destroys active listeners
 let sharedChannel: RealtimeChannel | null = null;
 let sharedChannelReady = false;
-const listeners = new Set<(comment: SocialComment) => void>();
+const commentListeners = new Set<(comment: SocialComment) => void>();
+const postListeners = new Set<(post: CloudFeedPost) => void>();
 
 function ensureSharedChannel(): RealtimeChannel | null {
   const supabase = getSupabaseClient();
@@ -43,7 +88,15 @@ function ensureSharedChannel(): RealtimeChannel | null {
       if (c?.id && c?.trackId && c?.text) {
         const merged = mergeCommentsMap(loadLocalComments(), [c]);
         saveLocalComments(merged);
-        listeners.forEach((fn) => fn(c));
+        commentListeners.forEach((fn) => fn(c));
+      }
+    })
+    .on("broadcast", { event: "new_post" }, ({ payload }) => {
+      const p = payload as CloudFeedPost | undefined;
+      if (p?.id && p?.songTitle) {
+        const merged = mergePostsList(loadLocalPosts(), [p]);
+        saveLocalPosts(merged);
+        postListeners.forEach((fn) => fn(p));
       }
     })
     .subscribe((status) => {
@@ -65,6 +118,10 @@ export function formatRelativeTime(isoOrLabel: string): string {
   const days = Math.floor(hrs / 24);
   return `${days}d ago`;
 }
+
+// ============================================================
+// COMMENTS
+// ============================================================
 
 export function loadLocalComments(): Record<string, SocialComment[]> {
   if (typeof window === "undefined") return {};
@@ -137,12 +194,6 @@ export function mergeCommentsMap(
   return next;
 }
 
-/**
- * Fetch all online comments across all users from Supabase.
- * Reads from `public.track_comments` (if present) AND `public.projects` rows
- * with `collab_code LIKE 'SOCIAL-%'` (INSERT-only fallback that works immediately
- * on the existing schema without hitting any UPDATE RLS recursion).
- */
 export async function fetchAllCloudComments(): Promise<Record<string, SocialComment[]>> {
   const local = loadLocalComments();
   const supabase = getSupabaseClient();
@@ -150,7 +201,6 @@ export async function fetchAllCloudComments(): Promise<Record<string, SocialComm
 
   const collected: SocialComment[] = [];
 
-  // 1) Read from dedicated public.track_comments table (if created)
   try {
     const { data: rows, error } = await supabase
       .from("track_comments")
@@ -174,7 +224,6 @@ export async function fetchAllCloudComments(): Promise<Record<string, SocialComm
     // table may not exist yet
   }
 
-  // 2) Read all SOCIAL-% rows from public.projects (works immediately for all authenticated users)
   try {
     const { data: projRows, error: projErr } = await supabase
       .from("projects")
@@ -205,11 +254,6 @@ export async function fetchAllCloudComments(): Promise<Record<string, SocialComm
   return merged;
 }
 
-/**
- * Post a comment so it persists locally (shared between Home & Feed),
- * saves online to Supabase (using INSERT-only to avoid any UPDATE RLS issues),
- * and broadcasts live via the persistent Realtime channel.
- */
 export async function postCloudComment(
   trackId: string,
   authorHandle: string,
@@ -224,7 +268,6 @@ export async function postCloudComment(
     createdAt: new Date().toISOString(),
   };
 
-  // Update localStorage immediately so Home <-> Feed stay 100% in sync
   const nextLocal = mergeCommentsMap(loadLocalComments(), [comment]);
   saveLocalComments(nextLocal);
 
@@ -233,18 +276,11 @@ export async function postCloudComment(
     return { comment, syncedOnline: false, error: "Supabase not configured." };
   }
 
-  // Broadcast live on the persistent shared channel (never removeChannel!)
   try {
     const ch = ensureSharedChannel();
     if (ch) {
-      if (!sharedChannelReady) {
-        await new Promise((r) => setTimeout(r, 250));
-      }
-      await ch.send({
-        type: "broadcast",
-        event: "new_comment",
-        payload: comment,
-      });
+      if (!sharedChannelReady) await new Promise((r) => setTimeout(r, 250));
+      await ch.send({ type: "broadcast", event: "new_comment", payload: comment });
     }
   } catch {
     // non-fatal
@@ -254,14 +290,9 @@ export async function postCloudComment(
     data: { user },
   } = await supabase.auth.getUser();
   if (!user) {
-    return {
-      comment,
-      syncedOnline: false,
-      error: "Sign in to save comments online for everyone.",
-    };
+    return { comment, syncedOnline: false, error: "Sign in to save comments online." };
   }
 
-  // 1) Try inserting into dedicated public.track_comments table
   const { error: tcErr } = await supabase.from("track_comments").insert({
     track_id: trackId,
     user_id: user.id,
@@ -272,7 +303,6 @@ export async function postCloudComment(
     return { comment, syncedOnline: true };
   }
 
-  // 2) INSERT-only fallback into public.projects (unique collab_code per comment — NEVER triggers UPDATE RLS!)
   const rowPayload: SocialRowPayload = {
     kind: "yart_comment_v2",
     comment,
@@ -298,19 +328,15 @@ export async function postCloudComment(
   };
 }
 
-/**
- * Subscribe to live comments from other users via persistent Supabase Realtime
- * broadcast + cross-tab localStorage sync + periodic cloud refresh.
- */
 export function subscribeToSocialComments(
   onComment: (comment: SocialComment) => void,
 ): () => void {
-  listeners.add(onComment);
+  commentListeners.add(onComment);
   ensureSharedChannel();
 
   const cleanups: Array<() => void> = [
     () => {
-      listeners.delete(onComment);
+      commentListeners.delete(onComment);
     },
   ];
 
@@ -333,5 +359,275 @@ export function subscribeToSocialComments(
 
   return () => {
     for (const fn of cleanups) fn();
+  };
+}
+
+// ============================================================
+// REAL USER SEARCH & FRIENDS (ONLINE IN SUPABASE)
+// ============================================================
+
+export async function searchCloudProfiles(query: string): Promise<PublicProfile[]> {
+  const q = query.trim().replace(/^@/, "").replace(/[%,()]/g, "").trim();
+  if (!q) return [];
+  const supabase = getSupabaseClient();
+  if (!supabase) return [];
+
+  const { data, error } = await supabase
+    .from("profiles")
+    .select("id, handle, display_name, avatar_url")
+    .or(`handle.ilike.%${q}%,display_name.ilike.%${q}%`)
+    .limit(10);
+
+  if (error || !Array.isArray(data)) return [];
+  return data as PublicProfile[];
+}
+
+export function loadLocalFriends(): Record<string, CloudFriendRecord> {
+  if (typeof window === "undefined") return {};
+  try {
+    const raw = window.localStorage.getItem(LOCAL_FRIENDS_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as Record<string, CloudFriendRecord>;
+    return parsed && typeof parsed === "object" ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+function saveLocalFriends(map: Record<string, CloudFriendRecord>): void {
+  if (typeof window === "undefined") return;
+  try {
+    window.localStorage.setItem(LOCAL_FRIENDS_KEY, JSON.stringify(map));
+  } catch {
+    // ignore
+  }
+}
+
+export async function fetchCloudFriends(): Promise<Record<string, CloudFriendRecord>> {
+  const local = loadLocalFriends();
+  const supabase = getSupabaseClient();
+  if (!supabase) return local;
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+  if (!user) return local;
+
+  const { data: rows, error } = await supabase
+    .from("projects")
+    .select("data")
+    .eq("owner_id", user.id)
+    .like("collab_code", `FRIEND-${user.id}-%`)
+    .limit(200);
+
+  if (error || !Array.isArray(rows)) return local;
+
+  const merged: Record<string, CloudFriendRecord> = { ...local };
+  for (const r of rows) {
+    const payload = r.data as SocialRowPayload | null;
+    if (payload?.friend?.toUserId) {
+      merged[payload.friend.toUserId] = payload.friend;
+    }
+  }
+  saveLocalFriends(merged);
+  return merged;
+}
+
+export async function addCloudFriend(
+  target: PublicProfile,
+): Promise<{ ok: boolean; error?: string }> {
+  const supabase = getSupabaseClient();
+  if (!supabase) return { ok: false, error: "Supabase not configured." };
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+  if (!user) return { ok: false, error: "Log in first to add friends." };
+  if (target.id === user.id) return { ok: false, error: "You can't add yourself." };
+
+  const friendRec: CloudFriendRecord = {
+    toUserId: target.id,
+    toHandle: target.handle,
+    toDisplayName: target.display_name,
+    createdAt: new Date().toISOString(),
+  };
+
+  const nextLocal = { ...loadLocalFriends(), [target.id]: friendRec };
+  saveLocalFriends(nextLocal);
+
+  const code = `FRIEND-${user.id}-${target.id}`;
+  const { error: insErr } = await supabase.from("projects").insert({
+    owner_id: user.id,
+    name: `__yart_friend__:${target.handle}`,
+    collab_code: code,
+    bpm: 120,
+    musical_key: "C min",
+    data: { kind: "yart_friend_v1", friend: friendRec } satisfies SocialRowPayload,
+    updated_at: friendRec.createdAt,
+  });
+
+  // Ignore duplicate key (already friends)
+  if (insErr && insErr.code !== "23505") {
+    return { ok: false, error: insErr.message };
+  }
+
+  // Notify the friend in their Notifications bell!
+  const { data: myProfile } = await supabase
+    .from("profiles")
+    .select("handle")
+    .eq("id", user.id)
+    .maybeSingle();
+
+  const fromHandle =
+    (myProfile as { handle?: string } | null)?.handle ??
+    user.email?.split("@")[0] ??
+    "creator";
+
+  await supabase.from("notifications").insert({
+    user_id: target.id,
+    type: "friend_added",
+    payload: {
+      from_user: user.id,
+      from_handle: fromHandle,
+      project_name: "added you as a friend",
+    },
+  });
+
+  return { ok: true };
+}
+
+export async function removeCloudFriend(targetUserId: string): Promise<void> {
+  const local = loadLocalFriends();
+  delete local[targetUserId];
+  saveLocalFriends(local);
+
+  const supabase = getSupabaseClient();
+  if (!supabase) return;
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+  if (!user) return;
+
+  await supabase
+    .from("projects")
+    .delete()
+    .eq("owner_id", user.id)
+    .eq("collab_code", `FRIEND-${user.id}-${targetUserId}`);
+}
+
+// ============================================================
+// CLOUD FEED POSTS (SAVED ONLINE TO SUPABASE + REALTIME)
+// ============================================================
+
+export function loadLocalPosts(): CloudFeedPost[] {
+  if (typeof window === "undefined") return [];
+  try {
+    const raw = window.localStorage.getItem(LOCAL_POSTS_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw) as CloudFeedPost[];
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+function saveLocalPosts(list: CloudFeedPost[]): void {
+  if (typeof window === "undefined") return;
+  try {
+    window.localStorage.setItem(LOCAL_POSTS_KEY, JSON.stringify(list.slice(0, 60)));
+  } catch {
+    // ignore
+  }
+}
+
+export function mergePostsList(existing: CloudFeedPost[], incoming: CloudFeedPost[]): CloudFeedPost[] {
+  const byId = new Map<string, CloudFeedPost>();
+  for (const p of [...incoming, ...existing]) {
+    if (!p?.id || !p?.songTitle) continue;
+    if (!byId.has(p.id)) byId.set(p.id, p);
+  }
+  return Array.from(byId.values()).sort((a, b) => {
+    const ta = Date.parse(a.createdAt) || 0;
+    const tb = Date.parse(b.createdAt) || 0;
+    return tb - ta;
+  });
+}
+
+export async function fetchCloudPosts(): Promise<CloudFeedPost[]> {
+  const local = loadLocalPosts();
+  const supabase = getSupabaseClient();
+  if (!supabase) return local;
+
+  const { data: rows, error } = await supabase
+    .from("projects")
+    .select("data")
+    .like("collab_code", "POST-%")
+    .order("updated_at", { ascending: false })
+    .limit(60);
+
+  if (error || !Array.isArray(rows)) return local;
+
+  const cloud: CloudFeedPost[] = [];
+  for (const r of rows) {
+    const payload = r.data as SocialRowPayload | null;
+    if (payload?.post?.id && payload?.post?.songTitle) {
+      cloud.push(payload.post);
+    }
+  }
+  const merged = mergePostsList(local, cloud);
+  saveLocalPosts(merged);
+  return merged;
+}
+
+export async function publishCloudPost(
+  post: CloudFeedPost,
+): Promise<{ ok: boolean; syncedOnline: boolean; error?: string }> {
+  // Never persist ephemeral blob: URLs to other users' browsers — strip blob: for cloud payload
+  const cloudSafePost: CloudFeedPost = {
+    ...post,
+    videoUrl: post.videoUrl?.startsWith("blob:") ? undefined : post.videoUrl,
+    audioUrl: post.audioUrl?.startsWith("blob:") ? undefined : post.audioUrl,
+  };
+
+  saveLocalPosts(mergePostsList(loadLocalPosts(), [post]));
+
+  const supabase = getSupabaseClient();
+  if (!supabase) return { ok: true, syncedOnline: false, error: "Supabase not configured." };
+
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+  if (!user) return { ok: false, syncedOnline: false, error: "Sign in to publish posts online." };
+
+  const { error } = await supabase.from("projects").insert({
+    owner_id: user.id,
+    name: `__yart_post__:${post.songTitle}`,
+    collab_code: `POST-${post.id}`,
+    bpm: post.songBpm || 120,
+    musical_key: "C min",
+    data: { kind: "yart_post_v1", post: cloudSafePost } satisfies SocialRowPayload,
+    updated_at: post.createdAt,
+  });
+
+  if (error) {
+    return { ok: false, syncedOnline: false, error: error.message };
+  }
+
+  try {
+    const ch = ensureSharedChannel();
+    if (ch) {
+      if (!sharedChannelReady) await new Promise((r) => setTimeout(r, 250));
+      await ch.send({ type: "broadcast", event: "new_post", payload: cloudSafePost });
+    }
+  } catch {
+    // non-fatal
+  }
+
+  return { ok: true, syncedOnline: true };
+}
+
+export function subscribeToSocialPosts(onPost: (post: CloudFeedPost) => void): () => void {
+  postListeners.add(onPost);
+  ensureSharedChannel();
+  return () => {
+    postListeners.delete(onPost);
   };
 }

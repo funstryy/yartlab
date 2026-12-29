@@ -28,13 +28,18 @@ import {
 } from "@/components/yart/music-video-editor";
 import {
   fetchAllCloudComments,
+  fetchCloudPosts,
   formatRelativeTime,
   loadLocalComments,
   loadLocalLikes,
+  loadLocalPosts,
   mergeCommentsMap,
   postCloudComment,
+  publishCloudPost,
   saveLocalLikes,
   subscribeToSocialComments,
+  subscribeToSocialPosts,
+  type CloudFeedPost,
   type SocialComment,
 } from "@/lib/social-store";
 
@@ -101,6 +106,45 @@ const INITIAL_FEED: VideoFeedItem[] = BASE_EXPLORE_TRACKS.map((t, i) => ({
   ],
 }));
 
+function cloudPostToFeedItem(p: CloudFeedPost): VideoFeedItem {
+  return {
+    id: p.id,
+    trackId: p.trackId || p.id,
+    authorName: p.authorName,
+    authorHandle: p.authorHandle,
+    avatar: p.avatar,
+    time: formatRelativeTime(p.createdAt),
+    caption: p.caption,
+    songTitle: p.songTitle,
+    songBpm: p.songBpm,
+    songSeed: p.songSeed,
+    cover: p.cover,
+    videoUrl: p.videoUrl,
+    audioUrl: p.audioUrl,
+    trimStartSec: p.trimStartSec,
+    trimEndSec: p.trimEndSec,
+    filterId: p.filterId,
+    playbackRate: p.playbackRate,
+    overlayText: p.overlayText,
+    overlayStyle: p.overlayStyle,
+    overlayPosition: p.overlayPosition,
+    beatPulse: p.beatPulse,
+    likes: p.likes,
+    comments: [],
+  };
+}
+
+function mergeFeedItems(cloudPosts: CloudFeedPost[], prev: VideoFeedItem[]): VideoFeedItem[] {
+  const byId = new Map<string, VideoFeedItem>();
+  for (const cp of cloudPosts) {
+    byId.set(cp.id, cloudPostToFeedItem(cp));
+  }
+  for (const item of prev) {
+    if (!byId.has(item.id)) byId.set(item.id, item);
+  }
+  return Array.from(byId.values());
+}
+
 export default function FeedPage() {
   const { currentTrack, isPlaying, toggleTrack } = usePlayer();
   const { user } = useAuth();
@@ -125,21 +169,34 @@ export default function FeedPage() {
       void fetchAllCloudComments().then((merged) => {
         if (active) setCommentsByTrack(merged);
       });
+      void fetchCloudPosts().then((cloudPosts) => {
+        if (active && cloudPosts.length > 0) {
+          setItems((prev) => mergeFeedItems(cloudPosts, prev));
+        }
+      });
     };
     void Promise.resolve().then(() => {
       if (!active) return;
       setLikedIds(loadLocalLikes());
       setCommentsByTrack(loadLocalComments());
+      const localPosts = loadLocalPosts();
+      if (localPosts.length > 0) {
+        setItems((prev) => mergeFeedItems(localPosts, prev));
+      }
     });
     refreshCloud();
-    const unsub = subscribeToSocialComments((incoming) => {
+    const unsubComments = subscribeToSocialComments((incoming) => {
       setCommentsByTrack((prev) => mergeCommentsMap(prev, [incoming]));
+    });
+    const unsubPosts = subscribeToSocialPosts((incomingPost) => {
+      setItems((prev) => mergeFeedItems([incomingPost], prev));
     });
     window.addEventListener("focus", refreshCloud);
     const poll = window.setInterval(refreshCloud, 15000);
     return () => {
       active = false;
-      unsub();
+      unsubComments();
+      unsubPosts();
       window.removeEventListener("focus", refreshCloud);
       window.clearInterval(poll);
     };
@@ -192,14 +249,16 @@ export default function FeedPage() {
     }
   };
 
-  const handlePublishVideo = (edited: EditedMusicVideo) => {
-    const newItem: VideoFeedItem = {
+  const handlePublishVideo = async (edited: EditedMusicVideo) => {
+    const createdAt = new Date().toISOString();
+    const cloudPost: CloudFeedPost = {
       id: edited.id,
       trackId: edited.id,
-      authorName: user?.displayName ?? "You",
+      authorId: user?.id,
+      authorName: user?.displayName ?? "Creator",
       authorHandle: user?.handle ?? "yart_creator",
       avatar: user?.avatarUrl ?? edited.cover,
-      time: "Just now",
+      createdAt,
       caption: edited.caption,
       songTitle: edited.songTitle,
       songBpm: edited.songBpm,
@@ -216,11 +275,15 @@ export default function FeedPage() {
       overlayPosition: edited.overlayPosition,
       beatPulse: edited.beatPulse,
       likes: 1,
-      comments: [],
     };
-    setItems((prev) => [newItem, ...prev]);
+    const newItem = cloudPostToFeedItem(cloudPost);
+    setItems((prev) => [newItem, ...prev.filter((it) => it.id !== newItem.id)]);
     setMode("foryou");
     setActiveIndex(0);
+    const res = await publishCloudPost(cloudPost);
+    if (!res.syncedOnline && res.error) {
+      setCommentNotice(`Post saved locally, cloud sync error: ${res.error}`);
+    }
   };
 
   const handlePostComment = async (e: React.FormEvent) => {

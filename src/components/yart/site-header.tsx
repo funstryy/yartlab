@@ -1,7 +1,7 @@
 /* eslint-disable @next/next/no-img-element */
 "use client";
 
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import {
@@ -23,11 +23,23 @@ import {
   Cpu,
   Sparkles,
   Upload,
+  UserPlus,
+  Check,
+  Loader2,
 } from "lucide-react";
 import { BrandLogo } from "@/components/yart/brand-logo";
 import { NotificationsBell } from "@/components/yart/notifications-bell";
 import { useAuth } from "@/components/yart/auth-provider";
 import { BASE_EXPLORE_TRACKS } from "@/lib/catalog-data";
+import {
+  addCloudFriend,
+  fetchCloudFriends,
+  loadLocalFriends,
+  removeCloudFriend,
+  searchCloudProfiles,
+  type CloudFriendRecord,
+  type PublicProfile,
+} from "@/lib/social-store";
 
 export function SiteHeader() {
   const pathname = usePathname();
@@ -40,6 +52,70 @@ export function SiteHeader() {
   const [mobileOpen, setMobileOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
   const [searchFocused, setSearchFocused] = useState(false);
+  const [userResults, setUserResults] = useState<PublicProfile[]>([]);
+  const [searchingUsers, setSearchingUsers] = useState(false);
+  const [friendsMap, setFriendsMap] = useState<Record<string, CloudFriendRecord>>({});
+  const [friendBusyId, setFriendBusyId] = useState<string | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    void Promise.resolve().then(() => {
+      if (active) setFriendsMap(loadLocalFriends());
+    });
+    void fetchCloudFriends().then((map) => {
+      if (active) setFriendsMap(map);
+    });
+    return () => {
+      active = false;
+    };
+  }, [user?.id]);
+
+  useEffect(() => {
+    const q = searchQuery.trim();
+    if (!q) return;
+    let active = true;
+    const timer = window.setTimeout(() => {
+      setSearchingUsers(true);
+      void searchCloudProfiles(q).then((rows) => {
+        if (!active) return;
+        setUserResults(rows);
+        setSearchingUsers(false);
+      });
+    }, 200);
+    return () => {
+      active = false;
+      window.clearTimeout(timer);
+    };
+  }, [searchQuery]);
+
+  const handleToggleFriend = async (profile: PublicProfile) => {
+    setFriendBusyId(profile.id);
+    try {
+      if (friendsMap[profile.id]) {
+        await removeCloudFriend(profile.id);
+        setFriendsMap((prev) => {
+          const next = { ...prev };
+          delete next[profile.id];
+          return next;
+        });
+      } else {
+        const res = await addCloudFriend(profile);
+        if (res.ok) {
+          setFriendsMap((prev) => ({
+            ...prev,
+            [profile.id]: {
+              toUserId: profile.id,
+              toHandle: profile.handle,
+              toDisplayName: profile.display_name,
+              createdAt: new Date().toISOString(),
+            },
+          }));
+        }
+      }
+    } finally {
+      setFriendBusyId(null);
+    }
+  };
 
   const searchResults = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -141,25 +217,102 @@ export function SiteHeader() {
             </nav>
           </div>
 
-          {/* Center: Dark Search Input */}
+          {/* Center: Dark Search Input (Users + Tracks) */}
           <div className="relative hidden md:block flex-1 max-w-sm">
             <Search className="h-4 w-4 text-white/40 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
             <input
               type="text"
               value={searchQuery}
               onFocus={() => setSearchFocused(true)}
-              onBlur={() => window.setTimeout(() => setSearchFocused(false), 180)}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Search"
+              onBlur={() => window.setTimeout(() => setSearchFocused(false), 220)}
+              onChange={(e) => {
+                setSearchQuery(e.target.value);
+                if (!e.target.value.trim()) setUserResults([]);
+              }}
+              placeholder="Search users (@handle) or tracks…"
               className="w-full h-9 rounded-full bg-[#16161b] border border-white/10 pl-9 pr-4 text-xs text-white placeholder:text-white/40 focus:border-[#a855f7] focus:outline-none"
             />
 
             {searchFocused && searchQuery.trim().length > 0 && (
-              <div className="absolute left-0 right-0 top-full mt-2 rounded-2xl border border-white/10 bg-[#121218] p-2 shadow-2xl space-y-2 z-50">
-                {searchResults.tracks.length === 0 ? (
-                  <div className="p-3 text-xs text-white/50">No matching tracks found.</div>
-                ) : (
-                  <div>
+              <div
+                onMouseDown={(e) => e.preventDefault()}
+                className="absolute left-0 right-0 top-full mt-2 rounded-2xl border border-white/15 bg-[#121218] p-2 shadow-2xl space-y-2 z-50 max-h-96 overflow-y-auto"
+              >
+                {/* REAL SUPABASE USERS */}
+                <div>
+                  <div className="flex items-center justify-between px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wider text-[#c084fc]">
+                    <span>Creators &amp; Friends</span>
+                    {searchingUsers && <Loader2 className="h-3 w-3 animate-spin" />}
+                  </div>
+                  {userResults.length === 0 && !searchingUsers ? (
+                    <div className="px-2.5 py-1.5 text-xs text-white/45">
+                      No users matching &ldquo;{searchQuery.trim()}&rdquo;
+                    </div>
+                  ) : (
+                    userResults.map((profile) => {
+                      const isSelf = user?.id === profile.id;
+                      const isFriend = Boolean(friendsMap[profile.id]);
+                      const busy = friendBusyId === profile.id;
+                      return (
+                        <div
+                          key={profile.id}
+                          className="flex items-center justify-between gap-2 rounded-xl px-2.5 py-2 text-xs hover:bg-white/5"
+                        >
+                          <div className="flex items-center gap-2.5 min-w-0">
+                            {profile.avatar_url ? (
+                              <img
+                                src={profile.avatar_url}
+                                alt={profile.display_name}
+                                className="h-7 w-7 rounded-full object-cover shrink-0"
+                              />
+                            ) : (
+                              <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-[#2b1752] text-[11px] font-bold text-[#d8b4fe] uppercase">
+                                {profile.display_name.slice(0, 1)}
+                              </span>
+                            )}
+                            <div className="min-w-0">
+                              <div className="truncate font-semibold text-white">{profile.display_name}</div>
+                              <div className="truncate text-[11px] text-white/50">@{profile.handle}</div>
+                            </div>
+                          </div>
+
+                          {isSelf ? (
+                            <span className="rounded-full bg-white/10 px-2.5 py-1 text-[10px] font-semibold text-white/60">
+                              You
+                            </span>
+                          ) : (
+                            <button
+                              type="button"
+                              disabled={busy}
+                              onClick={() => void handleToggleFriend(profile)}
+                              className={`inline-flex items-center gap-1 rounded-full px-3 py-1 text-[11px] font-semibold transition cursor-pointer shrink-0 ${
+                                isFriend
+                                  ? "bg-emerald-500/20 text-emerald-300 border border-emerald-500/35 hover:bg-rose-500/20 hover:text-rose-300 hover:border-rose-500/35"
+                                  : "bg-gradient-to-r from-[#7c3aed] to-[#a855f7] text-white hover:brightness-110"
+                              }`}
+                            >
+                              {busy ? (
+                                <Loader2 className="h-3 w-3 animate-spin" />
+                              ) : isFriend ? (
+                                <>
+                                  <Check className="h-3 w-3" /> Friends
+                                </>
+                              ) : (
+                                <>
+                                  <UserPlus className="h-3 w-3" /> Add Friend
+                                </>
+                              )}
+                            </button>
+                          )}
+                        </div>
+                      );
+                    })
+                  )}
+                </div>
+
+                {/* TRACKS */}
+                {searchResults.tracks.length > 0 && (
+                  <div className="border-t border-white/10 pt-1.5">
                     <div className="px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wider text-white/40">
                       Tracks
                     </div>
@@ -167,6 +320,7 @@ export function SiteHeader() {
                       <Link
                         key={t.id}
                         href={`/studio?fork=${encodeURIComponent(t.title)}&bpm=${t.bpm}`}
+                        onClick={() => setSearchFocused(false)}
                         className="flex items-center justify-between rounded-xl px-2.5 py-1.5 text-xs hover:bg-white/10"
                       >
                         <span className="font-medium text-white truncate">{t.title}</span>
