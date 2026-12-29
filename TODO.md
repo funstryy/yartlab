@@ -50,3 +50,16 @@
 - **Other effects:** One Knobs (Brighter, Echo, Punchy, Room, Toasty, Bassy, Leveller, Dirty), Visual EQ, Vocal Verb, Gater.
 - **Import:** drag-and-drop or an Import Audio/MIDI button. Supported types are WAV/MP3/MIDI/video. Cakewalk can download BandLab projects as track regions, track mixdowns or a project mixdown.
 - **Import plan:** accept those stems and MIDI downloads as the YartLab import path. That is the legal and reliable route.
+
+## Next up: Collab redesign (invite by username)
+- **Invite flow:** replace the current collab drawer with a BandLab-style Invite Collaborators dialog from the project. The owner searches by username (or picks from followers), chooses a role (editor or viewer), and sends the invite.
+- **Notifications:** add a notifications bell in the top bar. Invitees get an in-app notification ("X invited you to <project>") with Accept and Decline. Accepting adds the project to their Projects page and opens it in the Studio. Optional email notice later.
+- **Backend (Supabase):**
+  - Tables: `project_members` (project_id, user_id, role) and `invites` (project_id, from_user, to_user, status).
+  - A `notifications` table with a Realtime subscription so the bell updates live.
+  - RLS so only members can read or write a project.
+  - Usernames must be unique and searchable (extend `profiles`).
+  - Projects must move off localStorage into Supabase first. This is a prerequisite.
+- **In-Studio collab UI:** keep it minimal. It has collaborator avatars in the top bar, a live cursor and a track-colour marker per collaborator, a revision history, and the existing silent live-recording and auto-save sync.
+- **Look and feel:** match BandLab's collaborator and invite dialogs and wording where it isn't proprietary. Remove the current drawer's clutter (rooms, join codes).
+- **Remove:** room-code and share-link-only joining as the main path.
