@@ -299,15 +299,14 @@ export function FxPedalboard({
             return (
               <div
                 key={mod.instanceId}
-                className={`w-[196px] shrink-0 rounded-lg border flex flex-col justify-between p-2.5 transition ${
+                className={`w-[228px] shrink-0 rounded-xl border flex flex-col justify-between p-3 transition ${
                   mod.enabled
-                    ? "border-[#382561] bg-[linear-gradient(180deg,#1a0f36_0%,#0d071c_100%)]"
-                    : "border-[#251842] bg-[#0c0717] opacity-60"
+                    ? "border-[#2e204f] bg-[linear-gradient(180deg,#150c2b_0%,#0b0716_100%)]"
+                    : "border-[#22173b] bg-[#0a0614] opacity-55"
                 }`}
-                style={{ borderTopWidth: 3, borderTopColor: mod.enabled ? def.accent : "#3d2e5c" }}
               >
-                <div className="flex items-center justify-between gap-1 pb-1.5 border-b border-[#2c1d4c]">
-                  <div className="flex items-center gap-1.5 min-w-0">
+                <div className="flex items-center justify-between gap-1.5 pb-2 border-b border-[#251842]">
+                  <div className="flex items-center gap-2 min-w-0">
                     <button
                       type="button"
                       onClick={() =>
@@ -318,18 +317,19 @@ export function FxPedalboard({
                           activePresetName,
                         )
                       }
-                      className={`h-5 w-5 rounded flex items-center justify-center shrink-0 cursor-pointer ${
-                        mod.enabled ? "bg-[#8b5cf6] text-white" : "bg-[#241645] text-[#8e7ab8]"
+                      aria-label={mod.enabled ? `Bypass ${def.name}` : `Enable ${def.name}`}
+                      className={`relative h-4 w-7 rounded-full transition shrink-0 cursor-pointer ${
+                        mod.enabled ? "bg-white" : "bg-[#2e224a]"
                       }`}
-                      title={mod.enabled ? "Bypass pedal" : "Enable pedal"}
                     >
-                      <Power className="h-3 w-3" />
+                      <span
+                        className={`absolute top-0.5 h-3 w-3 rounded-full transition-all ${
+                          mod.enabled ? "right-0.5 bg-[#120b22]" : "left-0.5 bg-[#9b89c4]"
+                        }`}
+                      />
                     </button>
                     <div className="min-w-0">
-                      <div className="truncate text-[11px] font-semibold text-white">{def.name}</div>
-                      <div className="truncate text-[9px] text-[#7c828f]">
-                        {def.isUserPlugin ? def.sourceFormat ?? "VST / Custom" : def.category}
-                      </div>
+                      <div className="truncate text-xs font-semibold text-white">{def.name}</div>
                     </div>
                   </div>
                   <div className="flex items-center gap-0.5 shrink-0">
@@ -337,19 +337,19 @@ export function FxPedalboard({
                       type="button"
                       onClick={() => handleMove(idx, -1)}
                       disabled={idx === 0}
-                      className="p-0.5 text-[#7c828f] hover:text-white disabled:opacity-25 cursor-pointer"
+                      className="p-0.5 text-[#8a79b2] hover:text-white disabled:opacity-25 cursor-pointer"
                       title="Move left"
                     >
-                      <ChevronLeft className="h-3 w-3" />
+                      <ChevronLeft className="h-3.5 w-3.5" />
                     </button>
                     <button
                       type="button"
                       onClick={() => handleMove(idx, 1)}
                       disabled={idx === fxChain.length - 1}
-                      className="p-0.5 text-[#7c828f] hover:text-white disabled:opacity-25 cursor-pointer"
+                      className="p-0.5 text-[#8a79b2] hover:text-white disabled:opacity-25 cursor-pointer"
                       title="Move right"
                     >
-                      <ChevronRight className="h-3 w-3" />
+                      <ChevronRight className="h-3.5 w-3.5" />
                     </button>
                     <button
                       type="button"
@@ -359,15 +359,15 @@ export function FxPedalboard({
                           activePresetName,
                         )
                       }
-                      className="p-0.5 text-[#7c828f] hover:text-red-400 cursor-pointer"
+                      className="p-0.5 text-[#8a79b2] hover:text-rose-400 cursor-pointer"
                       title="Remove effect"
                     >
-                      <Trash2 className="h-3 w-3" />
+                      <X className="h-3.5 w-3.5" />
                     </button>
                   </div>
                 </div>
 
-                <div className="flex-1 flex flex-wrap content-center justify-center gap-x-1 gap-y-1 pt-1.5">
+                <div className="flex-1 flex flex-wrap content-center justify-center gap-x-2 gap-y-2 pt-2">
                   {def.params.map((param) => {
                     const val = mod.params[param.key] ?? param.defaultValue;
                     return (

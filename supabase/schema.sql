@@ -213,3 +213,31 @@ create policy "Authenticated users can send notifications"
 alter publication supabase_realtime add table public.notifications;
 alter publication supabase_realtime add table public.invites;
 
+-- Allow invitees to accept an invite and join project_members atomically
+create or replace function public.accept_project_invite(p_invite_id uuid)
+returns uuid
+language plpgsql
+security definer set search_path = ''
+as $$
+declare
+  v_invite record;
+begin
+  select * into v_invite
+  from public.invites
+  where id = p_invite_id and to_user = auth.uid() and status = 'pending';
+
+  if not found then
+    raise exception 'Invite not found or already handled';
+  end if;
+
+  update public.invites
+  set status = 'accepted', responded_at = now()
+  where id = p_invite_id;
+
+  insert into public.project_members (project_id, user_id, role)
+  values (v_invite.project_id, auth.uid(), v_invite.role)
+  on conflict (project_id, user_id) do update set role = excluded.role;
+
+  return v_invite.project_id;
+end;
+$$;

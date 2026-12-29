@@ -78,25 +78,37 @@ export function InviteCollaboratorsModal({
         setError("Sign in first to send invites.");
         return;
       }
-      const { error: invErr } = await supabase.from("invites").upsert(
-        {
-          project_id: projectId,
-          from_user: user.id,
-          to_user: target.id,
-          role,
-          status: "pending",
-        },
-        { onConflict: "project_id,to_user" },
-      );
+      const { data: profileRow } = await supabase
+        .from("profiles")
+        .select("handle")
+        .eq("id", user.id)
+        .maybeSingle();
+
+      const { data: invRow, error: invErr } = await supabase
+        .from("invites")
+        .upsert(
+          {
+            project_id: projectId,
+            from_user: user.id,
+            to_user: target.id,
+            role,
+            status: "pending",
+          },
+          { onConflict: "project_id,to_user" },
+        )
+        .select("id")
+        .maybeSingle();
       if (invErr) throw invErr;
 
       await supabase.from("notifications").insert({
         user_id: target.id,
         type: "project_invite",
         payload: {
+          invite_id: invRow?.id,
           project_id: projectId,
           project_name: projectName,
           from_user: user.id,
+          from_handle: (profileRow as { handle?: string } | null)?.handle ?? user.email?.split("@")[0] ?? "creator",
           role,
         },
       });

@@ -18,13 +18,13 @@ import {
   FolderOpen,
   Search,
   Plus,
-  Bell,
   Home,
   Compass,
   Cpu,
   Sparkles,
 } from "lucide-react";
 import { BrandLogo } from "@/components/yart/brand-logo";
+import { NotificationsBell } from "@/components/yart/notifications-bell";
 import { useAuth } from "@/components/yart/auth-provider";
 import { BASE_EXPLORE_TRACKS } from "@/lib/catalog-data";
 import { BUILTIN_FX_PRESETS } from "@/lib/plugins-and-presets";
@@ -52,7 +52,6 @@ export function SiteHeader() {
   const [scrolled, setScrolled] = useState(false);
   const [productsOpen, setProductsOpen] = useState(false);
   const [createOpen, setCreateOpen] = useState(false);
-  const [notifOpen, setNotifOpen] = useState(false);
   const [accountOpen, setAccountOpen] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
@@ -232,27 +231,8 @@ export function SiteHeader() {
                 )}
               </div>
 
-              <div className="relative hidden sm:block">
-                <button
-                  type="button"
-                  onClick={() => setNotifOpen((o) => !o)}
-                  className="relative flex h-9 w-9 items-center justify-center rounded-full bg-[#f0f3f5] text-[#5d646e] hover:text-[#222529] cursor-pointer"
-                  aria-label="Notifications"
-                >
-                  <Bell className="h-4 w-4" />
-                  <span className="absolute top-1.5 right-1.5 h-2 w-2 rounded-full bg-[#7c3aed]" />
-                </button>
-                {notifOpen && (
-                  <div className="absolute right-0 top-full mt-2 w-72 rounded-2xl border border-[#e2e7ec] bg-white p-3 shadow-2xl space-y-2 z-50">
-                    <div className="text-xs font-semibold text-[#222529]">Activity</div>
-                    <div className="rounded-xl bg-[#f4f6f8] p-2.5 text-xs text-[#222529]">
-                      <span className="font-semibold">@milavance</span> pushed Revision v2 to <span className="font-semibold">Cobalt Session</span>.
-                    </div>
-                    <div className="rounded-xl bg-[#f4f6f8] p-2.5 text-xs text-[#222529]">
-                      <span className="font-semibold">@koraanalog</span> forked your drum pocket.
-                    </div>
-                  </div>
-                )}
+              <div className="hidden sm:block">
+                <NotificationsBell variant="light" />
               </div>
 
               {user ? (

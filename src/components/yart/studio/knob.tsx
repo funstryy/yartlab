@@ -12,7 +12,7 @@ interface KnobProps {
   onChange: (v: number) => void;
 }
 
-/** Rotary knob: drag vertically, scroll, or use arrow keys. */
+/** BandLab-style white rotary knob with purple progress arc: drag vertically, scroll, or use arrow keys. */
 export function Knob({ label, value, min, max, step = 1, unit = "", onChange }: KnobProps) {
   const drag = useRef<{ y: number; v: number } | null>(null);
   const range = max - min || 1;
@@ -24,7 +24,7 @@ export function Knob({ label, value, min, max, step = 1, unit = "", onChange }: 
   };
   const rad = (a: number) => ((a - 90) * Math.PI) / 180;
   const arc = (a0: number, a1: number) => {
-    const r = 17;
+    const r = 18;
     const x0 = 22 + r * Math.cos(rad(a0));
     const y0 = 22 + r * Math.sin(rad(a0));
     const x1 = 22 + r * Math.cos(rad(a1));
@@ -32,7 +32,7 @@ export function Knob({ label, value, min, max, step = 1, unit = "", onChange }: 
     return `M${x0} ${y0} A${r} ${r} 0 ${a1 - a0 > 180 ? 1 : 0} 1 ${x1} ${y1}`;
   };
   return (
-    <div className="flex w-[52px] flex-col items-center select-none">
+    <div className="flex w-[60px] flex-col items-center select-none">
       <div
         role="slider"
         tabIndex={0}
@@ -40,7 +40,8 @@ export function Knob({ label, value, min, max, step = 1, unit = "", onChange }: 
         aria-valuemin={min}
         aria-valuemax={max}
         aria-valuenow={value}
-        className="relative h-[44px] w-[44px] cursor-ns-resize touch-none outline-none"
+        title={`${label}: ${Number.isInteger(value) ? value : value.toFixed(2)}${unit} (drag up/down, double-click to reset)`}
+        className="relative h-[44px] w-[44px] cursor-ns-resize touch-none outline-none focus-visible:ring-2 focus-visible:ring-[#a855f7] rounded-full"
         onPointerDown={(e) => {
           (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
           drag.current = { y: e.clientY, v: value };
@@ -59,25 +60,25 @@ export function Knob({ label, value, min, max, step = 1, unit = "", onChange }: 
         }}
       >
         <svg viewBox="0 0 44 44" className="h-full w-full">
-          <path d={arc(-135, 135)} stroke="#2a2040" strokeWidth="3" fill="none" strokeLinecap="round" />
+          <path d={arc(-135, 135)} stroke="#2d2247" strokeWidth="2.8" fill="none" strokeLinecap="round" />
           {frac > 0.01 && (
             <path d={arc(-135, angle)} stroke="#a855f7" strokeWidth="3" fill="none" strokeLinecap="round" />
           )}
-          <circle cx="22" cy="22" r="12" fill="#1b1230" stroke="#3a2a60" />
+          <circle cx="22" cy="22" r="12.5" fill="#f8fafc" stroke="#181226" strokeWidth="1.5" />
           <line
             x1="22"
             y1="22"
-            x2={22 + 10 * Math.cos(rad(angle))}
-            y2={22 + 10 * Math.sin(rad(angle))}
-            stroke="#fff"
-            strokeWidth="2"
+            x2={22 + 9.5 * Math.cos(rad(angle))}
+            y2={22 + 9.5 * Math.sin(rad(angle))}
+            stroke="#140c24"
+            strokeWidth="2.2"
             strokeLinecap="round"
           />
         </svg>
       </div>
-      <span className="mt-0.5 max-w-full truncate text-[9px] uppercase tracking-wide text-[#9b89c4]">{label}</span>
-      <span className="font-mono text-[9px] text-white">
-        {Number.isInteger(value) ? value : value.toFixed(2)}
+      <span className="mt-0.5 max-w-full truncate text-[10px] font-medium text-[#b5a7d6]">{label}</span>
+      <span className="font-mono text-[9px] text-[#e9d5ff]/80">
+        {Number.isInteger(value) ? value : value.toFixed(1)}
         {unit}
       </span>
     </div>

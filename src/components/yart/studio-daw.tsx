@@ -50,6 +50,7 @@ import {
   createStarterTracks,
   loadSavedProjects,
   saveProjectToStore,
+  syncProjectToCloud,
   type CollabComment,
   type Collaborator,
   type DawTrack,
@@ -70,6 +71,8 @@ import {
   type FxPreset,
 } from "@/lib/plugins-and-presets";
 import { BrandLogo } from "@/components/yart/brand-logo";
+import { InviteCollaboratorsModal } from "@/components/yart/invite-collaborators-modal";
+import { NotificationsBell } from "@/components/yart/notifications-bell";
 import { useAuth } from "@/components/yart/auth-provider";
 import {
   MidiClipCanvas,
@@ -83,6 +86,7 @@ import { AutoPitchPanel } from "@/components/yart/studio/autopitch-panel";
 import { SamplerPanel } from "@/components/yart/studio/sampler-panel";
 import { TunerPanel } from "@/components/yart/studio/tuner-panel";
 import { PluginImporterPanel } from "@/components/yart/studio/plugin-importer-modal";
+import { BandLabImportModal } from "@/components/yart/studio/bandlab-import-modal";
 import {
   blobToDataUrl,
   mergeTrackDelta,
@@ -95,8 +99,7 @@ import {
 } from "@/lib/collab-sync";
 
 type EditorTab = "editor" | "fx" | "autopitch" | "sampler" | "tuner" | "lyrics";
-type RightDrawer = "none" | "sounds" | "collab" | "plugins";
-type CollabSubTab = "room" | "revisions";
+type RightDrawer = "none" | "lyrics";
 
 const TOTAL_BARS = 8;
 const BAR_WIDTH = 160;
@@ -200,9 +203,10 @@ export function StudioDaw() {
   const [masterVol, setMasterVol] = useState(0.82);
 
   const [editorOpen, setEditorOpen] = useState(true);
-  const [editorTab, setEditorTab] = useState<EditorTab>("editor");
-  const [rightDrawer, setRightDrawer] = useState<RightDrawer>("sounds");
-  const [collabSubTab, setCollabSubTab] = useState<CollabSubTab>("room");
+  const [editorTab, setEditorTab] = useState<EditorTab>("fx");
+  const [rightDrawer, setRightDrawer] = useState<RightDrawer>("none");
+  const [inviteModalOpen, setInviteModalOpen] = useState(false);
+  const [bandLabImportOpen, setBandLabImportOpen] = useState(false);
   const [addTrackOpen, setAddTrackOpen] = useState(false);
   const [showAutomation, setShowAutomation] = useState(false);
   const [automationParam, setAutomationParam] = useState<"Volume" | "Pan" | "FX Mix">("Volume");
@@ -315,17 +319,17 @@ export function StudioDaw() {
         setLastSavedLabel(`Auto-saved · v${matched.revisions[0]?.version ?? 1}`);
         if (matched.tracks[0]) setSelectedTrackId(matched.tracks[0].id);
         if (paramCollab) {
-          setRightDrawer("collab");
-          flashBanner(`Joined live collab room ${matched.collabCode}`);
+          setInviteModalOpen(true);
+          flashBanner(`Joined live collab session ${matched.collabCode}`);
         }
       } else {
         if (paramCollab) {
           const cleanCode = paramCollab.toUpperCase();
           setCollabCode(cleanCode);
           setProjectId(`proj-${cleanCode.toLowerCase()}`);
-          setProjectName(`Collab Room ${cleanCode}`);
-          setRightDrawer("collab");
-          flashBanner(`Opened live collab room ${cleanCode}`);
+          setProjectName(`Collab Session ${cleanCode}`);
+          setInviteModalOpen(true);
+          flashBanner(`Opened live collab session ${cleanCode}`);
         }
         if (paramFork) {
           setProjectId(`proj-fork-${Math.floor(Math.random() * 9000 + 1000)}`);
@@ -795,7 +799,7 @@ export function StudioDaw() {
     );
     setCollaborators(updatedCollabs);
 
-    saveProjectToStore({
+    const projectPayload = {
       id: projectId,
       name: projectName,
       collabCode,
@@ -807,7 +811,9 @@ export function StudioDaw() {
       comments,
       revisions: nextRevs,
       tracks: activeTracks,
-    });
+    };
+    saveProjectToStore(projectPayload);
+    void syncProjectToCloud(projectPayload);
     broadcastMeta({ revisions: nextRevs, collaborators: updatedCollabs });
     flashBanner(`Saved Revision v${nextVer}`);
   };
@@ -1820,8 +1826,8 @@ export function StudioDaw() {
           </span>
         </div>
 
-        {/* Right: Master Volume + Plugins & VST + Sounds + Live Collab Invite */}
-        <div className="flex items-center gap-2">
+        {/* Right: Master Volume + Collaborator Avatars + Invite + Notifications */}
+        <div className="flex items-center gap-2.5">
           <div className="hidden xl:flex items-center gap-2 text-[11px] text-[#a493c9]">
             <Volume2 className="h-3.5 w-3.5" />
             <input
@@ -1831,36 +1837,39 @@ export function StudioDaw() {
               step={0.02}
               value={masterVol}
               onChange={(e) => setMasterVol(Number(e.target.value))}
-              className="w-16 h-1 accent-[#a855f7]"
+              className="w-20 h-1 accent-[#a855f7]"
               aria-label="Master Volume"
             />
             <span className="font-mono w-12 text-right">{masterDb}</span>
           </div>
 
-          <button
-            type="button"
-            onClick={() => setRightDrawer((d) => (d === "plugins" ? "none" : "plugins"))}
-            className={`inline-flex h-7 items-center gap-1.5 rounded-full px-3 text-xs font-medium cursor-pointer ${
-              rightDrawer === "plugins"
-                ? "bg-white text-[#110a1f]"
-                : "border border-[#38255e] bg-[#170d2e] text-[#d9ccfa] hover:text-white"
-            }`}
-          >
-            <Cpu className="h-3.5 w-3.5" />
-            <span className="hidden md:inline">Plugins &amp; VST</span>
-          </button>
+          <div className="hidden sm:flex items-center -space-x-1.5">
+            {collaborators.slice(0, 3).map((c) => (
+              <span
+                key={c.id}
+                title={`${c.name} (${c.handle})`}
+                className="flex h-6 w-6 items-center justify-center rounded-full border border-[#120b22] text-[10px] font-bold text-white"
+                style={{ backgroundColor: c.color }}
+              >
+                {c.name.slice(0, 1)}
+              </span>
+            ))}
+          </div>
 
           <button
             type="button"
-            onClick={() => setRightDrawer((d) => (d === "collab" ? "none" : "collab"))}
-            className="inline-flex h-7 items-center gap-1.5 rounded-full bg-gradient-to-r from-[#7c3aed] to-[#a855f7] px-3.5 text-xs font-semibold text-white hover:brightness-110 shadow-[0_0_14px_rgba(147,51,234,0.35)] cursor-pointer"
+            onClick={() => setInviteModalOpen(true)}
+            className="inline-flex h-8 items-center gap-1.5 rounded-full border border-[#38255e] bg-[#170d2e] px-3 text-xs font-semibold text-white hover:border-[#a855f7] cursor-pointer"
+            title="Invite collaborators by username"
           >
-            <Users className="h-3.5 w-3.5" />
-            Collab ({collaborators.length + activeRemotePeers.length})
+            <UserPlus className="h-3.5 w-3.5 text-[#c084fc]" />
+            <span className="hidden md:inline">Invite</span>
             {liveRecordingTracksCount > 0 && (
               <span className="h-2 w-2 rounded-full bg-rose-400 animate-ping" />
             )}
           </button>
+
+          <NotificationsBell variant="dark" onOpenInvite={() => setInviteModalOpen(true)} />
         </div>
       </div>
 
@@ -2307,344 +2316,29 @@ export function StudioDaw() {
           </div>
         </div>
 
-        {/* RIGHT COLLAB & REVISIONS DRAWER — PURPLE-BLACK OMBRE */}
-        {rightDrawer === "collab" && (
-          <aside
-            className="w-[320px] shrink-0 border-l border-[#2e1f4d] flex flex-col"
-            style={{ background: "linear-gradient(180deg, #130a29 0%, #090612 100%)" }}
-          >
-            <div className="flex items-center justify-between border-b border-[#2e1f4d] px-3 py-2">
-              <div className="flex items-center gap-1 text-xs">
-                <button
-                  type="button"
-                  onClick={() => setCollabSubTab("room")}
-                  className={`inline-flex items-center gap-1 rounded px-2.5 py-1 font-medium cursor-pointer ${
-                    collabSubTab === "room" ? "bg-[#28184d] text-white" : "text-[#a493c9] hover:text-white"
-                  }`}
-                >
-                  <Users className="h-3.5 w-3.5" /> Live Collab
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setCollabSubTab("revisions")}
-                  className={`inline-flex items-center gap-1 rounded px-2.5 py-1 font-medium cursor-pointer ${
-                    collabSubTab === "revisions" ? "bg-[#28184d] text-white" : "text-[#a493c9] hover:text-white"
-                  }`}
-                >
-                  <History className="h-3.5 w-3.5" /> Revisions ({revisions.length})
-                </button>
-              </div>
-              <button
-                type="button"
-                onClick={() => setRightDrawer("none")}
-                className="text-[#a493c9] hover:text-white cursor-pointer"
-                aria-label="Close Collab"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-
-            {collabSubTab === "room" ? (
-              <div className="flex-1 overflow-y-auto p-3 space-y-4">
-                <div className="rounded-xl border border-[#35235c] bg-[#0e071e] p-3 space-y-2.5">
-                  <div className="flex items-center justify-between text-[11px]">
-                    <span className="text-[#b6a6d9]">Live Room Code</span>
-                    <span className="font-mono font-semibold text-emerald-400">{collabCode}</span>
-                  </div>
-                  <div className="rounded-lg bg-purple-500/10 border border-purple-500/25 px-2.5 py-1.5 text-[10px] leading-snug text-[#d9ccfa]">
-                    <span className="font-semibold text-white">Non-Disruptive Sync ON:</span> Auto-saves every edit per track. When a collaborator lays vocals, you watch their waveform draw live silently — edit or record your own track freely, then press Play whenever you want to hear theirs.
-                  </div>
-                  <div className="flex gap-1.5">
-                    <button
-                      type="button"
-                      onClick={handleCopyInviteLink}
-                      className="flex-1 inline-flex items-center justify-center gap-1.5 rounded-lg bg-white py-1.5 text-xs font-semibold text-[#110a1f] hover:bg-[#efe6ff] cursor-pointer"
-                    >
-                      {copiedInvite ? <Check className="h-3.5 w-3.5 text-emerald-600" /> : <Copy className="h-3.5 w-3.5" />}
-                      {copiedInvite ? "Copied" : "Copy Link"}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={handleSimulateCollabTake}
-                      className="rounded-lg border border-purple-500/50 bg-purple-500/15 px-2.5 py-1.5 text-[11px] font-semibold text-[#d8b4fe] hover:bg-purple-500/25 cursor-pointer"
-                    >
-                      + Synth Take
-                    </button>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={handleSimulateRemoteVocalistLive}
-                    disabled={simulatingRemoteRec}
-                    className="w-full inline-flex items-center justify-center gap-1.5 rounded-lg bg-gradient-to-r from-[#e11d48] to-[#9333ea] py-2 text-[11px] font-semibold text-white hover:brightness-110 disabled:opacity-60 cursor-pointer"
-                  >
-                    <Mic className="h-3.5 w-3.5" />
-                    {simulatingRemoteRec
-                      ? "Watching @soralind Record Live (Silent)..."
-                      : "Watch Collab Lay Vocals Live (Silent Demo)"}
-                  </button>
-                </div>
-
-                <div className="space-y-1.5">
-                  <div className="text-[10px] font-semibold uppercase tracking-wider text-[#7c828f]">
-                    Collaborators ({collaborators.length})
-                  </div>
-                  {collaborators.map((c) => (
-                    <div key={c.id} className="flex items-center justify-between rounded bg-[#1a1c22] px-2.5 py-2 text-xs">
-                      <div className="flex items-center gap-2 min-w-0">
-                        <span
-                          style={{ backgroundColor: c.color }}
-                          className="relative flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-[10px] font-bold text-white uppercase"
-                        >
-                          {c.name.slice(0, 1)}
-                          {c.online && <span className="absolute -bottom-0.5 -right-0.5 h-2 w-2 rounded-full bg-emerald-400 ring-2 ring-[#1a1c22]" />}
-                        </span>
-                        <div className="min-w-0">
-                          <div className="truncate font-medium text-white">{c.name}</div>
-                          <div className="truncate text-[10px] text-[#7c828f]">{c.handle}</div>
-                        </div>
-                      </div>
-                      <span className="rounded bg-white/8 px-1.5 py-0.5 text-[10px] text-[#c7cdd8]">{c.role}</span>
-                    </div>
-                  ))}
-                </div>
-
-                <form onSubmit={handleInviteCollaborator} className="space-y-2 border-t border-[#22252b] pt-3">
-                  <div className="flex gap-1.5">
-                    <input
-                      type="text"
-                      value={inviteHandle}
-                      onChange={(e) => setInviteHandle(e.target.value)}
-                      placeholder="Invite @handle"
-                      className="flex-1 min-w-0 rounded border border-[#2a2d36] bg-[#0e0f12] px-2.5 py-1.5 text-xs text-white focus:border-[#a855f7] focus:outline-none"
-                    />
-                    <select
-                      value={inviteRole}
-                      onChange={(e) => setInviteRole(e.target.value as Collaborator["role"])}
-                      className="rounded border border-[#2a2d36] bg-[#0e0f12] px-2 py-1.5 text-[11px] text-white"
-                    >
-                      <option value="Vocalist">Vocalist</option>
-                      <option value="Producer">Producer</option>
-                      <option value="Bassist">Bassist</option>
-                      <option value="Mix Engineer">Mix</option>
-                    </select>
-                  </div>
-                  <button
-                    type="submit"
-                    className="w-full inline-flex items-center justify-center gap-1.5 rounded bg-[#a855f7] py-1.5 text-xs font-semibold text-white hover:bg-[#7c3aed] cursor-pointer"
-                  >
-                    <UserPlus className="h-3.5 w-3.5" /> Add Collaborator
-                  </button>
-                </form>
-
-                <div className="space-y-2 border-t border-[#22252b] pt-3">
-                  <div className="text-[10px] font-semibold uppercase tracking-wider text-[#7c828f]">
-                    Bar-Pinned Notes
-                  </div>
-                  <div className="space-y-1.5 max-h-40 overflow-y-auto">
-                    {comments.map((cm) => (
-                      <div key={cm.id} className="rounded bg-[#1a1c22] p-2 text-xs space-y-1">
-                        <div className="flex items-center justify-between">
-                          <span className="font-medium text-white">{cm.author}</span>
-                          <button
-                            type="button"
-                            onClick={() => handleJumpToBar(Math.max(0, cm.bar - 1))}
-                            className="rounded bg-amber-400/20 px-1.5 py-0.5 font-mono text-[10px] text-amber-300 cursor-pointer"
-                          >
-                            Bar {cm.bar}
-                          </button>
-                        </div>
-                        <p className="text-[#b4bac4]">{cm.text}</p>
-                      </div>
-                    ))}
-                  </div>
-                  <form onSubmit={handleAddBarComment} className="flex gap-1.5">
-                    <input
-                      type="text"
-                      value={commentText}
-                      onChange={(e) => setCommentText(e.target.value)}
-                      placeholder={`Note at Bar ${Math.floor(playheadStep / 16) + 1}...`}
-                      className="flex-1 min-w-0 rounded border border-[#2a2d36] bg-[#0e0f12] px-2.5 py-1.5 text-xs text-white focus:border-[#a855f7] focus:outline-none"
-                    />
-                    <button type="submit" className="rounded bg-[#242730] px-2.5 text-white hover:bg-[#a855f7] cursor-pointer">
-                      <Send className="h-3.5 w-3.5" />
-                    </button>
-                  </form>
-                </div>
-              </div>
-            ) : (
-              <div className="flex-1 overflow-y-auto p-3 space-y-3">
-                <form
-                  onSubmit={(e) => {
-                    e.preventDefault();
-                    handleSaveRevision();
-                  }}
-                  className="rounded-lg border border-[#262932] bg-[#101115] p-3 space-y-2"
-                >
-                  <input
-                    type="text"
-                    value={revisionNote}
-                    onChange={(e) => setRevisionNote(e.target.value)}
-                    placeholder="Revision note..."
-                    className="w-full rounded border border-[#2a2d36] bg-[#16181e] px-2.5 py-1.5 text-xs text-white focus:border-[#a855f7] focus:outline-none"
-                  />
-                  <button
-                    type="submit"
-                    className="w-full rounded bg-white py-1.5 text-xs font-semibold text-[#111214] hover:bg-[#e5e9ee] cursor-pointer"
-                  >
-                    Save Revision v{(revisions[0]?.version ?? 0) + 1}
-                  </button>
-                </form>
-
-                <div className="space-y-2">
-                  {revisions.map((rev) => (
-                    <div key={rev.id} className="rounded border border-[#242730] bg-[#1a1c22] p-2.5 space-y-1.5">
-                      <div className="flex items-center justify-between text-[11px]">
-                        <span className="font-mono font-semibold text-[#7c94ff]">v{rev.version}</span>
-                        <span className="text-[#7c828f]">{rev.createdAt}</span>
-                      </div>
-                      <div className="text-xs text-white">{rev.note}</div>
-                      <div className="flex items-center justify-between text-[10px] text-[#7c828f]">
-                        <span>
-                          {rev.author} · {rev.tracks.length} tracks
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() => handleRestoreRevision(rev)}
-                          className="inline-flex items-center gap-1 text-white hover:text-[#7c94ff] font-medium cursor-pointer"
-                        >
-                          <RotateCcw className="h-3 w-3" /> Restore
-                        </button>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            )}
-          </aside>
-        )}
-
-
-        {/* RIGHT PLUGINS, VSTS & BANDLAB PRESETS DRAWER — PURPLE-BLACK OMBRE */}
-        {rightDrawer === "plugins" && (
+        {/* RIGHT LYRICS / NOTES PANEL — BANDLAB EXACT */}
+        {rightDrawer === "lyrics" && (
           <aside
             className="w-[300px] shrink-0 border-l border-[#2e1f4d] flex flex-col"
             style={{ background: "linear-gradient(180deg, #130a29 0%, #090612 100%)" }}
           >
-            <div className="flex items-center justify-between border-b border-[#2e1f4d] px-3 py-2.5">
-              <span className="text-xs font-semibold text-white">Plugins, VSTs &amp; Presets</span>
+            <div className="flex items-center justify-between border-b border-[#2e1f4d] px-4 py-3">
+              <span className="text-xs font-semibold text-white">Lyrics/Notes</span>
               <button
                 type="button"
                 onClick={() => setRightDrawer("none")}
                 className="text-[#a493c9] hover:text-white cursor-pointer"
-                aria-label="Close Plugins"
+                aria-label="Close Lyrics/Notes"
               >
                 <X className="h-4 w-4" />
               </button>
             </div>
-            <div className="flex-1 overflow-y-auto p-3 space-y-4">
-              <div className="grid grid-cols-1 gap-2">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setImporterTab("bandlab");
-                    setImporterOpen(true);
-                  }}
-                  className="w-full inline-flex items-center justify-center gap-1.5 rounded-lg bg-gradient-to-r from-[#7c3aed] to-[#a855f7] py-2 text-xs font-semibold text-white hover:brightness-110 cursor-pointer"
-                >
-                  <Sparkles className="h-3.5 w-3.5" /> Transfer BandLab Preset
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setImporterTab("vst");
-                    setImporterOpen(true);
-                  }}
-                  className="w-full inline-flex items-center justify-center gap-1.5 rounded-lg border border-[#38255e] bg-[#170d2e] py-2 text-xs font-semibold text-white hover:border-[#a855f7] cursor-pointer"
-                >
-                  <Upload className="h-3.5 w-3.5 text-[#c084fc]" /> Upload VST / Custom Plugin
-                </button>
-              </div>
-
-              <div className="space-y-2">
-                <div className="text-[10px] font-semibold uppercase tracking-wider text-[#9b89c4]">
-                  Uploaded VSTs &amp; Custom Plugins ({userPlugins.length})
-                </div>
-                {userPlugins.length === 0 ? (
-                  <div className="rounded-lg border border-dashed border-[#342259] p-3 text-[11px] text-[#9b89c4]">
-                    No custom VSTs uploaded yet. Click above to drop a .vst3, .dll, .component, .fxp, or .js plugin.
-                  </div>
-                ) : (
-                  userPlugins.map((pl) => (
-                    <div
-                      key={pl.id}
-                      className="flex items-center justify-between rounded-lg border border-[#322154] bg-[#0e071f] px-2.5 py-2"
-                    >
-                      <div className="min-w-0 pr-2">
-                        <div className="truncate text-xs font-semibold text-white">{pl.name}</div>
-                        <div className="text-[10px] text-[#9b89c4]">{pl.sourceFormat ?? "VST"}</div>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          if (!selectedTrack) return;
-                          const mod = createModuleInstance(pl, nextId("fxu"));
-                          updateTrack(selectedTrack.id, (t) => ({
-                            ...t,
-                            fxChain: [...(t.fxChain ?? []), mod],
-                            activePresetName: "Custom Chain",
-                          }));
-                          setEditorOpen(true);
-                          setEditorTab("fx");
-                          flashBanner(`Inserted ${pl.name} on ${selectedTrack.name}`);
-                        }}
-                        className="rounded bg-[#7c3aed] px-2 py-1 text-[10px] font-semibold text-white hover:bg-[#9333ea] cursor-pointer shrink-0"
-                      >
-                        + Insert
-                      </button>
-                    </div>
-                  ))
-                )}
-              </div>
-
-              <div className="space-y-2">
-                <div className="text-[10px] font-semibold uppercase tracking-wider text-[#9b89c4]">
-                  Quick FX Presets ({userPresets.length + BUILTIN_FX_PRESETS.length})
-                </div>
-                {[...userPresets, ...BUILTIN_FX_PRESETS.slice(0, 6)].map((preset) => (
-                  <button
-                    key={preset.id}
-                    type="button"
-                    onClick={() => {
-                      if (!selectedTrack) return;
-                      const allPl = getAllFxPlugins();
-                      const instances = preset.modules
-                        .map((m) => {
-                          const def = allPl.find((p) => p.id === m.pluginId);
-                          return def ? { ...createModuleInstance(def, nextId("fxp"), m.params), enabled: m.enabled } : null;
-                        })
-                        .filter((x): x is FxModuleInstance => x !== null);
-                      updateTrack(selectedTrack.id, (t) => ({
-                        ...t,
-                        fxChain: instances,
-                        activePresetName: preset.name,
-                      }));
-                      setEditorOpen(true);
-                      setEditorTab("fx");
-                      flashBanner(`Applied "${preset.name}" to ${selectedTrack.name}`);
-                    }}
-                    className="w-full rounded-lg border border-[#322154] bg-[#160c2e] p-2.5 text-left hover:border-[#a855f7] cursor-pointer"
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="truncate text-xs font-semibold text-white">{preset.name}</span>
-                      <span className="text-[10px] text-[#c084fc] shrink-0">Apply</span>
-                    </div>
-                    <div className="text-[10px] text-[#9b89c4] mt-0.5">
-                      {preset.category} · {preset.modules.length} pedals
-                    </div>
-                  </button>
-                ))}
-              </div>
-            </div>
+            <textarea
+              value={lyricsText}
+              onChange={(e) => setLyricsText(e.target.value)}
+              placeholder="Write lyrics, hook ideas, or mix notes..."
+              className="flex-1 w-full resize-none bg-transparent p-4 text-sm leading-relaxed text-[#e9e0ff] placeholder:text-[#7c6ba3] focus:outline-none"
+            />
           </aside>
         )}
       </div>
@@ -2654,43 +2348,15 @@ export function StudioDaw() {
         className="shrink-0 border-t border-[#2e1f4d]"
         style={{ background: "linear-gradient(180deg, #140b2c 0%, #090512 100%)" }}
       >
-        <div className="flex h-9 items-center justify-between border-b border-[#2e1f4d] px-3 overflow-x-auto">
+        <div className="flex h-10 items-center justify-between border-b border-[#2e1f4d] px-3 overflow-x-auto gap-3">
           <div className="flex items-center gap-1 shrink-0">
-            <button
-              type="button"
-              onClick={() => {
-                setEditorOpen(true);
-                setEditorTab("editor");
-              }}
-              className={`inline-flex items-center gap-1.5 rounded px-2.5 py-1 text-xs font-medium cursor-pointer ${
-                editorOpen && editorTab === "editor" ? "bg-[#2a1852] text-white" : "text-[#a493c9] hover:text-white"
-              }`}
-            >
-              {selectedTrack?.kind === "drums" ? <Drum className="h-3.5 w-3.5" /> : <Piano className="h-3.5 w-3.5" />}
-              {selectedTrack?.kind === "drums" ? "Drum Machine" : "Instrument / MIDI"}
-              <span className="text-[#c084fc] hidden sm:inline">· {selectedTrack?.name}</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => {
-                setEditorOpen(true);
-                setEditorTab("fx");
-              }}
-              className={`inline-flex items-center gap-1.5 rounded px-2.5 py-1 text-xs font-medium cursor-pointer ${
-                editorOpen && editorTab === "fx" ? "bg-[#2a1852] text-white" : "text-[#a493c9] hover:text-white"
-              }`}
-            >
-              <Wand2 className="h-3.5 w-3.5" /> FX ({selectedTrack?.fxChain?.length ?? 0})
-            </button>
-
             <button
               type="button"
               onClick={() => {
                 setEditorOpen(true);
                 setEditorTab("autopitch");
               }}
-              className={`inline-flex items-center gap-1.5 rounded px-2.5 py-1 text-xs font-medium cursor-pointer ${
+              className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-medium cursor-pointer ${
                 editorOpen && editorTab === "autopitch" ? "bg-[#2a1852] text-white" : "text-[#a493c9] hover:text-white"
               }`}
             >
@@ -2702,10 +2368,40 @@ export function StudioDaw() {
               type="button"
               onClick={() => {
                 setEditorOpen(true);
+                setEditorTab("fx");
+              }}
+              className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-medium cursor-pointer ${
+                editorOpen && editorTab === "fx" ? "bg-[#2a1852] text-white" : "text-[#a493c9] hover:text-white"
+              }`}
+            >
+              <Wand2 className="h-3.5 w-3.5" /> FX Effects
+              {(selectedTrack?.fxChain?.length ?? 0) > 0 && (
+                <span className="text-[10px] text-[#c084fc]">({selectedTrack?.fxChain?.length})</span>
+              )}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setEditorOpen(true);
+                setEditorTab("editor");
+              }}
+              className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-medium cursor-pointer ${
+                editorOpen && editorTab === "editor" ? "bg-[#2a1852] text-white" : "text-[#a493c9] hover:text-white"
+              }`}
+            >
+              {selectedTrack?.kind === "drums" ? <Drum className="h-3.5 w-3.5" /> : <Piano className="h-3.5 w-3.5" />}
+              Editor
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setEditorOpen(true);
                 setEditorTab("sampler");
               }}
-              className={`inline-flex items-center gap-1.5 rounded px-2.5 py-1 text-xs font-medium cursor-pointer ${
-                editorOpen && editorTab === "sampler" ? "bg-[#2a1852] text-white" : "text-[#a493c9] hover:text-white"
+              className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium cursor-pointer ${
+                editorOpen && editorTab === "sampler" ? "bg-[#2a1852] text-white" : "text-[#8e7ab8] hover:text-white"
               }`}
             >
               <Grid className="h-3.5 w-3.5" /> Sampler
@@ -2717,34 +2413,53 @@ export function StudioDaw() {
                 setEditorOpen(true);
                 setEditorTab("tuner");
               }}
-              className={`inline-flex items-center gap-1.5 rounded px-2.5 py-1 text-xs font-medium cursor-pointer ${
-                editorOpen && editorTab === "tuner" ? "bg-[#2a1852] text-white" : "text-[#a493c9] hover:text-white"
+              className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium cursor-pointer ${
+                editorOpen && editorTab === "tuner" ? "bg-[#2a1852] text-white" : "text-[#8e7ab8] hover:text-white"
               }`}
             >
               <Radio className="h-3.5 w-3.5" /> Tuner
+            </button>
+          </div>
+
+          <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              onClick={() => setRightDrawer((d) => (d === "lyrics" ? "none" : "lyrics"))}
+              className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-medium cursor-pointer ${
+                rightDrawer === "lyrics" ? "bg-[#2a1852] text-white" : "text-[#a493c9] hover:text-white"
+              }`}
+            >
+              <FileText className="h-3.5 w-3.5" /> Lyrics/Notes
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setBandLabImportOpen(true)}
+              className="inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-medium text-[#a493c9] hover:bg-[#1e1238] hover:text-white cursor-pointer"
+            >
+              <Upload className="h-3.5 w-3.5" /> Import BandLab
             </button>
 
             <button
               type="button"
               onClick={() => {
-                setEditorOpen(true);
-                setEditorTab("lyrics");
+                setImporterTab("vst");
+                setImporterOpen(true);
               }}
-              className={`inline-flex items-center gap-1.5 rounded px-2.5 py-1 text-xs font-medium cursor-pointer ${
-                editorOpen && editorTab === "lyrics" ? "bg-[#2a1852] text-white" : "text-[#a493c9] hover:text-white"
-              }`}
+              className="inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-medium text-[#a493c9] hover:bg-[#1e1238] hover:text-white cursor-pointer"
             >
-              <FileText className="h-3.5 w-3.5" /> Lyrics
+              <Cpu className="h-3.5 w-3.5" /> Plugins &amp; VST
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setEditorOpen((o) => !o)}
+              aria-label={editorOpen ? "Collapse bottom panel" : "Expand bottom panel"}
+              className="inline-flex items-center gap-1 rounded-full p-1 text-xs text-[#a493c9] hover:text-white cursor-pointer"
+            >
+              {editorOpen ? <ChevronDown className="h-4 w-4" /> : <ChevronUp className="h-4 w-4" />}
             </button>
           </div>
-
-          <button
-            type="button"
-            onClick={() => setEditorOpen((o) => !o)}
-            className="inline-flex items-center gap-1 text-xs text-[#a493c9] hover:text-white cursor-pointer shrink-0 ml-2"
-          >
-            {editorOpen ? <ChevronDown className="h-4 w-4" /> : <ChevronUp className="h-4 w-4" />}
-          </button>
         </div>
 
         {editorOpen && selectedTrack && (
@@ -3012,12 +2727,12 @@ export function StudioDaw() {
                 type="button"
                 onClick={() => {
                   setAddTrackOpen(false);
-                  setRightDrawer("sounds");
+                  setBandLabImportOpen(true);
                 }}
                 className="flex items-center justify-center gap-2 rounded-xl border border-[#2d323e] bg-[#101115] py-3 text-xs font-medium text-[#c7cdd8] hover:border-[#a855f7] hover:text-white cursor-pointer"
               >
-                <Disc3 className="h-4 w-4 text-[#a855f7]" />
-                Browse YartLab Loops
+                <Upload className="h-4 w-4 text-[#a855f7]" />
+                Import from BandLab
               </button>
             </div>
           </div>
@@ -3070,6 +2785,27 @@ export function StudioDaw() {
           />
         </div>
       )}
+
+      {/* BANDLAB-STYLE INVITE COLLABORATORS BY USERNAME MODAL */}
+      <InviteCollaboratorsModal
+        projectId={projectId}
+        projectName={projectName}
+        open={inviteModalOpen}
+        onClose={() => setInviteModalOpen(false)}
+      />
+
+      {/* GUIDED BANDLAB PROJECT STEM & MIDI IMPORT MODAL */}
+      <BandLabImportModal
+        open={bandLabImportOpen}
+        onClose={() => setBandLabImportOpen(false)}
+        onImportComplete={({ projectName: nextName, bpm: nextBpm, tracks: importedTracks }) => {
+          if (nextName) setProjectName(nextName);
+          if (nextBpm) setBpm(nextBpm);
+          setTracks((prev) => [...prev, ...importedTracks]);
+          if (importedTracks[0]) setSelectedTrackId(importedTracks[0].id);
+          flashBanner(`Imported ${importedTracks.length} track${importedTracks.length === 1 ? "" : "s"} from BandLab`);
+        }}
+      />
     </div>
   );
 }

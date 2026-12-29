@@ -438,3 +438,94 @@ export function saveBandRoom(room: BandRoom): BandRoom[] {
   }
   return next;
 }
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+export async function fetchCloudProjects(): Promise<SavedProject[]> {
+  const { getSupabaseClient } = await import("@/lib/supabase");
+  const supabase = getSupabaseClient();
+  if (!supabase) return loadSavedProjects();
+  const { data: authData } = await supabase.auth.getUser();
+  if (!authData.user) return loadSavedProjects();
+
+  const { data: rows, error } = await supabase
+    .from("projects")
+    .select("id, name, collab_code, bpm, musical_key, data, updated_at")
+    .order("updated_at", { ascending: false })
+    .limit(50);
+
+  if (error || !rows || rows.length === 0) return loadSavedProjects();
+
+  const cloudProjects: SavedProject[] = rows.map((row) => {
+    const payload = (row.data ?? {}) as Partial<SavedProject>;
+    return {
+      id: row.id as string,
+      name: (row.name as string) || payload.name || "Untitled Project",
+      collabCode: (row.collab_code as string) || payload.collabCode || "YART-0000",
+      bpm: Number(row.bpm) || payload.bpm || 120,
+      musicalKey: (row.musical_key as string) || payload.musicalKey || "C min",
+      genre: payload.genre || "Other",
+      updatedAt: new Date(row.updated_at as string).toLocaleDateString(),
+      collaborators: Array.isArray(payload.collaborators) ? payload.collaborators : DEFAULT_COLLABORATORS,
+      comments: Array.isArray(payload.comments) ? payload.comments : [],
+      revisions: Array.isArray(payload.revisions) ? payload.revisions : [],
+      tracks: Array.isArray(payload.tracks) && payload.tracks.length > 0 ? payload.tracks : createStarterTracks(),
+    };
+  });
+
+  const local = loadSavedProjects();
+  const cloudIds = new Set(cloudProjects.map((p) => p.id));
+  const merged = [...cloudProjects, ...local.filter((p) => !cloudIds.has(p.id))];
+  if (typeof window !== "undefined") {
+    try {
+      window.localStorage.setItem(PROJECTS_KEY, JSON.stringify(merged));
+    } catch {
+      // ignore
+    }
+  }
+  return merged;
+}
+
+export async function syncProjectToCloud(project: SavedProject): Promise<string | null> {
+  const { getSupabaseClient } = await import("@/lib/supabase");
+  const supabase = getSupabaseClient();
+  if (!supabase) return null;
+  const { data: authData } = await supabase.auth.getUser();
+  if (!authData.user) return null;
+
+  const isUuid = UUID_RE.test(project.id);
+  const record = {
+    ...(isUuid ? { id: project.id } : {}),
+    owner_id: authData.user.id,
+    name: project.name,
+    collab_code: project.collabCode,
+    bpm: project.bpm,
+    musical_key: project.musicalKey,
+    data: {
+      genre: project.genre,
+      collaborators: project.collaborators,
+      comments: project.comments,
+      revisions: project.revisions.slice(0, 10),
+      tracks: project.tracks,
+    },
+    updated_at: new Date().toISOString(),
+  };
+
+  const { data, error } = await supabase
+    .from("projects")
+    .upsert(record, { onConflict: "collab_code" })
+    .select("id")
+    .maybeSingle();
+
+  if (error || !data?.id) return null;
+  return data.id as string;
+}
+
+export async function deleteProjectFromCloud(projectId: string): Promise<void> {
+  if (!UUID_RE.test(projectId)) return;
+  const { getSupabaseClient } = await import("@/lib/supabase");
+  const supabase = getSupabaseClient();
+  if (!supabase) return;
+  await supabase.from("projects").delete().eq("id", projectId);
+}
+
