@@ -109,6 +109,24 @@ create table if not exists public.project_members (
 
 alter table public.project_members enable row level security;
 
+-- Helper to check project membership without triggering RLS recursion (42P17)
+create or replace function public.is_project_member(p_project_id uuid, p_roles text[] default array['owner', 'editor', 'viewer'])
+returns boolean
+language sql
+security definer
+stable
+set search_path = ''
+as $$
+  select exists (
+    select 1
+    from public.project_members pm
+    where pm.project_id = p_project_id
+      and pm.user_id = auth.uid()
+      and pm.role = any(p_roles)
+  );
+$$;
+
+drop policy if exists "Members can view project membership" on public.project_members;
 create policy "Members can view project membership"
   on public.project_members for select
   using (
@@ -117,12 +135,10 @@ create policy "Members can view project membership"
       select 1 from public.projects p
       where p.id = project_members.project_id and p.owner_id = auth.uid()
     )
-    or exists (
-      select 1 from public.project_members pm
-      where pm.project_id = project_members.project_id and pm.user_id = auth.uid()
-    )
+    or public.is_project_member(project_members.project_id)
   );
 
+drop policy if exists "Project owners can manage members" on public.project_members;
 create policy "Project owners can manage members"
   on public.project_members for all
   using (
@@ -138,16 +154,12 @@ create policy "Project owners can manage members"
     )
   );
 
--- Allow invited editors to update shared projects
+-- Allow invited editors to update shared projects without RLS recursion
+drop policy if exists "Project editors can update shared projects" on public.projects;
 create policy "Project editors can update shared projects"
   on public.projects for update
   using (
-    exists (
-      select 1 from public.project_members pm
-      where pm.project_id = projects.id
-        and pm.user_id = auth.uid()
-        and pm.role in ('owner', 'editor')
-    )
+    public.is_project_member(projects.id, array['owner', 'editor'])
   );
 
 -- Invites by username

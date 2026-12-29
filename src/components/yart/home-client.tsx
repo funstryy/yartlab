@@ -72,24 +72,32 @@ export function HomeClient() {
   const [likedIds, setLikedIds] = useState<Record<string, boolean>>({});
   const [followedArtists, setFollowedArtists] = useState<Record<string, boolean>>({});
   const [commentInput, setCommentInput] = useState("");
+  const [commentNotice, setCommentNotice] = useState<string | null>(null);
   const [commentsByTrack, setCommentsByTrack] = useState<Record<string, SocialComment[]>>({});
 
   useEffect(() => {
     let active = true;
+    const refreshCloud = () => {
+      void fetchAllCloudComments().then((merged) => {
+        if (active) setCommentsByTrack(merged);
+      });
+    };
     void Promise.resolve().then(() => {
       if (!active) return;
       setLikedIds(loadLocalLikes());
       setCommentsByTrack(loadLocalComments());
     });
-    void fetchAllCloudComments().then((merged) => {
-      if (active) setCommentsByTrack(merged);
-    });
+    refreshCloud();
     const unsub = subscribeToSocialComments((incoming) => {
       setCommentsByTrack((prev) => mergeCommentsMap(prev, [incoming]));
     });
+    window.addEventListener("focus", refreshCloud);
+    const poll = window.setInterval(refreshCloud, 15000);
     return () => {
       active = false;
       unsub();
+      window.removeEventListener("focus", refreshCloud);
+      window.clearInterval(poll);
     };
   }, [user?.id]);
 
@@ -137,8 +145,12 @@ export function HomeClient() {
     if (!text) return;
     const author = user ? `@${user.handle}` : "@guest";
     setCommentInput("");
-    const saved = await postCloudComment(track.id, author, text);
-    setCommentsByTrack((prev) => mergeCommentsMap(prev, [saved]));
+    setCommentNotice(null);
+    const res = await postCloudComment(track.id, author, text);
+    setCommentsByTrack((prev) => mergeCommentsMap(prev, [res.comment]));
+    if (!res.syncedOnline && res.error) {
+      setCommentNotice(res.error);
+    }
   };
 
   const gradient = CARD_GRADIENTS[safeIndex % CARD_GRADIENTS.length];
@@ -367,6 +379,12 @@ export function HomeClient() {
               </div>
             ))}
           </div>
+
+          {commentNotice && (
+            <div className="border-t border-amber-500/30 bg-amber-950/40 px-3 py-1.5 text-[11px] text-amber-200">
+              {commentNotice}
+            </div>
+          )}
 
           <form onSubmit={handlePostComment} className="border-t border-white/10 p-3 flex items-center gap-2">
             <input

@@ -286,8 +286,11 @@ export default function ProjectOverviewPage() {
     if (!text) return;
     const author = user ? `@${user.handle}` : "@guest";
     setCommentInput("");
-    const saved = await postCloudComment(projectCommentKey, author, text);
-    setCommentsByTrack((prev) => mergeCommentsMap(prev, [saved]));
+    const res = await postCloudComment(projectCommentKey, author, text);
+    setCommentsByTrack((prev) => mergeCommentsMap(prev, [res.comment]));
+    if (!res.syncedOnline && res.error) {
+      flashToast(res.error);
+    }
   };
 
   const handleRestoreRevision = (rev: ProjectRevision) => {

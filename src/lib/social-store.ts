@@ -1,3 +1,4 @@
+import type { RealtimeChannel } from "@supabase/supabase-js";
 import { getSupabaseClient } from "@/lib/supabase";
 
 export interface SocialComment {
@@ -8,14 +9,49 @@ export interface SocialComment {
   createdAt: string;
 }
 
-interface SocialPayload {
-  kind: "yart_social_v1";
-  comments: SocialComment[];
-  likes: string[];
+export interface PostCommentResult {
+  comment: SocialComment;
+  syncedOnline: boolean;
+  error?: string;
+}
+
+interface SocialRowPayload {
+  kind?: "yart_social_v1" | "yart_comment_v2";
+  comment?: SocialComment;
+  comments?: SocialComment[];
 }
 
 const LOCAL_COMMENTS_KEY = "yartlab_social_comments_v1";
 const LOCAL_LIKES_KEY = "yartlab_social_likes_v1";
+
+// Persistent singleton Realtime channel so posting NEVER destroys active listeners
+let sharedChannel: RealtimeChannel | null = null;
+let sharedChannelReady = false;
+const listeners = new Set<(comment: SocialComment) => void>();
+
+function ensureSharedChannel(): RealtimeChannel | null {
+  const supabase = getSupabaseClient();
+  if (!supabase) return null;
+  if (sharedChannel) return sharedChannel;
+
+  sharedChannel = supabase
+    .channel("yartlab-social-live", {
+      config: { broadcast: { self: false } },
+    })
+    .on("broadcast", { event: "new_comment" }, ({ payload }) => {
+      const c = payload as SocialComment | undefined;
+      if (c?.id && c?.trackId && c?.text) {
+        const merged = mergeCommentsMap(loadLocalComments(), [c]);
+        saveLocalComments(merged);
+        listeners.forEach((fn) => fn(c));
+      }
+    })
+    .subscribe((status) => {
+      sharedChannelReady = status === "SUBSCRIBED";
+    });
+
+  return sharedChannel;
+}
 
 export function formatRelativeTime(isoOrLabel: string): string {
   const ts = Date.parse(isoOrLabel);
@@ -103,9 +139,9 @@ export function mergeCommentsMap(
 
 /**
  * Fetch all online comments across all users from Supabase.
- * Uses `public.track_comments` if present, and automatically falls back to
- * `public.projects` rows with `collab_code LIKE 'SOCIAL-%'` (which work
- * immediately on the existing schema with zero extra SQL).
+ * Reads from `public.track_comments` (if present) AND `public.projects` rows
+ * with `collab_code LIKE 'SOCIAL-%'` (INSERT-only fallback that works immediately
+ * on the existing schema without hitting any UPDATE RLS recursion).
  */
 export async function fetchAllCloudComments(): Promise<Record<string, SocialComment[]>> {
   const local = loadLocalComments();
@@ -114,13 +150,13 @@ export async function fetchAllCloudComments(): Promise<Record<string, SocialComm
 
   const collected: SocialComment[] = [];
 
-  // 1) Try dedicated public.track_comments table first
+  // 1) Read from dedicated public.track_comments table (if created)
   try {
     const { data: rows, error } = await supabase
       .from("track_comments")
       .select("id, track_id, author_handle, body, created_at")
       .order("created_at", { ascending: false })
-      .limit(200);
+      .limit(300);
     if (!error && Array.isArray(rows)) {
       for (const r of rows) {
         collected.push({
@@ -135,24 +171,27 @@ export async function fetchAllCloudComments(): Promise<Record<string, SocialComm
       }
     }
   } catch {
-    // table may not exist yet — fall through to SOCIAL-% projects rows
+    // table may not exist yet
   }
 
-  // 2) Also read SOCIAL-% sync rows from public.projects (works immediately on existing DB!)
+  // 2) Read all SOCIAL-% rows from public.projects (works immediately for all authenticated users)
   try {
     const { data: projRows, error: projErr } = await supabase
       .from("projects")
       .select("data")
       .like("collab_code", "SOCIAL-%")
-      .limit(200);
+      .order("updated_at", { ascending: false })
+      .limit(300);
     if (!projErr && Array.isArray(projRows)) {
       for (const row of projRows) {
-        const payload = row.data as Partial<SocialPayload> | null;
-        if (payload && Array.isArray(payload.comments)) {
+        const payload = row.data as SocialRowPayload | null;
+        if (!payload) continue;
+        if (payload.comment?.id && payload.comment?.trackId && payload.comment?.text) {
+          collected.push(payload.comment);
+        }
+        if (Array.isArray(payload.comments)) {
           for (const c of payload.comments) {
-            if (c?.id && c?.trackId && c?.text) {
-              collected.push(c);
-            }
+            if (c?.id && c?.trackId && c?.text) collected.push(c);
           }
         }
       }
@@ -167,14 +206,15 @@ export async function fetchAllCloudComments(): Promise<Record<string, SocialComm
 }
 
 /**
- * Post a comment to a track so it persists locally (shared between Home and Feed)
- * AND syncs online to Supabase + broadcasts live via Supabase Realtime to all online users.
+ * Post a comment so it persists locally (shared between Home & Feed),
+ * saves online to Supabase (using INSERT-only to avoid any UPDATE RLS issues),
+ * and broadcasts live via the persistent Realtime channel.
  */
 export async function postCloudComment(
   trackId: string,
   authorHandle: string,
   text: string,
-): Promise<SocialComment> {
+): Promise<PostCommentResult> {
   const cleanAuthor = authorHandle.startsWith("@") ? authorHandle : `@${authorHandle}`;
   const comment: SocialComment = {
     id: `cm-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
@@ -185,31 +225,27 @@ export async function postCloudComment(
   };
 
   // Update localStorage immediately so Home <-> Feed stay 100% in sync
-  const local = loadLocalComments();
-  const nextLocal = mergeCommentsMap(local, [comment]);
+  const nextLocal = mergeCommentsMap(loadLocalComments(), [comment]);
   saveLocalComments(nextLocal);
 
   const supabase = getSupabaseClient();
-  if (!supabase) return comment;
+  if (!supabase) {
+    return { comment, syncedOnline: false, error: "Supabase not configured." };
+  }
 
-  // Broadcast live to any other open browsers/tabs immediately
+  // Broadcast live on the persistent shared channel (never removeChannel!)
   try {
-    const channel = supabase.channel("yartlab-social-live");
-    await new Promise<void>((resolve) => {
-      const timer = setTimeout(resolve, 400);
-      channel.subscribe((status) => {
-        if (status === "SUBSCRIBED") {
-          clearTimeout(timer);
-          resolve();
-        }
+    const ch = ensureSharedChannel();
+    if (ch) {
+      if (!sharedChannelReady) {
+        await new Promise((r) => setTimeout(r, 250));
+      }
+      await ch.send({
+        type: "broadcast",
+        event: "new_comment",
+        payload: comment,
       });
-    });
-    await channel.send({
-      type: "broadcast",
-      event: "new_comment",
-      payload: comment,
-    });
-    void supabase.removeChannel(channel);
+    }
   } catch {
     // non-fatal
   }
@@ -217,73 +253,66 @@ export async function postCloudComment(
   const {
     data: { user },
   } = await supabase.auth.getUser();
-  if (!user) return comment;
+  if (!user) {
+    return {
+      comment,
+      syncedOnline: false,
+      error: "Sign in to save comments online for everyone.",
+    };
+  }
 
   // 1) Try inserting into dedicated public.track_comments table
-  let savedToDedicated = false;
-  try {
-    const { error } = await supabase.from("track_comments").insert({
-      track_id: trackId,
-      user_id: user.id,
-      author_handle: cleanAuthor,
-      body: comment.text,
-    });
-    if (!error) savedToDedicated = true;
-  } catch {
-    // fall back below
+  const { error: tcErr } = await supabase.from("track_comments").insert({
+    track_id: trackId,
+    user_id: user.id,
+    author_handle: cleanAuthor,
+    body: comment.text,
+  });
+  if (!tcErr) {
+    return { comment, syncedOnline: true };
   }
 
-  // 2) Always mirror to user's own SOCIAL-<uid> row in public.projects if dedicated table isn't created yet
-  if (!savedToDedicated) {
-    try {
-      const socialCode = `SOCIAL-${user.id}`;
-      const { data: existing } = await supabase
-        .from("projects")
-        .select("id, data")
-        .eq("collab_code", socialCode)
-        .eq("owner_id", user.id)
-        .maybeSingle();
+  // 2) INSERT-only fallback into public.projects (unique collab_code per comment — NEVER triggers UPDATE RLS!)
+  const rowPayload: SocialRowPayload = {
+    kind: "yart_comment_v2",
+    comment,
+  };
+  const { error: projErr } = await supabase.from("projects").insert({
+    owner_id: user.id,
+    name: `__yart_comment__:${trackId}`,
+    collab_code: `SOCIAL-${comment.id}`,
+    bpm: 120,
+    musical_key: "C min",
+    data: rowPayload,
+    updated_at: comment.createdAt,
+  });
 
-      const prevPayload = (existing?.data ?? {}) as Partial<SocialPayload>;
-      const prevComments = Array.isArray(prevPayload.comments) ? prevPayload.comments : [];
-      const nextPayload: SocialPayload = {
-        kind: "yart_social_v1",
-        comments: [comment, ...prevComments].slice(0, 100),
-        likes: Array.isArray(prevPayload.likes) ? prevPayload.likes : [],
-      };
-
-      if (existing?.id) {
-        await supabase
-          .from("projects")
-          .update({ data: nextPayload, updated_at: new Date().toISOString() })
-          .eq("id", existing.id);
-      } else {
-        await supabase.from("projects").insert({
-          owner_id: user.id,
-          name: "__yart_social__",
-          collab_code: socialCode,
-          bpm: 120,
-          musical_key: "C min",
-          data: nextPayload,
-          updated_at: new Date().toISOString(),
-        });
-      }
-    } catch {
-      // non-fatal
-    }
+  if (!projErr) {
+    return { comment, syncedOnline: true };
   }
 
-  return comment;
+  return {
+    comment,
+    syncedOnline: false,
+    error: projErr.message || tcErr.message || "Could not sync comment to cloud.",
+  };
 }
 
 /**
- * Subscribe to live comments from other users via Supabase Realtime broadcast
- * (works immediately on all accounts) + localStorage cross-tab sync.
+ * Subscribe to live comments from other users via persistent Supabase Realtime
+ * broadcast + cross-tab localStorage sync + periodic cloud refresh.
  */
 export function subscribeToSocialComments(
   onComment: (comment: SocialComment) => void,
 ): () => void {
-  const cleanups: Array<() => void> = [];
+  listeners.add(onComment);
+  ensureSharedChannel();
+
+  const cleanups: Array<() => void> = [
+    () => {
+      listeners.delete(onComment);
+    },
+  ];
 
   if (typeof window !== "undefined") {
     const onStorage = (e: StorageEvent) => {
@@ -300,24 +329,6 @@ export function subscribeToSocialComments(
     };
     window.addEventListener("storage", onStorage);
     cleanups.push(() => window.removeEventListener("storage", onStorage));
-  }
-
-  const supabase = getSupabaseClient();
-  if (supabase) {
-    const channel = supabase
-      .channel("yartlab-social-live")
-      .on("broadcast", { event: "new_comment" }, ({ payload }) => {
-        const c = payload as SocialComment | undefined;
-        if (c?.id && c?.trackId && c?.text) {
-          const merged = mergeCommentsMap(loadLocalComments(), [c]);
-          saveLocalComments(merged);
-          onComment(c);
-        }
-      })
-      .subscribe();
-    cleanups.push(() => {
-      void supabase.removeChannel(channel);
-    });
   }
 
   return () => {
