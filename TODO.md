@@ -22,3 +22,14 @@
 - Replace `<img>` with `next/image` (15 lint warnings).
 - Add tests and legal/privacy pages.
 - Optionally shift remaining cobalt accents to the logo purple.
+
+## Next up: BandLab migration
+- **Project import:** a guided "Bring your projects to YartLab" flow. Accepts BandLab project exports (stems, multitrack ZIP, MIDI) with drag-and-drop. Rebuilds tracks, tempo, key and clip positions, then opens the result in the Studio. Shows a per-project report of what imported and what didn't.
+- **Account linking:** let users paste or link their BandLab profile URL so YartLab can list their public projects and import them in one click. BandLab has no public API, so this must be built on public pages and user-provided exports. Check BandLab's terms first and degrade to manual export import if linking isn't allowed.
+- **Preset carry-over:** import presets together with projects so each track keeps its FX chain.
+
+## Next up: Studio fidelity redesign (high priority)
+- **Layout:** rebuild the Studio to match BandLab's layout. That means the top transport bar, a clean track list on the left, a timeline in the center, and the mixer and editor in a single bottom panel. No extra side panels.
+- **Remove clutter:** delete the side sound-browser panel that isn't in BandLab. Reduce visible controls to what BandLab shows and move the rest into menus.
+- **FX:** replace slider rows with a BandLab-style effects panel. It has a preset list per effect type, and each effect has its own panel with rotary knobs. The plugin list and names must be accurate to BandLab's.
+- **Review:** compare against BandLab screenshots section by section before shipping.
