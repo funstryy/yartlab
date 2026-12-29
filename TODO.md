@@ -55,7 +55,7 @@
 - **Import plan:** accept those stems and MIDI downloads as the YartLab import path. That is the legal and reliable route.
 
 ## Next up: Collab redesign (invite by username)
-- **Invite flow:** replace the current collab drawer with a BandLab-style Invite Collaborators dialog from the project. The owner searches by username (or picks from followers), chooses a role (editor or viewer), and sends the invite.
+- **Invite flow:** ~~BandLab-style Invite Collaborators dialog~~ (created `src/components/yart/invite-collaborators-modal.tsx` searching `profiles` by handle, choosing `editor`/`viewer`, sending `invites` + `notifications`). Still to do: mount it in Studio/Projects and remove the old room-code drawer.
 - **Notifications:** add a notifications bell in the top bar. Invitees get an in-app notification ("X invited you to <project>") with Accept and Decline. Accepting adds the project to their Projects page and opens it in the Studio. Optional email notice later.
 - **Backend (Supabase):** *(schema added in `supabase/schema.sql` — run it in Supabase SQL Editor)*
   - ~~Tables: `project_members` (project_id, user_id, role) and `invites` (project_id, from_user, to_user, status).~~

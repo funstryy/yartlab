@@ -113,7 +113,7 @@ export function SiteHeader() {
                   onBlur={() => window.setTimeout(() => setSearchFocused(false), 180)}
                   onChange={(e) => setSearchQuery(e.target.value)}
                   placeholder="Search tracks, creators, presets, sounds..."
-                  className="w-full h-9 rounded-full bg-[#f0f3f5] pl-9 pr-4 text-xs text-[#222529] placeholder:text-[#7c8594] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#3b5bff]/30"
+                  className="w-full h-9 rounded-full bg-[#f0f3f5] pl-9 pr-4 text-xs text-[#222529] placeholder:text-[#7c8594] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#7c3aed]/30"
                 />
 
                 {searchFocused && searchQuery.trim().length > 0 && (
@@ -151,7 +151,7 @@ export function SiteHeader() {
                                 className="flex items-center justify-between rounded-xl px-2.5 py-1.5 text-xs hover:bg-[#f0f3f5]"
                               >
                                 <span className="font-medium text-[#222529] truncate">{p.name}</span>
-                                <span className="text-[11px] text-[#3b5bff] shrink-0 ml-2">Try in Studio</span>
+                                <span className="text-[11px] text-[#7c3aed] shrink-0 ml-2">Try in Studio</span>
                               </Link>
                             ))}
                           </div>
@@ -196,7 +196,7 @@ export function SiteHeader() {
                 <button
                   type="button"
                   onClick={() => setCreateOpen((o) => !o)}
-                  className="inline-flex h-9 items-center gap-1.5 rounded-full bg-[#3b5bff] px-4 text-xs font-semibold text-white hover:bg-[#2947e6] cursor-pointer"
+                  className="inline-flex h-9 items-center gap-1.5 rounded-full bg-[#7c3aed] px-4 text-xs font-semibold text-white hover:bg-[#6d28d9] cursor-pointer"
                 >
                   <Plus className="h-4 w-4" />
                   Create
@@ -220,7 +220,7 @@ export function SiteHeader() {
                           onClick={() => setCreateOpen(false)}
                           className="flex items-start gap-2.5 rounded-xl p-2.5 hover:bg-[#f0f3f5]"
                         >
-                          <Icon className="h-4 w-4 text-[#3b5bff] mt-0.5 shrink-0" />
+                          <Icon className="h-4 w-4 text-[#7c3aed] mt-0.5 shrink-0" />
                           <div>
                             <div className="text-xs font-semibold text-[#222529]">{item.label}</div>
                             <div className="text-[11px] text-[#5d646e]">{item.desc}</div>
@@ -240,7 +240,7 @@ export function SiteHeader() {
                   aria-label="Notifications"
                 >
                   <Bell className="h-4 w-4" />
-                  <span className="absolute top-1.5 right-1.5 h-2 w-2 rounded-full bg-[#3b5bff]" />
+                  <span className="absolute top-1.5 right-1.5 h-2 w-2 rounded-full bg-[#7c3aed]" />
                 </button>
                 {notifOpen && (
                   <div className="absolute right-0 top-full mt-2 w-72 rounded-2xl border border-[#e2e7ec] bg-white p-3 shadow-2xl space-y-2 z-50">
@@ -265,7 +265,7 @@ export function SiteHeader() {
                     {user.avatarUrl ? (
                       <img src={user.avatarUrl} alt={user.displayName} className="h-6 w-6 rounded-full object-cover" />
                     ) : (
-                      <span className="flex h-6 w-6 items-center justify-center rounded-full bg-[#3b5bff] text-[11px] font-bold text-white uppercase">
+                      <span className="flex h-6 w-6 items-center justify-center rounded-full bg-[#7c3aed] text-[11px] font-bold text-white uppercase">
                         {user.displayName.slice(0, 1)}
                       </span>
                     )}
@@ -374,7 +374,7 @@ export function SiteHeader() {
                 type="button"
                 onClick={() => setProductsOpen((o) => !o)}
                 className={`inline-flex items-center gap-1.5 py-2 text-[15px] font-medium transition-colors cursor-pointer ${
-                  darkHeader ? "text-white hover:text-white/80" : "text-[#222529] hover:text-[#3b5bff]"
+                  darkHeader ? "text-white hover:text-white/80" : "text-[#222529] hover:text-[#7c3aed]"
                 }`}
                 aria-expanded={productsOpen}
               >
@@ -412,7 +412,7 @@ export function SiteHeader() {
             <Link
               href="/feed"
               className={`text-[15px] font-medium transition-colors ${
-                darkHeader ? "text-white hover:text-white/80" : "text-[#222529] hover:text-[#3b5bff]"
+                darkHeader ? "text-white hover:text-white/80" : "text-[#222529] hover:text-[#7c3aed]"
               }`}
             >
               Feed
@@ -421,7 +421,7 @@ export function SiteHeader() {
             <Link
               href="/plugins"
               className={`text-[15px] font-medium transition-colors ${
-                darkHeader ? "text-white hover:text-white/80" : "text-[#222529] hover:text-[#3b5bff]"
+                darkHeader ? "text-white hover:text-white/80" : "text-[#222529] hover:text-[#7c3aed]"
               }`}
             >
               Plugins &amp; VST
@@ -430,7 +430,7 @@ export function SiteHeader() {
             <Link
               href="/library"
               className={`text-[15px] font-medium transition-colors ${
-                darkHeader ? "text-white hover:text-white/80" : "text-[#222529] hover:text-[#3b5bff]"
+                darkHeader ? "text-white hover:text-white/80" : "text-[#222529] hover:text-[#7c3aed]"
               }`}
             >
               Library
@@ -444,7 +444,7 @@ export function SiteHeader() {
                     darkHeader ? "bg-white/15 text-white hover:bg-white/25" : "bg-[#f0f3f5] text-[#222529]"
                   }`}
                 >
-                  <span className="flex h-6 w-6 items-center justify-center rounded-full bg-[#3b5bff] text-[11px] font-bold text-white uppercase">
+                  <span className="flex h-6 w-6 items-center justify-center rounded-full bg-[#7c3aed] text-[11px] font-bold text-white uppercase">
                     {user.displayName.slice(0, 1)}
                   </span>
                   <span>@{user.handle}</span>
@@ -463,7 +463,7 @@ export function SiteHeader() {
                 <Link
                   href="/login"
                   className={`text-[15px] font-medium transition-colors ${
-                    darkHeader ? "text-white hover:text-white/80" : "text-[#222529] hover:text-[#3b5bff]"
+                    darkHeader ? "text-white hover:text-white/80" : "text-[#222529] hover:text-[#7c3aed]"
                   }`}
                 >
                   Log in
