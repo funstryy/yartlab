@@ -1,17 +1,7 @@
 "use client";
 
 import React, { useRef, useState } from "react";
-import {
-  X,
-  Upload,
-  CheckCircle2,
-  AlertCircle,
-  FileAudio,
-  Link2,
-  ChevronDown,
-  ChevronRight,
-  Loader2,
-} from "lucide-react";
+import { X, Link2, Loader2, Sparkles, CheckCircle2 } from "lucide-react";
 import { DEFAULT_FX, type DawTrack, type TrackKind } from "@/lib/projects-store";
 import {
   DEFAULT_AUTOPITCH,
@@ -20,13 +10,6 @@ import {
   createModuleInstance,
   type FxModuleInstance,
 } from "@/lib/plugins-and-presets";
-
-interface ImportedReportItem {
-  fileName: string;
-  trackName: string;
-  status: "imported" | "skipped";
-  detail: string;
-}
 
 interface ExtractedBandLabTrack {
   name: string;
@@ -53,24 +36,6 @@ interface BandLabImportModalProps {
 
 const TRACK_COLORS = ["#a855f7", "#3b82f6", "#14b8a6", "#f59e0b", "#ec4899", "#10b981"];
 
-function cleanStemName(filename: string): string {
-  return (
-    filename
-      .replace(/\.[^.]+$/, "")
-      .replace(/^\d+[_-\s]+/, "")
-      .replace(/[_-]+/g, " ")
-      .trim()
-      .slice(0, 36) || "Imported Track"
-  );
-}
-
-function detectBpmFromName(name: string): number | undefined {
-  const m = name.match(/\b(6\d|7\d|8\d|9\d|1\d\d|200)\s*bpm\b/i);
-  if (!m) return undefined;
-  const val = Number(m[1]);
-  return val >= 50 && val <= 220 ? val : undefined;
-}
-
 function mapBandLabEffectsToChain(
   effects: Array<{ slug: string; params: Record<string, number>; bypass?: boolean }>,
   prefix: string,
@@ -95,36 +60,29 @@ function mapBandLabEffectsToChain(
 }
 
 export function BandLabImportModal({ open, onClose, onImportComplete }: BandLabImportModalProps) {
-  const fileInputRef = useRef<HTMLInputElement | null>(null);
-  const [dragging, setDragging] = useState(false);
   const [projectUrl, setProjectUrl] = useState("");
   const [linkBusy, setLinkBusy] = useState(false);
   const [linkStatus, setLinkStatus] = useState<{ kind: "info" | "warn" | "error"; text: string } | null>(null);
-  const [showManualStems, setShowManualStems] = useState(false);
-  const [projectTitle, setProjectTitle] = useState("");
-  const [report, setReport] = useState<ImportedReportItem[]>([]);
-  const [pendingTracks, setPendingTracks] = useState<DawTrack[]>([]);
-  const [detectedBpm, setDetectedBpm] = useState<number | undefined>(undefined);
   const idCounter = useRef(1);
 
   if (!open) return null;
 
   const resetAndClose = () => {
-    setPendingTracks([]);
-    setReport([]);
-    setProjectTitle("");
     setProjectUrl("");
     setLinkStatus(null);
-    setShowManualStems(false);
     onClose();
   };
 
-  const handleImportProjectLink = async (e?: React.FormEvent) => {
-    if (e) e.preventDefault();
+  const handleImportProjectLink = async (e: React.FormEvent) => {
+    e.preventDefault();
     const raw = projectUrl.trim();
     if (!raw) return;
     setLinkBusy(true);
-    setLinkStatus({ kind: "info", text: "Pulling tracks, BPM, and audio directly from BandLab..." });
+    setLinkStatus({
+      kind: "info",
+      text: "Reconstructing your BandLab project — pulling tracks, audio, FX, BPM & key…",
+    });
+
     try {
       const resp = await fetch("/api/bandlab-import", {
         method: "POST",
@@ -141,6 +99,7 @@ export function BandLabImportModal({ open, onClose, onImportComplete }: BandLabI
         tracks?: ExtractedBandLabTrack[];
         isPrivate?: boolean;
       };
+
       if (!resp.ok || !data.ok) {
         setLinkStatus({ kind: "error", text: data.error || "Could not read that BandLab link." });
         return;
@@ -152,7 +111,7 @@ export function BandLabImportModal({ open, onClose, onImportComplete }: BandLabI
         ? `/api/bandlab-import?audio=${encodeURIComponent(data.audioUrl)}`
         : undefined;
 
-      // 1) Rebuild multi-track BandLab revision if BandLab API returned individual tracks
+      // 1) Reconstruct every individual BandLab track + stem audio + FX chain when available
       let builtTracks: DawTrack[] = [];
       if (Array.isArray(data.tracks) && data.tracks.length > 0) {
         builtTracks = data.tracks.map((tr, idx) => {
@@ -191,7 +150,7 @@ export function BandLabImportModal({ open, onClose, onImportComplete }: BandLabI
         });
       }
 
-      // 2) Otherwise build from mixdown audio + ready vocal track
+      // 2) Otherwise reconstruct from mixdown audio + ready vocal track
       if (builtTracks.length === 0) {
         builtTracks = [
           {
@@ -232,26 +191,20 @@ export function BandLabImportModal({ open, onClose, onImportComplete }: BandLabI
       }
 
       const hasAnyAudio = builtTracks.some((t) => Boolean(t.audioDataUrl));
-
-      // If we got audio or tracks directly from BandLab, import immediately in 1 click!
-      if (hasAnyAudio || !data.isPrivate) {
-        onImportComplete({
-          projectName: importedTitle,
-          bpm: importedBpm,
-          tracks: builtTracks,
+      if (!hasAnyAudio && data.isPrivate) {
+        setLinkStatus({
+          kind: "warn",
+          text: `"${importedTitle}" is locked as Private on BandLab. Click "Share privately" on BandLab (or set it to Unlisted/Public) and paste that link here so YartLab can reconstruct your tracks automatically.`,
         });
-        resetAndClose();
         return;
       }
 
-      // BandLab returned 401/403 because the track is marked Private on BandLab's servers
-      setProjectTitle(importedTitle);
-      setDetectedBpm(importedBpm);
-      setPendingTracks(builtTracks);
-      setLinkStatus({
-        kind: "warn",
-        text: `"${importedTitle}" is set to Private on BandLab, so BandLab blocked automatic audio download. Switch it to Unlisted/Public on BandLab and click Import again to pull the audio automatically — or click "Open in Studio" below.`,
+      onImportComplete({
+        projectName: importedTitle,
+        bpm: importedBpm,
+        tracks: builtTracks,
       });
+      resetAndClose();
     } catch {
       setLinkStatus({ kind: "error", text: "Network error while fetching BandLab link." });
     } finally {
@@ -259,93 +212,17 @@ export function BandLabImportModal({ open, onClose, onImportComplete }: BandLabI
     }
   };
 
-  const processFiles = (fileList: FileList | File[]) => {
-    const files = Array.from(fileList);
-    if (files.length === 0) return;
-
-    const newTracks: DawTrack[] = [];
-    const newReport: ImportedReportItem[] = [];
-    let foundBpm = detectedBpm;
-
-    files.forEach((file, idx) => {
-      const lower = file.name.toLowerCase();
-      const isAudio = /\.(wav|mp3|m4a|ogg|flac|aac|webm)$/.test(lower);
-      const isMidi = /\.(mid|midi)$/.test(lower);
-
-      if (!isAudio && !isMidi) {
-        newReport.push({
-          fileName: file.name,
-          trackName: "—",
-          status: "skipped",
-          detail: "Unsupported file type (use WAV, MP3, M4A, OGG, or MIDI)",
-        });
-        return;
-      }
-
-      const trackName = cleanStemName(file.name);
-      const bpmGuess = detectBpmFromName(file.name);
-      if (bpmGuess && !foundBpm) foundBpm = bpmGuess;
-
-      const color = TRACK_COLORS[(pendingTracks.length + idx) % TRACK_COLORS.length];
-      const objectUrl = isAudio ? URL.createObjectURL(file) : undefined;
-      const isVocal = /voice|vocal|vox|mic|adlib/i.test(trackName);
-
-      newTracks.push({
-        id: `imp-trk-${idCounter.current++}-${idx}`,
-        name: trackName,
-        kind: isMidi ? "synth" : "audio",
-        color,
-        volume: 0.85,
-        pan: 0,
-        muted: false,
-        solo: false,
-        fx: { ...DEFAULT_FX },
-        fxChain: [],
-        autoPitch: isVocal ? { ...DEFAULT_AUTOPITCH, enabled: true } : undefined,
-        audioUrl: objectUrl,
-        audioDataUrl: objectUrl,
-        addedBy: "@import",
-        clips: [
-          {
-            id: `imp-clip-${idCounter.current++}`,
-            name: trackName,
-            startBar: 0,
-            lengthBars: 8,
-          },
-        ],
-      });
-
-      newReport.push({
-        fileName: file.name,
-        trackName,
-        status: "imported",
-        detail: isMidi ? "MIDI track loaded" : "Audio stem loaded",
-      });
-    });
-
-    setDetectedBpm(foundBpm);
-    setPendingTracks((prev) => [...prev, ...newTracks]);
-    setReport((prev) => [...prev, ...newReport]);
-  };
-
-  const handleConfirm = () => {
-    if (pendingTracks.length === 0) return;
-    onImportComplete({
-      projectName: projectTitle.trim() || undefined,
-      bpm: detectedBpm,
-      tracks: pendingTracks,
-    });
-    resetAndClose();
-  };
-
   return (
     <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm">
-      <div className="w-full max-w-lg rounded-2xl border border-[#322059] bg-gradient-to-b from-[#170c30] to-[#0b0616] p-5 text-white shadow-2xl max-h-[90vh] overflow-y-auto">
+      <div className="w-full max-w-lg rounded-2xl border border-[#322059] bg-gradient-to-b from-[#170c30] to-[#0b0616] p-5 text-white shadow-2xl">
         <div className="flex items-start justify-between gap-3">
           <div>
-            <h2 className="text-base font-bold text-white">Copy BandLab Project to YartLab</h2>
+            <h2 className="text-base font-bold text-white flex items-center gap-2">
+              <Sparkles className="h-4 w-4 text-[#c084fc]" />
+              Copy BandLab Project to YartLab
+            </h2>
             <p className="mt-0.5 text-xs text-[#b6a6d9]">
-              Paste any BandLab project or track link — YartLab pulls the audio, tracks, BPM, and key automatically.
+              Paste your BandLab link — YartLab automatically reconstructs the tracks, audio, FX, BPM, and key. No stem uploads needed.
             </p>
           </div>
           <button
@@ -358,7 +235,6 @@ export function BandLabImportModal({ open, onClose, onImportComplete }: BandLabI
           </button>
         </div>
 
-        {/* PRIMARY 1-CLICK BANDLAB LINK IMPORT */}
         <form onSubmit={handleImportProjectLink} className="mt-4 space-y-3">
           <div className="rounded-xl border border-[#3a2663] bg-[#120926] p-4 space-y-2.5">
             <label className="flex items-center gap-1.5 text-xs font-semibold text-[#e9d5ff]">
@@ -368,9 +244,10 @@ export function BandLabImportModal({ open, onClose, onImportComplete }: BandLabI
             <div className="flex items-center gap-2">
               <input
                 type="url"
+                required
                 value={projectUrl}
                 onChange={(e) => setProjectUrl(e.target.value)}
-                placeholder="https://www.bandlab.com/track/...?revId=..."
+                placeholder="https://www.bandlab.com/track/...?revId=...&sharedKey=..."
                 className="flex-1 h-10 rounded-lg border border-[#322059] bg-[#0a0614] px-3 text-xs text-white placeholder:text-[#7a68a6] focus:border-[#a855f7] focus:outline-none"
               />
               <button
@@ -380,16 +257,19 @@ export function BandLabImportModal({ open, onClose, onImportComplete }: BandLabI
               >
                 {linkBusy ? (
                   <>
-                    <Loader2 className="h-3.5 w-3.5 animate-spin" /> Importing…
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" /> Reconstructing…
                   </>
                 ) : (
-                  "Import Project"
+                  "Reconstruct"
                 )}
               </button>
             </div>
-            <p className="text-[11px] text-[#9b89c4]">
-              Works with public &amp; unlisted links (`bandlab.com/track/...`, `bandlab.com/post/...`, `bnd.lc/...`). No stem upload needed.
-            </p>
+            <div className="flex items-start gap-1.5 text-[11px] text-[#9b89c4]">
+              <CheckCircle2 className="h-3.5 w-3.5 text-emerald-400 shrink-0 mt-0.5" />
+              <span>
+                For private BandLab projects, click <strong className="text-white/90">Share privately</strong> on BandLab and paste that link so YartLab can pull all your tracks directly.
+              </span>
+            </div>
           </div>
 
           {linkStatus && (
@@ -405,106 +285,17 @@ export function BandLabImportModal({ open, onClose, onImportComplete }: BandLabI
               {linkStatus.text}
             </div>
           )}
-        </form>
 
-        {/* COLLAPSIBLE OPTIONAL LOCAL STEMS FALLBACK */}
-        <div className="mt-4 border-t border-white/10 pt-3">
-          <button
-            type="button"
-            onClick={() => setShowManualStems((v) => !v)}
-            className="flex items-center gap-1.5 text-xs font-medium text-[#9b89c4] hover:text-white transition cursor-pointer"
-          >
-            {showManualStems ? <ChevronDown className="h-3.5 w-3.5" /> : <ChevronRight className="h-3.5 w-3.5" />}
-            Optional: Upload local audio/MIDI files instead
-          </button>
-
-          {showManualStems && (
-            <div className="mt-3 space-y-3">
-              <input
-                type="text"
-                value={projectTitle}
-                onChange={(e) => setProjectTitle(e.target.value)}
-                placeholder="Project name (optional)"
-                className="h-9 w-full rounded-lg border border-[#322059] bg-[#0e081c] px-3 text-xs text-white placeholder:text-[#7c6ba3] focus:border-[#a855f7] focus:outline-none"
-              />
-              <div
-                onDragOver={(e) => {
-                  e.preventDefault();
-                  setDragging(true);
-                }}
-                onDragLeave={() => setDragging(false)}
-                onDrop={(e) => {
-                  e.preventDefault();
-                  setDragging(false);
-                  processFiles(e.dataTransfer.files);
-                }}
-                onClick={() => fileInputRef.current?.click()}
-                className={`flex flex-col items-center justify-center rounded-xl border-2 border-dashed p-5 text-center transition cursor-pointer ${
-                  dragging
-                    ? "border-[#a855f7] bg-purple-500/15"
-                    : "border-[#36245e] bg-[#100822] hover:border-[#7c3aed]"
-                }`}
-              >
-                <Upload className="h-5 w-5 text-[#a855f7]" />
-                <div className="mt-1.5 text-xs font-semibold text-white">
-                  Drop WAV, MP3, M4A, or MIDI files here
-                </div>
-                <input
-                  ref={fileInputRef}
-                  type="file"
-                  multiple
-                  accept=".wav,.mp3,.m4a,.ogg,.flac,.aac,.webm,.mid,.midi"
-                  className="hidden"
-                  onChange={(e) => {
-                    if (e.target.files) processFiles(e.target.files);
-                    e.target.value = "";
-                  }}
-                />
-              </div>
-
-              {report.length > 0 && (
-                <div className="max-h-36 overflow-y-auto rounded-xl border border-[#2a1c47] bg-[#0e071d] p-2.5 space-y-1.5">
-                  {report.map((item, i) => (
-                    <div
-                      key={`${item.fileName}-${i}`}
-                      className="flex items-center justify-between gap-2 rounded-lg bg-[#160d2c] px-2.5 py-1.5 text-xs"
-                    >
-                      <div className="flex items-center gap-2 min-w-0">
-                        {item.status === "imported" ? (
-                          <CheckCircle2 className="h-3.5 w-3.5 text-emerald-400 shrink-0" />
-                        ) : (
-                          <AlertCircle className="h-3.5 w-3.5 text-amber-400 shrink-0" />
-                        )}
-                        <FileAudio className="h-3.5 w-3.5 text-[#a855f7] shrink-0" />
-                        <span className="truncate font-medium text-white">{item.trackName}</span>
-                      </div>
-                      <span className="text-[10px] text-[#a493c9] shrink-0">{item.detail}</span>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
-          )}
-        </div>
-
-        <div className="mt-4 flex items-center justify-end gap-2">
-          <button
-            type="button"
-            onClick={resetAndClose}
-            className="h-9 rounded-full border border-[#322059] px-4 text-xs font-medium text-[#c9bce8] hover:text-white cursor-pointer"
-          >
-            Cancel
-          </button>
-          {pendingTracks.length > 0 && (
+          <div className="flex items-center justify-end">
             <button
               type="button"
-              onClick={handleConfirm}
-              className="h-9 rounded-full bg-gradient-to-r from-[#7c3aed] to-[#a855f7] px-5 text-xs font-semibold text-white hover:brightness-110 cursor-pointer"
+              onClick={resetAndClose}
+              className="h-9 rounded-full border border-[#322059] px-4 text-xs font-medium text-[#c9bce8] hover:text-white cursor-pointer"
             >
-              Open {pendingTracks.length} Tracks in Studio
+              Cancel
             </button>
-          )}
-        </div>
+          </div>
+        </form>
       </div>
     </div>
   );

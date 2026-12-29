@@ -220,7 +220,7 @@ export async function POST(req: NextRequest) {
 
   const rawUrl = (body.url ?? "").trim();
   const mode = body.mode === "preset" ? "preset" : "project";
-  const parsed = isAllowedBandLabUrl(rawUrl);
+  let parsed = isAllowedBandLabUrl(rawUrl);
   if (!parsed) {
     return NextResponse.json(
       { ok: false, error: "Please paste a valid BandLab URL (e.g. https://www.bandlab.com/...)" },
@@ -233,8 +233,26 @@ export async function POST(req: NextRequest) {
     Accept: "application/json, text/html;q=0.9,*/*;q=0.8",
   };
 
+  // Resolve short links (e.g. bnd.lc/...) first so we capture final revId & sharedKey params
+  if (parsed.hostname.toLowerCase() === "bnd.lc") {
+    try {
+      const redirRes = await fetch(parsed.toString(), {
+        headers,
+        redirect: "follow",
+        signal: AbortSignal.timeout(5000),
+      });
+      const resolved = isAllowedBandLabUrl(redirRes.url);
+      if (resolved) parsed = resolved;
+    } catch {
+      // keep original parsed URL
+    }
+  }
+
+  const resolvedUrlStr = parsed.toString();
   const revIdParam = parsed.searchParams.get("revId") || parsed.searchParams.get("revisionId") || undefined;
-  const allUuids = extractAllUuids(rawUrl);
+  const sharedKey = parsed.searchParams.get("sharedKey") || parsed.searchParams.get("key") || undefined;
+  const sharedQuery = sharedKey ? `?sharedKey=${encodeURIComponent(sharedKey)}` : "";
+  const allUuids = extractAllUuids(resolvedUrlStr);
   const primaryUuid = allUuids[0];
   const pathParts = parsed.pathname.split("/").filter(Boolean);
   const lastSegment = pathParts[pathParts.length - 1] ?? "";
@@ -249,14 +267,17 @@ export async function POST(req: NextRequest) {
   let extractedEffects: Array<{ slug: string; params: Record<string, number>; bypass?: boolean }> = [];
   let extractedTracks: ExtractedBandLabTrack[] = [];
 
-  // 1. Try BandLab public JSON APIs (prioritizing ?revId= when present!)
+  // 1. Query BandLab APIs (forwarding sharedKey so "Share privately" links work!)
   if (mode === "preset" && (primaryUuid || lastSegment)) {
     const slugOrId = primaryUuid || lastSegment;
     try {
-      const apiRes = await fetch(`https://www.bandlab.com/api/v1.3/presets/${encodeURIComponent(slugOrId)}`, {
-        headers: { ...headers, Accept: "application/json" },
-        signal: AbortSignal.timeout(5500),
-      });
+      const apiRes = await fetch(
+        `https://www.bandlab.com/api/v1.3/presets/${encodeURIComponent(slugOrId)}${sharedQuery}`,
+        {
+          headers: { ...headers, Accept: "application/json" },
+          signal: AbortSignal.timeout(5500),
+        },
+      );
       if (apiRes.ok) {
         const data = (await apiRes.json()) as {
           name?: string;
@@ -284,13 +305,13 @@ export async function POST(req: NextRequest) {
   } else if (mode === "project") {
     const endpoints: string[] = [];
     if (revIdParam) {
-      endpoints.push(`https://www.bandlab.com/api/v1.3/revisions/${encodeURIComponent(revIdParam)}`);
+      endpoints.push(`https://www.bandlab.com/api/v1.3/revisions/${encodeURIComponent(revIdParam)}${sharedQuery}`);
     }
     for (const u of allUuids) {
       if (u !== revIdParam) {
-        endpoints.push(`https://www.bandlab.com/api/v1.3/revisions/${encodeURIComponent(u)}`);
-        endpoints.push(`https://www.bandlab.com/api/v1.3/posts/${encodeURIComponent(u)}`);
-        endpoints.push(`https://www.bandlab.com/api/v1.3/songs/${encodeURIComponent(u)}`);
+        endpoints.push(`https://www.bandlab.com/api/v1.3/revisions/${encodeURIComponent(u)}${sharedQuery}`);
+        endpoints.push(`https://www.bandlab.com/api/v1.3/posts/${encodeURIComponent(u)}${sharedQuery}`);
+        endpoints.push(`https://www.bandlab.com/api/v1.3/songs/${encodeURIComponent(u)}${sharedQuery}`);
       }
     }
 
@@ -336,7 +357,7 @@ export async function POST(req: NextRequest) {
 
   // 2. Fetch the BandLab web page HTML for OpenGraph / embedded audio / metadata
   try {
-    const pageRes = await fetch(parsed.toString(), {
+    const pageRes = await fetch(resolvedUrlStr, {
       headers,
       redirect: "follow",
       signal: AbortSignal.timeout(6500),
@@ -358,7 +379,6 @@ export async function POST(req: NextRequest) {
       if (!description && ogDesc) description = ogDesc;
       if (!audioUrl && ogAudio) audioUrl = ogAudio;
 
-      // Also scan embedded JSON in HTML for mixdown/audioUrl if og:audio wasn't present
       if (!audioUrl) {
         const embeddedAudio = html.match(
           /"(?:file|audioUrl|mixdownUrl)"\s*:\s*"(https?:\/\/[^"]+\.(?:m4a|mp3|wav|ogg)[^"]*)"/i,
@@ -408,7 +428,7 @@ export async function POST(req: NextRequest) {
   return NextResponse.json({
     ok: true,
     mode,
-    url: rawUrl,
+    url: resolvedUrlStr,
     title,
     author,
     description,
