@@ -2085,6 +2085,14 @@ class YartAudioEngine {
     durationSec?: number,
     autoPitch?: AutoPitchSettings,
     trackId?: string,
+    regionEdits?: {
+      gainDb?: number;
+      pitchShift?: number;
+      playbackRate?: number;
+      reversed?: boolean;
+      fadeInSec?: number;
+      fadeOutSec?: number;
+    },
   ): AudioBufferSourceNode | null {
     const ctx = this.ensureContext();
     if (!ctx || !this.lowShelf) return null;
@@ -2103,8 +2111,24 @@ class YartAudioEngine {
       liveBus.panner.pan.setValueAtTime(Math.max(-1, Math.min(1, pan)), ctx.currentTime);
     }
 
+    const regionGainLin = regionEdits?.gainDb ? Math.pow(10, Math.max(-24, Math.min(18, regionEdits.gainDb)) / 20) : 1;
+    const baseGain = (liveBus ? 1.0 : Math.max(0, Math.min(1.25, volume))) * regionGainLin;
+
     const masterSum = ctx.createGain();
-    masterSum.gain.value = liveBus ? 1.0 : Math.max(0, Math.min(1.25, volume));
+    const now = ctx.currentTime;
+    const fadeIn = Math.max(0, Math.min(effectiveDur * 0.45, regionEdits?.fadeInSec ?? 0));
+    const fadeOut = Math.max(0, Math.min(effectiveDur * 0.45, regionEdits?.fadeOutSec ?? 0));
+    if (fadeIn > 0.005) {
+      masterSum.gain.setValueAtTime(0.0001, now);
+      masterSum.gain.linearRampToValueAtTime(baseGain, now + fadeIn);
+    } else {
+      masterSum.gain.setValueAtTime(baseGain, now);
+    }
+    if (fadeOut > 0.005 && effectiveDur > fadeOut) {
+      masterSum.gain.setValueAtTime(baseGain, now + effectiveDur - fadeOut);
+      masterSum.gain.linearRampToValueAtTime(0.0001, now + effectiveDur);
+    }
+
     const panner = ctx.createStereoPanner();
     panner.pan.value = liveBus ? 0 : Math.max(-1, Math.min(1, pan));
 
@@ -2127,8 +2151,27 @@ class YartAudioEngine {
       }
     }
 
+    // Apply real BandLab Reverse Region DSP when enabled
+    if (regionEdits?.reversed) {
+      const rev = ctx.createBuffer(playBuf.numberOfChannels, playBuf.length, playBuf.sampleRate);
+      for (let ch = 0; ch < playBuf.numberOfChannels; ch++) {
+        const srcCh = playBuf.getChannelData(ch);
+        const dstCh = rev.getChannelData(ch);
+        for (let i = 0, j = srcCh.length - 1; i < srcCh.length; i++, j--) {
+          dstCh[i] = srcCh[j];
+        }
+      }
+      playBuf = rev;
+    }
+
     const src = ctx.createBufferSource();
     src.buffer = playBuf;
+    const speedFactor = Math.max(0.5, Math.min(2, regionEdits?.playbackRate ?? 1));
+    const pitchFactor = Math.pow(2, Math.max(-12, Math.min(12, regionEdits?.pitchShift ?? 0)) / 12);
+    const combinedRate = Math.max(0.25, Math.min(4, speedFactor * pitchFactor));
+    if (Math.abs(combinedRate - 1) > 0.001) {
+      src.playbackRate.value = combinedRate;
+    }
 
     let routed = false;
     if (apActive && autoPitch) {

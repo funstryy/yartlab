@@ -258,7 +258,11 @@ export function SiteHeader() {
                           key={profile.id}
                           className="flex items-center justify-between gap-2 rounded-xl px-2.5 py-2 text-xs hover:bg-white/5"
                         >
-                          <div className="flex items-center gap-2.5 min-w-0">
+                          <Link
+                            href={`/u/${encodeURIComponent(profile.handle)}`}
+                            onClick={() => setSearchFocused(false)}
+                            className="flex items-center gap-2.5 min-w-0 flex-1"
+                          >
                             {profile.avatar_url ? (
                               <img
                                 src={profile.avatar_url}
@@ -271,10 +275,12 @@ export function SiteHeader() {
                               </span>
                             )}
                             <div className="min-w-0">
-                              <div className="truncate font-semibold text-white">{profile.display_name}</div>
+                              <div className="truncate font-semibold text-white hover:text-[#c084fc] transition">
+                                {profile.display_name}
+                              </div>
                               <div className="truncate text-[11px] text-white/50">@{profile.handle}</div>
                             </div>
-                          </div>
+                          </Link>
 
                           {isSelf ? (
                             <span className="rounded-full bg-white/10 px-2.5 py-1 text-[10px] font-semibold text-white/60">

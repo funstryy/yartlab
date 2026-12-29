@@ -12,6 +12,12 @@ export interface TimelineClip {
   name: string;
   startBar: number;
   lengthBars: number;
+  gainDb?: number;
+  pitchShift?: number;
+  playbackRate?: number;
+  reversed?: boolean;
+  fadeInSec?: number;
+  fadeOutSec?: number;
 }
 
 export interface DrumRows {

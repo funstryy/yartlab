@@ -19,6 +19,12 @@ import {
 import { useAuth } from "@/components/yart/auth-provider";
 import { loadSavedProjects, type SavedProject } from "@/lib/projects-store";
 import { usePlayer } from "@/components/yart/global-player";
+import {
+  fetchCloudFriends,
+  loadLocalFriends,
+  removeCloudFriend,
+  type CloudFriendRecord,
+} from "@/lib/social-store";
 
 export default function ProfilePage() {
   const router = useRouter();
@@ -31,19 +37,29 @@ export default function ProfilePage() {
   const [error, setError] = useState<string | null>(null);
   const [savedMsg, setSavedMsg] = useState<string | null>(null);
   const [projects, setProjects] = useState<SavedProject[]>([]);
-  const [tab, setTab] = useState<"posts" | "music" | "projects">("posts");
+  const [friendsMap, setFriendsMap] = useState<Record<string, CloudFriendRecord>>({});
+  const [tab, setTab] = useState<"posts" | "music" | "projects" | "friends">("posts");
 
   useEffect(() => {
     if (!loading && !user) {
       router.replace("/login");
     }
     if (user) {
+      let active = true;
       const raf = window.requestAnimationFrame(() => {
+        if (!active) return;
         setDisplayName(user.displayName);
         setHandle(user.handle);
         setProjects(loadSavedProjects());
+        setFriendsMap(loadLocalFriends());
       });
-      return () => window.cancelAnimationFrame(raf);
+      void fetchCloudFriends().then((map) => {
+        if (active) setFriendsMap(map);
+      });
+      return () => {
+        active = false;
+        window.cancelAnimationFrame(raf);
+      };
     }
   }, [user, loading, router]);
 
@@ -54,6 +70,8 @@ export default function ProfilePage() {
       </div>
     );
   }
+
+  const friendsList = Object.values(friendsMap);
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -72,13 +90,13 @@ export default function ProfilePage() {
 
   return (
     <div className="min-h-[calc(100vh-60px)] bg-black text-white pb-24">
-      {/* BANDLAB COVER BANNER (s16.png) */}
+      {/* BANDLAB COVER BANNER */}
       <div className="mx-auto max-w-[1180px] px-4 sm:px-6">
         <div className="relative h-44 sm:h-52 w-full rounded-b-2xl bg-gradient-to-r from-[#2c0f5e] via-[#17092e] to-[#0b0614] border-x border-b border-white/10 overflow-hidden">
           <div className="absolute inset-0 bg-[radial-gradient(circle_at_30%_20%,rgba(168,85,247,0.35),transparent_55%)]" />
         </div>
 
-        {/* 3-COLUMN BANDLAB PROFILE LAYOUT (s16.png) */}
+        {/* 3-COLUMN BANDLAB PROFILE LAYOUT */}
         <div className="mt-4 grid grid-cols-1 lg:grid-cols-[260px_1fr_260px] gap-6 items-start">
           {/* LEFT COLUMN: AVATAR, STATS, BIO */}
           <aside className="space-y-4">
@@ -124,13 +142,17 @@ export default function ProfilePage() {
                   <div className="text-sm font-bold text-white">{projects.length}</div>
                   <div className="text-[10px] text-white/50">Projects</div>
                 </div>
+                <button
+                  type="button"
+                  onClick={() => setTab("friends")}
+                  className="cursor-pointer hover:opacity-80"
+                >
+                  <div className="text-sm font-bold text-white">{friendsList.length}</div>
+                  <div className="text-[10px] text-white/50">Friends</div>
+                </button>
                 <div>
-                  <div className="text-sm font-bold text-white">0</div>
-                  <div className="text-[10px] text-white/50">Followers</div>
-                </div>
-                <div>
-                  <div className="text-sm font-bold text-white">0</div>
-                  <div className="text-[10px] text-white/50">Plays</div>
+                  <div className="text-sm font-bold text-white">Online</div>
+                  <div className="text-[10px] text-white/50">Status</div>
                 </div>
               </div>
             </div>
@@ -210,6 +232,7 @@ export default function ProfilePage() {
                   { id: "posts", label: "Posts" },
                   { id: "music", label: "Music" },
                   { id: "projects", label: "Projects" },
+                  { id: "friends", label: `Friends (${friendsList.length})` },
                 ] as const
               ).map((t) => (
                 <button
@@ -225,59 +248,110 @@ export default function ProfilePage() {
               ))}
             </div>
 
-            {/* Artist Highlights / Saved Projects */}
-            <div className="rounded-2xl border border-white/10 bg-[#111116] p-4 space-y-3">
-              <div className="flex items-center justify-between">
-                <h2 className="text-sm font-bold text-white">Artist Highlights</h2>
-                <Link href="/library" className="text-xs font-medium text-[#a855f7] hover:underline">
-                  Manage in Library
-                </Link>
-              </div>
-              {projects.length === 0 ? (
-                <div className="py-8 text-center text-xs text-white/50">
-                  No projects saved yet. Open Studio to start your first track!
+            {tab === "friends" ? (
+              <div className="rounded-2xl border border-white/10 bg-[#111116] p-4 space-y-3">
+                <div className="flex items-center justify-between">
+                  <h2 className="text-sm font-bold text-white">Friends ({friendsList.length})</h2>
+                  <span className="text-[11px] text-white/45">Use the top Search bar to find &amp; add friends</span>
                 </div>
-              ) : (
-                <div className="divide-y divide-white/10">
-                  {projects.slice(0, 5).map((p, i) => {
-                    const playing = currentTrack?.id === p.id && isPlaying;
-                    return (
-                      <div key={p.id} className="flex items-center justify-between gap-3 py-2.5">
-                        <div className="flex items-center gap-3 min-w-0">
-                          <button
-                            type="button"
-                            onClick={() =>
-                              toggleTrack({
-                                id: p.id,
-                                title: p.name,
-                                artist: user.displayName,
-                                bpm: p.bpm,
-                                seed: i + 1,
-                              })
-                            }
-                            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-[#231442] text-white hover:bg-[#7c3aed] cursor-pointer"
-                          >
-                            {playing ? <Square className="h-3.5 w-3.5 fill-current" /> : <Play className="h-3.5 w-3.5 fill-current ml-0.5" />}
-                          </button>
-                          <div className="min-w-0">
-                            <div className="truncate text-xs font-semibold text-white">{p.name}</div>
-                            <div className="truncate text-[11px] text-white/50">
-                              @{user.handle} · {p.bpm} BPM · {p.musicalKey}
-                            </div>
-                          </div>
-                        </div>
+                {friendsList.length === 0 ? (
+                  <div className="py-8 text-center text-xs text-white/50">
+                    No friends added yet. Search a friend&apos;s @handle in the top bar and click Add Friend!
+                  </div>
+                ) : (
+                  <div className="divide-y divide-white/10">
+                    {friendsList.map((f) => (
+                      <div key={f.toUserId} className="flex items-center justify-between gap-3 py-2.5">
                         <Link
-                          href={`/studio?project=${encodeURIComponent(p.id)}`}
-                          className="rounded-full border border-white/15 px-3 py-1 text-[11px] font-semibold text-white hover:border-[#a855f7]"
+                          href={`/u/${encodeURIComponent(f.toHandle)}`}
+                          className="flex items-center gap-3 min-w-0 flex-1"
                         >
-                          Studio
+                          <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[#241645] text-xs font-bold text-[#d8b4fe] uppercase">
+                            {f.toDisplayName.slice(0, 1)}
+                          </span>
+                          <div className="min-w-0">
+                            <div className="truncate text-xs font-semibold text-white hover:text-[#c084fc]">
+                              {f.toDisplayName}
+                            </div>
+                            <div className="truncate text-[11px] text-white/50">@{f.toHandle}</div>
+                          </div>
                         </Link>
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            await removeCloudFriend(f.toUserId);
+                            setFriendsMap((prev) => {
+                              const next = { ...prev };
+                              delete next[f.toUserId];
+                              return next;
+                            });
+                          }}
+                          className="rounded-full border border-white/15 px-3 py-1 text-[11px] font-medium text-white/70 hover:border-rose-500/40 hover:text-rose-300 cursor-pointer"
+                        >
+                          Remove
+                        </button>
                       </div>
-                    );
-                  })}
+                    ))}
+                  </div>
+                )}
+              </div>
+            ) : (
+              /* Artist Highlights / Saved Projects */
+              <div className="rounded-2xl border border-white/10 bg-[#111116] p-4 space-y-3">
+                <div className="flex items-center justify-between">
+                  <h2 className="text-sm font-bold text-white">Artist Highlights</h2>
+                  <Link href="/library" className="text-xs font-medium text-[#a855f7] hover:underline">
+                    Manage in Library
+                  </Link>
                 </div>
-              )}
-            </div>
+                {projects.length === 0 ? (
+                  <div className="py-8 text-center text-xs text-white/50">
+                    No projects saved yet. Open Studio to start your first track!
+                  </div>
+                ) : (
+                  <div className="divide-y divide-white/10">
+                    {projects.slice(0, 5).map((p, i) => {
+                      const playing = currentTrack?.id === p.id && isPlaying;
+                      return (
+                        <div key={p.id} className="flex items-center justify-between gap-3 py-2.5">
+                          <div className="flex items-center gap-3 min-w-0">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                toggleTrack({
+                                  id: p.id,
+                                  title: p.name,
+                                  artist: user.displayName,
+                                  bpm: p.bpm,
+                                  seed: i + 1,
+                                })
+                              }
+                              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-[#231442] text-white hover:bg-[#7c3aed] cursor-pointer"
+                            >
+                              {playing ? <Square className="h-3.5 w-3.5 fill-current" /> : <Play className="h-3.5 w-3.5 fill-current ml-0.5" />}
+                            </button>
+                            <Link href={`/projects/${encodeURIComponent(p.id)}`} className="min-w-0">
+                              <div className="truncate text-xs font-semibold text-white hover:text-[#c084fc]">
+                                {p.name}
+                              </div>
+                              <div className="truncate text-[11px] text-white/50">
+                                @{user.handle} · {p.bpm} BPM · {p.musicalKey}
+                              </div>
+                            </Link>
+                          </div>
+                          <Link
+                            href={`/studio?project=${encodeURIComponent(p.id)}`}
+                            className="rounded-full border border-white/15 px-3 py-1 text-[11px] font-semibold text-white hover:border-[#a855f7]"
+                          >
+                            Studio
+                          </Link>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            )}
           </section>
 
           {/* RIGHT COLUMN: QUICK ACTIONS */}

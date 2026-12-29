@@ -1019,6 +1019,14 @@ export function StudioDaw() {
               remainingSec,
               track.autoPitch,
               track.id,
+              {
+                gainDb: activeClip.gainDb,
+                pitchShift: activeClip.pitchShift,
+                playbackRate: activeClip.playbackRate,
+                reversed: activeClip.reversed,
+                fadeInSec: activeClip.fadeInSec,
+                fadeOutSec: activeClip.fadeOutSec,
+              },
             );
           }
         }
@@ -3477,6 +3485,21 @@ export function StudioDaw() {
                   stepRef.current = Math.floor(step);
                   setPlayheadStep(Math.floor(step));
                   setSmoothStep(step);
+                }}
+                onUpdateClip={(clipId, patch) => {
+                  tracksRef.current = tracksRef.current.map((t) =>
+                    t.id === selectedTrack.id
+                      ? { ...t, clips: t.clips.map((c) => (c.id === clipId ? { ...c, ...patch } : c)) }
+                      : t,
+                  );
+                  updateTrack(selectedTrack.id, (t) => ({
+                    ...t,
+                    clips: t.clips.map((c) => (c.id === clipId ? { ...c, ...patch } : c)),
+                  }));
+                  if (isPlaying) {
+                    yartAudio.stopAllAudioClips();
+                    resyncAudioOnNextTickRef.current = true;
+                  }
                 }}
                 onOpenAutoPitch={() => setEditorTab("autopitch")}
                 onClose={() => setEditorOpen(false)}
