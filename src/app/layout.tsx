@@ -17,8 +17,8 @@ const jetbrainsMono = JetBrains_Mono({
 
 export const metadata: Metadata = {
   title: {
-    default: "YartStudio — Make Music Free. Forever.",
-    template: "%s | YartStudio",
+    default: "YartLab — Make Music Free. Forever.",
+    template: "%s | YartLab",
   },
   description:
     "Make music anytime, anywhere for free. Multitrack browser DAW, royalty-free sounds, instant mastering, stem splitter, distribution, and creator feed — zero memberships or paywalls.",

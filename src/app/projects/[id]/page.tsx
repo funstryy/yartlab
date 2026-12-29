@@ -282,9 +282,13 @@ export default function ProjectOverviewPage() {
 
   const handlePostComment = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!user) {
+      flashToast("Please log in to post a comment.");
+      return;
+    }
     const text = commentInput.trim();
     if (!text) return;
-    const author = user ? `@${user.handle}` : "@guest";
+    const author = `@${user.handle}`;
     setCommentInput("");
     const res = await postCloudComment(projectCommentKey, author, text);
     setCommentsByTrack((prev) => mergeCommentsMap(prev, [res.comment]));

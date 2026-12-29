@@ -225,9 +225,13 @@ export default function FeedPage() {
 
   const handlePostComment = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!user) {
+      setCommentNotice("Please log in to post a comment.");
+      return;
+    }
     const text = commentInput.trim();
     if (!text) return;
-    const author = user ? `@${user.handle}` : "@guest";
+    const author = `@${user.handle}`;
     setCommentInput("");
     setCommentNotice(null);
     const res = await postCloudComment(current.trackId, author, text);
