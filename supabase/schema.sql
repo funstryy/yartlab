@@ -241,3 +241,35 @@ begin
   return v_invite.project_id;
 end;
 $$;
+
+-- ============================================================
+-- Shared Online Track Comments (Home + Feed live sync)
+-- ============================================================
+create table if not exists public.track_comments (
+  id uuid primary key default gen_random_uuid(),
+  track_id text not null,
+  user_id uuid not null references auth.users (id) on delete cascade,
+  author_handle text not null,
+  body text not null,
+  created_at timestamptz not null default now()
+);
+
+create index if not exists track_comments_track_idx
+  on public.track_comments (track_id, created_at desc);
+
+alter table public.track_comments enable row level security;
+
+create policy "Anyone can view track comments"
+  on public.track_comments for select
+  using (true);
+
+create policy "Authenticated users can post track comments"
+  on public.track_comments for insert
+  with check (auth.uid() = user_id);
+
+create policy "Users can delete their own track comments"
+  on public.track_comments for delete
+  using (auth.uid() = user_id);
+
+alter publication supabase_realtime add table public.track_comments;
+

@@ -58,7 +58,7 @@ export default function LibraryPage() {
   const [userPlugins, setUserPlugins] = useState<FxPluginDef[]>([]);
   const [userPresets, setUserPresets] = useState<FxPreset[]>([]);
   const [search, setSearch] = useState("");
-  const [inviteTarget, setInviteTarget] = useState<{ id: string; name: string } | null>(null);
+  const [inviteTarget, setInviteTarget] = useState<SavedProject | null>(null);
   const [importOpen, setImportOpen] = useState(false);
 
   useEffect(() => {
@@ -353,7 +353,7 @@ export default function LibraryPage() {
 
                     <button
                       type="button"
-                      onClick={() => setInviteTarget({ id: proj.id, name: proj.name })}
+                      onClick={() => setInviteTarget(proj)}
                       title="Invite collaborators by username"
                       className="inline-flex h-8 items-center gap-1 rounded-full border border-white/15 bg-[#1a1a22] px-3 text-xs font-medium text-white/90 hover:border-[#a855f7] cursor-pointer"
                     >
@@ -388,8 +388,22 @@ export default function LibraryPage() {
       <InviteCollaboratorsModal
         projectId={inviteTarget?.id ?? ""}
         projectName={inviteTarget?.name ?? ""}
+        collabCode={inviteTarget?.collabCode}
+        bpm={inviteTarget?.bpm}
+        musicalKey={inviteTarget?.musicalKey}
+        tracks={inviteTarget?.tracks}
         open={Boolean(inviteTarget)}
         onClose={() => setInviteTarget(null)}
+        onCloudProjectLinked={(cloudId, cloudCode) => {
+          if (!inviteTarget) return;
+          const updated: SavedProject = {
+            ...inviteTarget,
+            id: cloudId,
+            collabCode: cloudCode,
+          };
+          setInviteTarget(updated);
+          setProjects(saveProjectToStore(updated));
+        }}
       />
 
       <BandLabImportModal

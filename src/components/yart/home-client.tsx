@@ -1,7 +1,7 @@
 /* eslint-disable @next/next/no-img-element */
 "use client";
 
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import {
   Flame,
@@ -24,6 +24,17 @@ import {
 import { BASE_EXPLORE_TRACKS } from "@/lib/catalog-data";
 import { usePlayer } from "@/components/yart/global-player";
 import { useAuth } from "@/components/yart/auth-provider";
+import {
+  fetchAllCloudComments,
+  formatRelativeTime,
+  loadLocalComments,
+  loadLocalLikes,
+  mergeCommentsMap,
+  postCloudComment,
+  saveLocalLikes,
+  subscribeToSocialComments,
+  type SocialComment,
+} from "@/lib/social-store";
 
 const GENRE_FILTERS = [
   { id: "Hot Now", label: "Hot Now", icon: Flame },
@@ -41,6 +52,11 @@ interface FeedComment {
   time: string;
 }
 
+const DEFAULT_SEED_COMMENTS: FeedComment[] = [
+  { id: "c1", author: "@koraanalog", text: "808s sit super clean in the mix", time: "2h ago" },
+  { id: "c2", author: "@milavance", text: "Let me hop on this beat", time: "1d ago" },
+];
+
 const CARD_GRADIENTS = [
   "from-[#3a1659] via-[#1c102e] to-[#0d0a14]",
   "from-[#1b294d] via-[#111629] to-[#0b0d14]",
@@ -56,7 +72,26 @@ export function HomeClient() {
   const [likedIds, setLikedIds] = useState<Record<string, boolean>>({});
   const [followedArtists, setFollowedArtists] = useState<Record<string, boolean>>({});
   const [commentInput, setCommentInput] = useState("");
-  const [commentsByTrack, setCommentsByTrack] = useState<Record<string, FeedComment[]>>({});
+  const [commentsByTrack, setCommentsByTrack] = useState<Record<string, SocialComment[]>>({});
+
+  useEffect(() => {
+    let active = true;
+    void Promise.resolve().then(() => {
+      if (!active) return;
+      setLikedIds(loadLocalLikes());
+      setCommentsByTrack(loadLocalComments());
+    });
+    void fetchAllCloudComments().then((merged) => {
+      if (active) setCommentsByTrack(merged);
+    });
+    const unsub = subscribeToSocialComments((incoming) => {
+      setCommentsByTrack((prev) => mergeCommentsMap(prev, [incoming]));
+    });
+    return () => {
+      active = false;
+      unsub();
+    };
+  }, [user?.id]);
 
   const filteredTracks = useMemo(() => {
     if (activeGenre === "Hot Now") return BASE_EXPLORE_TRACKS;
@@ -71,10 +106,22 @@ export function HomeClient() {
   const isTrackPlaying = currentTrack?.id === track.id && isPlaying;
   const isLiked = Boolean(likedIds[track.id]);
   const isFollowed = Boolean(followedArtists[track.artist]);
-  const trackComments = commentsByTrack[track.id] ?? [
-    { id: "c1", author: "@koraanalog", text: "808s sit super clean in the mix", time: "2h ago" },
-    { id: "c2", author: "@milavance", text: "Let me hop on this beat", time: "1d ago" },
-  ];
+
+  const liveComments: FeedComment[] = (commentsByTrack[track.id] ?? []).map((c) => ({
+    id: c.id,
+    author: c.author,
+    text: c.text,
+    time: formatRelativeTime(c.createdAt),
+  }));
+  const trackComments: FeedComment[] = [...liveComments, ...DEFAULT_SEED_COMMENTS];
+
+  const handleToggleLike = (trackId: string) => {
+    setLikedIds((prev) => {
+      const next = { ...prev, [trackId]: !prev[trackId] };
+      saveLocalLikes(next);
+      return next;
+    });
+  };
 
   const handlePrev = () => {
     setActiveIndex((i) => (i - 1 + filteredTracks.length) % filteredTracks.length);
@@ -84,16 +131,14 @@ export function HomeClient() {
     setActiveIndex((i) => (i + 1) % filteredTracks.length);
   };
 
-  const handlePostComment = (e: React.FormEvent) => {
+  const handlePostComment = async (e: React.FormEvent) => {
     e.preventDefault();
     const text = commentInput.trim();
     if (!text) return;
     const author = user ? `@${user.handle}` : "@guest";
-    setCommentsByTrack((prev) => ({
-      ...prev,
-      [track.id]: [{ id: `cm-${trackComments.length + 1}`, author, text, time: "Just now" }, ...trackComments],
-    }));
     setCommentInput("");
+    const saved = await postCloudComment(track.id, author, text);
+    setCommentsByTrack((prev) => mergeCommentsMap(prev, [saved]));
   };
 
   const gradient = CARD_GRADIENTS[safeIndex % CARD_GRADIENTS.length];
@@ -239,7 +284,7 @@ export function HomeClient() {
 
             <button
               type="button"
-              onClick={() => setLikedIds((prev) => ({ ...prev, [track.id]: !prev[track.id] }))}
+              onClick={() => handleToggleLike(track.id)}
               className="flex flex-col items-center gap-1 cursor-pointer group"
             >
               <span

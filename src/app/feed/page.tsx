@@ -1,7 +1,7 @@
 /* eslint-disable @next/next/no-img-element */
 "use client";
 
-import React, { useMemo, useRef, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import {
   Play,
@@ -26,6 +26,17 @@ import {
   VIDEO_FILTERS,
   type EditedMusicVideo,
 } from "@/components/yart/music-video-editor";
+import {
+  fetchAllCloudComments,
+  formatRelativeTime,
+  loadLocalComments,
+  loadLocalLikes,
+  mergeCommentsMap,
+  postCloudComment,
+  saveLocalLikes,
+  subscribeToSocialComments,
+  type SocialComment,
+} from "@/lib/social-store";
 
 const MusicVideoEditor = dynamic(
   () => import("@/components/yart/music-video-editor").then((m) => m.MusicVideoEditor),
@@ -36,6 +47,7 @@ type FeedMode = "foryou" | "following" | "videos";
 
 interface VideoFeedItem {
   id: string;
+  trackId: string;
   authorName: string;
   authorHandle: string;
   avatar: string;
@@ -61,6 +73,7 @@ interface VideoFeedItem {
 
 const INITIAL_FEED: VideoFeedItem[] = BASE_EXPLORE_TRACKS.map((t, i) => ({
   id: `vid-${t.id}`,
+  trackId: t.id,
   authorName: t.artist,
   authorHandle: t.handle,
   avatar: t.cover,
@@ -99,10 +112,30 @@ export default function FeedPage() {
   const [likedIds, setLikedIds] = useState<Record<string, boolean>>({});
   const [followed, setFollowed] = useState<Record<string, boolean>>({});
   const [commentInput, setCommentInput] = useState("");
+  const [commentsByTrack, setCommentsByTrack] = useState<Record<string, SocialComment[]>>({});
   const [editorOpen, setEditorOpen] = useState(false);
   const [editorInitialSong, setEditorInitialSong] = useState<
     { title: string; bpm: number; seed: number; cover: string } | undefined
   >(undefined);
+
+  useEffect(() => {
+    let active = true;
+    void Promise.resolve().then(() => {
+      if (!active) return;
+      setLikedIds(loadLocalLikes());
+      setCommentsByTrack(loadLocalComments());
+    });
+    void fetchAllCloudComments().then((merged) => {
+      if (active) setCommentsByTrack(merged);
+    });
+    const unsub = subscribeToSocialComments((incoming) => {
+      setCommentsByTrack((prev) => mergeCommentsMap(prev, [incoming]));
+    });
+    return () => {
+      active = false;
+      unsub();
+    };
+  }, [user?.id]);
 
   const visibleItems = useMemo(() => {
     if (mode === "videos") {
@@ -120,8 +153,16 @@ export default function FeedPage() {
   const current = visibleItems[safeIdx] ?? items[0];
   const activeFilter = VIDEO_FILTERS.find((f) => f.id === current.filterId) ?? VIDEO_FILTERS[0];
   const isAudioPlaying = currentTrack?.id === current.id && isPlaying;
-  const isLiked = Boolean(likedIds[current.id]);
+  const isLiked = Boolean(likedIds[current.trackId]);
   const isFollowing = Boolean(followed[current.authorHandle]);
+
+  const liveComments = (commentsByTrack[current.trackId] ?? []).map((c) => ({
+    id: c.id,
+    author: c.author,
+    text: c.text,
+    time: formatRelativeTime(c.createdAt),
+  }));
+  const currentComments = [...liveComments, ...current.comments];
 
   const handleTogglePlay = () => {
     toggleTrack({
@@ -146,6 +187,7 @@ export default function FeedPage() {
   const handlePublishVideo = (edited: EditedMusicVideo) => {
     const newItem: VideoFeedItem = {
       id: edited.id,
+      trackId: edited.id,
       authorName: user?.displayName ?? "You",
       authorHandle: user?.handle ?? "yart_creator",
       avatar: user?.avatarUrl ?? edited.cover,
@@ -173,22 +215,14 @@ export default function FeedPage() {
     setActiveIndex(0);
   };
 
-  const handlePostComment = (e: React.FormEvent) => {
+  const handlePostComment = async (e: React.FormEvent) => {
     e.preventDefault();
     const text = commentInput.trim();
     if (!text) return;
     const author = user ? `@${user.handle}` : "@guest";
-    setItems((prev) =>
-      prev.map((it) =>
-        it.id === current.id
-          ? {
-              ...it,
-              comments: [{ id: `c-${it.comments.length + 1}`, author, text, time: "Just now" }, ...it.comments],
-            }
-          : it,
-      ),
-    );
     setCommentInput("");
+    const saved = await postCloudComment(current.trackId, author, text);
+    setCommentsByTrack((prev) => mergeCommentsMap(prev, [saved]));
   };
 
   const overlayPosClass =
@@ -378,7 +412,13 @@ export default function FeedPage() {
             {/* Like */}
             <button
               type="button"
-              onClick={() => setLikedIds((prev) => ({ ...prev, [current.id]: !prev[current.id] }))}
+              onClick={() =>
+                setLikedIds((prev) => {
+                  const next = { ...prev, [current.trackId]: !prev[current.trackId] };
+                  saveLocalLikes(next);
+                  return next;
+                })
+              }
               className="flex flex-col items-center gap-1 cursor-pointer group"
             >
               <span
@@ -400,7 +440,7 @@ export default function FeedPage() {
               <span className="flex h-11 w-11 items-center justify-center rounded-full bg-[#181822] border border-white/10 text-white/85">
                 <MessageCircle className="h-5 w-5" />
               </span>
-              <span className="text-[11px] font-medium text-white/75">{current.comments.length}</span>
+              <span className="text-[11px] font-medium text-white/75">{currentComments.length}</span>
             </div>
 
             {/* Use Sound -> Open Music Video Editor */}
@@ -468,12 +508,12 @@ export default function FeedPage() {
           </div>
 
           <div className="flex-1 overflow-y-auto p-4 space-y-4">
-            {current.comments.length === 0 ? (
+            {currentComments.length === 0 ? (
               <div className="py-12 text-center text-xs text-white/45">
                 No comments yet. Be the first to react!
               </div>
             ) : (
-              current.comments.map((cm) => (
+              currentComments.map((cm) => (
                 <div key={cm.id} className="flex items-start gap-2.5 text-xs">
                   <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-[#241645] text-[11px] font-bold text-[#d8b4fe] uppercase">
                     {cm.author.replace("@", "").slice(0, 1)}

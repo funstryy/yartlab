@@ -1,8 +1,24 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { X, Search, UserPlus, Check, Loader2 } from "lucide-react";
 import { getSupabaseClient } from "@/lib/supabase";
+import type { DawTrack } from "@/lib/projects-store";
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function randomCollabCode(): string {
+  return `YART-${Math.random().toString(36).slice(2, 8).toUpperCase()}`;
+}
+
+function extractErrorMessage(err: unknown, fallback: string): string {
+  if (err instanceof Error && err.message) return err.message;
+  if (err && typeof err === "object") {
+    const rec = err as { message?: string; details?: string; hint?: string };
+    if (rec.message) return rec.details ? `${rec.message} (${rec.details})` : rec.message;
+  }
+  return fallback;
+}
 
 interface ProfileResult {
   id: string;
@@ -14,30 +30,54 @@ interface ProfileResult {
 interface InviteCollaboratorsModalProps {
   projectId: string;
   projectName: string;
+  collabCode?: string;
+  bpm?: number;
+  musicalKey?: string;
+  tracks?: DawTrack[];
   open: boolean;
   onClose: () => void;
+  onCloudProjectLinked?: (cloudProjectId: string, cloudCollabCode: string) => void;
 }
 
 export function InviteCollaboratorsModal({
   projectId,
   projectName,
+  collabCode,
+  bpm = 120,
+  musicalKey = "C min",
+  tracks,
   open,
   onClose,
+  onCloudProjectLinked,
 }: InviteCollaboratorsModalProps) {
   const [query, setQuery] = useState("");
   const [role, setRole] = useState<"editor" | "viewer">("editor");
   const [results, setResults] = useState<ProfileResult[]>([]);
   const [searching, setSearching] = useState(false);
+  const [invitingId, setInvitingId] = useState<string | null>(null);
   const [sentIds, setSentIds] = useState<Set<string>>(new Set());
+  const [currentUserId, setCurrentUserId] = useState<string | null>(null);
+  const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    const supabase = getSupabaseClient();
+    if (!supabase) return;
+    supabase.auth.getUser().then(({ data }) => {
+      setCurrentUserId(data.user?.id ?? null);
+    });
+  }, [open]);
 
   if (!open) return null;
 
   const handleSearch = async (e: React.FormEvent) => {
     e.preventDefault();
-    const q = query.trim().replace(/^@/, "");
+    const raw = query.trim().replace(/^@/, "");
+    const q = raw.replace(/[%,()]/g, "").trim();
     if (!q) return;
     setError(null);
+    setStatusMessage(null);
     setSearching(true);
     try {
       const supabase = getSupabaseClient();
@@ -49,22 +89,88 @@ export function InviteCollaboratorsModal({
       const { data, error: dbErr } = await supabase
         .from("profiles")
         .select("id, handle, display_name, avatar_url")
-        .ilike("handle", `%${q}%`)
-        .limit(8);
+        .or(`handle.ilike.%${q}%,display_name.ilike.%${q}%`)
+        .limit(12);
       if (dbErr) throw dbErr;
-      setResults((data as ProfileResult[]) ?? []);
-      if (!data || data.length === 0) {
-        setError(`No creator found matching "@${q}".`);
+      const rows = (data as ProfileResult[]) ?? [];
+      setResults(rows);
+      if (rows.length === 0) {
+        setError(`No creator found matching "${raw}". Make sure they signed up and confirmed their email.`);
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Search failed.");
+      setError(extractErrorMessage(err, "Search failed."));
     } finally {
       setSearching(false);
     }
   };
 
+  const ensureCloudProjectId = async (
+    supabase: NonNullable<ReturnType<typeof getSupabaseClient>>,
+    userId: string,
+  ): Promise<{ id: string; code: string }> => {
+    // 1) If projectId is already a UUID owned by this user, use it
+    if (UUID_RE.test(projectId)) {
+      const { data: existingById } = await supabase
+        .from("projects")
+        .select("id, collab_code, owner_id")
+        .eq("id", projectId)
+        .maybeSingle();
+      if (existingById?.id) {
+        if (existingById.owner_id !== userId) {
+          throw new Error("Only the project owner can send collaborator invites.");
+        }
+        return { id: existingById.id as string, code: (existingById.collab_code as string) || collabCode || "YART-0000" };
+      }
+    }
+
+    // 2) If this user already has a project row with this collabCode, reuse it
+    if (collabCode) {
+      const { data: existingByCode } = await supabase
+        .from("projects")
+        .select("id, collab_code")
+        .eq("collab_code", collabCode)
+        .eq("owner_id", userId)
+        .maybeSingle();
+      if (existingByCode?.id) {
+        onCloudProjectLinked?.(existingByCode.id as string, existingByCode.collab_code as string);
+        return { id: existingByCode.id as string, code: existingByCode.collab_code as string };
+      }
+    }
+
+    // 3) Create the project row in Supabase so invites.project_id has a valid UUID + owner_id passes RLS
+    const payloadData = tracks ? { tracks } : {};
+    const tryInsert = async (code: string) =>
+      supabase
+        .from("projects")
+        .insert({
+          owner_id: userId,
+          name: projectName || "Untitled Project",
+          collab_code: code,
+          bpm: bpm || 120,
+          musical_key: musicalKey || "C min",
+          data: payloadData,
+          updated_at: new Date().toISOString(),
+        })
+        .select("id, collab_code")
+        .single();
+
+    const initialCode = collabCode || randomCollabCode();
+    let { data: created, error: createErr } = await tryInsert(initialCode);
+    if (createErr && (createErr.code === "23505" || /duplicate key/i.test(createErr.message))) {
+      const freshCode = randomCollabCode();
+      ({ data: created, error: createErr } = await tryInsert(freshCode));
+    }
+    if (createErr || !created?.id) {
+      throw createErr ?? new Error("Could not sync project to cloud before inviting.");
+    }
+    onCloudProjectLinked?.(created.id as string, created.collab_code as string);
+    return { id: created.id as string, code: created.collab_code as string };
+  };
+
   const handleInvite = async (target: ProfileResult) => {
     setError(null);
+    setStatusMessage(null);
+    setInvitingId(target.id);
     try {
       const supabase = getSupabaseClient();
       if (!supabase) {
@@ -78,44 +184,76 @@ export function InviteCollaboratorsModal({
         setError("Sign in first to send invites.");
         return;
       }
+      if (target.id === user.id) {
+        setError("You can't invite yourself to your own project.");
+        return;
+      }
+
+      const { id: cloudProjectId } = await ensureCloudProjectId(supabase, user.id);
+
       const { data: profileRow } = await supabase
         .from("profiles")
         .select("handle")
         .eq("id", user.id)
         .maybeSingle();
 
-      const { data: invRow, error: invErr } = await supabase
+      // Check if an invite already exists for (project_id, to_user) to avoid upsert UPDATE RLS error
+      const { data: existingInv } = await supabase
         .from("invites")
-        .upsert(
-          {
-            project_id: projectId,
+        .select("id, status")
+        .eq("project_id", cloudProjectId)
+        .eq("to_user", target.id)
+        .maybeSingle();
+
+      let inviteId: string | undefined;
+      if (existingInv?.id) {
+        if (existingInv.status === "accepted") {
+          setSentIds((prev) => new Set(prev).add(target.id));
+          setStatusMessage(`@${target.handle} is already a collaborator on "${projectName}".`);
+          return;
+        }
+        inviteId = existingInv.id as string;
+      } else {
+        const { data: invRow, error: invErr } = await supabase
+          .from("invites")
+          .insert({
+            project_id: cloudProjectId,
             from_user: user.id,
             to_user: target.id,
             role,
             status: "pending",
-          },
-          { onConflict: "project_id,to_user" },
-        )
-        .select("id")
-        .maybeSingle();
-      if (invErr) throw invErr;
+          })
+          .select("id")
+          .single();
+        if (invErr) throw invErr;
+        inviteId = invRow?.id as string | undefined;
+      }
 
-      await supabase.from("notifications").insert({
+      const fromHandle =
+        (profileRow as { handle?: string } | null)?.handle ??
+        user.email?.split("@")[0] ??
+        "creator";
+
+      const { error: notifErr } = await supabase.from("notifications").insert({
         user_id: target.id,
         type: "project_invite",
         payload: {
-          invite_id: invRow?.id,
-          project_id: projectId,
+          invite_id: inviteId,
+          project_id: cloudProjectId,
           project_name: projectName,
           from_user: user.id,
-          from_handle: (profileRow as { handle?: string } | null)?.handle ?? user.email?.split("@")[0] ?? "creator",
+          from_handle: fromHandle,
           role,
         },
       });
+      if (notifErr) throw notifErr;
 
       setSentIds((prev) => new Set(prev).add(target.id));
+      setStatusMessage(`Invite sent to @${target.handle}! They'll see it in their Notifications bell.`);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not send invite.");
+      setError(extractErrorMessage(err, "Could not send invite."));
+    } finally {
+      setInvitingId(null);
     }
   };
 
@@ -126,7 +264,7 @@ export function InviteCollaboratorsModal({
           <div>
             <h2 className="text-base font-bold text-white">Invite Collaborators</h2>
             <p className="mt-0.5 text-xs text-[#b6a6d9]">
-              Search by username to invite someone to <span className="font-semibold text-white">{projectName}</span>.
+              Search by @handle or display name to invite someone to <span className="font-semibold text-white">{projectName}</span>.
             </p>
           </div>
           <button
@@ -146,7 +284,7 @@ export function InviteCollaboratorsModal({
               type="text"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              placeholder="@username"
+              placeholder="@handle or name"
               className="h-9 w-full rounded-lg border border-[#322059] bg-[#0e081c] pl-8 pr-3 text-xs text-white placeholder:text-[#7c6ba3] focus:border-[#a855f7] focus:outline-none"
             />
           </div>
@@ -169,14 +307,22 @@ export function InviteCollaboratorsModal({
         </form>
 
         {error && (
-          <div className="mt-3 rounded-lg border border-purple-500/30 bg-purple-950/40 px-3 py-2 text-xs text-[#e9d5ff]">
+          <div className="mt-3 rounded-lg border border-rose-500/40 bg-rose-950/40 px-3 py-2 text-xs text-rose-200">
             {error}
+          </div>
+        )}
+
+        {statusMessage && (
+          <div className="mt-3 rounded-lg border border-emerald-500/40 bg-emerald-950/40 px-3 py-2 text-xs text-emerald-200">
+            {statusMessage}
           </div>
         )}
 
         <div className="mt-4 max-h-56 space-y-2 overflow-y-auto">
           {results.map((profile) => {
             const sent = sentIds.has(profile.id);
+            const isSelf = currentUserId === profile.id;
+            const busy = invitingId === profile.id;
             return (
               <div
                 key={profile.id}
@@ -186,26 +332,36 @@ export function InviteCollaboratorsModal({
                   <div className="truncate text-xs font-semibold text-white">{profile.display_name}</div>
                   <div className="truncate text-[11px] text-[#9b89c4]">@{profile.handle}</div>
                 </div>
-                <button
-                  type="button"
-                  disabled={sent}
-                  onClick={() => handleInvite(profile)}
-                  className={`inline-flex items-center gap-1 rounded-full px-3 py-1 text-[11px] font-semibold transition cursor-pointer ${
-                    sent
-                      ? "bg-emerald-500/20 text-emerald-300"
-                      : "bg-gradient-to-r from-[#7c3aed] to-[#a855f7] text-white hover:opacity-90"
-                  }`}
-                >
-                  {sent ? (
-                    <>
-                      <Check className="h-3 w-3" /> Invited
-                    </>
-                  ) : (
-                    <>
-                      <UserPlus className="h-3 w-3" /> Invite
-                    </>
-                  )}
-                </button>
+                {isSelf ? (
+                  <span className="rounded-full bg-white/10 px-2.5 py-1 text-[10px] font-semibold text-white/60">
+                    You
+                  </span>
+                ) : (
+                  <button
+                    type="button"
+                    disabled={sent || busy}
+                    onClick={() => handleInvite(profile)}
+                    className={`inline-flex items-center gap-1 rounded-full px-3 py-1 text-[11px] font-semibold transition cursor-pointer disabled:opacity-70 ${
+                      sent
+                        ? "bg-emerald-500/20 text-emerald-300"
+                        : "bg-gradient-to-r from-[#7c3aed] to-[#a855f7] text-white hover:opacity-90"
+                    }`}
+                  >
+                    {busy ? (
+                      <>
+                        <Loader2 className="h-3 w-3 animate-spin" /> Sending
+                      </>
+                    ) : sent ? (
+                      <>
+                        <Check className="h-3 w-3" /> Invited
+                      </>
+                    ) : (
+                      <>
+                        <UserPlus className="h-3 w-3" /> Invite
+                      </>
+                    )}
+                  </button>
+                )}
               </div>
             );
           })}

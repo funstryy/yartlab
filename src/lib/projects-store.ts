@@ -451,6 +451,7 @@ export async function fetchCloudProjects(): Promise<SavedProject[]> {
   const { data: rows, error } = await supabase
     .from("projects")
     .select("id, name, collab_code, bpm, musical_key, data, updated_at")
+    .not("collab_code", "like", "SOCIAL-%")
     .order("updated_at", { ascending: false })
     .limit(50);
 
@@ -486,6 +487,35 @@ export async function fetchCloudProjects(): Promise<SavedProject[]> {
   return merged;
 }
 
+export async function fetchCloudProjectById(projectId: string): Promise<SavedProject | null> {
+  if (!UUID_RE.test(projectId)) return null;
+  const { getSupabaseClient } = await import("@/lib/supabase");
+  const supabase = getSupabaseClient();
+  if (!supabase) return null;
+
+  const { data: row, error } = await supabase
+    .from("projects")
+    .select("id, name, collab_code, bpm, musical_key, data, updated_at")
+    .eq("id", projectId)
+    .maybeSingle();
+
+  if (error || !row) return null;
+  const payload = (row.data ?? {}) as Partial<SavedProject>;
+  return {
+    id: row.id as string,
+    name: (row.name as string) || payload.name || "Untitled Project",
+    collabCode: (row.collab_code as string) || payload.collabCode || "YART-0000",
+    bpm: Number(row.bpm) || payload.bpm || 120,
+    musicalKey: (row.musical_key as string) || payload.musicalKey || "C min",
+    genre: payload.genre || "Other",
+    updatedAt: new Date(row.updated_at as string).toLocaleDateString(),
+    collaborators: Array.isArray(payload.collaborators) ? payload.collaborators : DEFAULT_COLLABORATORS,
+    comments: Array.isArray(payload.comments) ? payload.comments : [],
+    revisions: Array.isArray(payload.revisions) ? payload.revisions : [],
+    tracks: Array.isArray(payload.tracks) ? payload.tracks : [],
+  };
+}
+
 export async function syncProjectToCloud(project: SavedProject): Promise<string | null> {
   const { getSupabaseClient } = await import("@/lib/supabase");
   const supabase = getSupabaseClient();
@@ -493,29 +523,79 @@ export async function syncProjectToCloud(project: SavedProject): Promise<string 
   const { data: authData } = await supabase.auth.getUser();
   if (!authData.user) return null;
 
-  const isUuid = UUID_RE.test(project.id);
-  const record = {
-    ...(isUuid ? { id: project.id } : {}),
-    owner_id: authData.user.id,
-    name: project.name,
-    collab_code: project.collabCode,
-    bpm: project.bpm,
-    musical_key: project.musicalKey,
-    data: {
-      genre: project.genre,
-      collaborators: project.collaborators,
-      comments: project.comments,
-      revisions: project.revisions.slice(0, 10),
-      tracks: project.tracks,
-    },
-    updated_at: new Date().toISOString(),
+  const userId = authData.user.id;
+  const payloadData = {
+    genre: project.genre,
+    collaborators: project.collaborators,
+    comments: project.comments,
+    revisions: project.revisions.slice(0, 10),
+    tracks: project.tracks,
   };
+  const nowIso = new Date().toISOString();
 
-  const { data, error } = await supabase
-    .from("projects")
-    .upsert(record, { onConflict: "collab_code" })
-    .select("id")
-    .maybeSingle();
+  // 1) If project.id is already a valid UUID, try updating that row directly (owner or invited editor)
+  if (UUID_RE.test(project.id)) {
+    const { data: updated, error: updErr } = await supabase
+      .from("projects")
+      .update({
+        name: project.name,
+        bpm: project.bpm,
+        musical_key: project.musicalKey,
+        data: payloadData,
+        updated_at: nowIso,
+      })
+      .eq("id", project.id)
+      .select("id")
+      .maybeSingle();
+    if (!updErr && updated?.id) return updated.id as string;
+  }
+
+  // 2) Check if this user already owns a project with this collab_code
+  if (project.collabCode) {
+    const { data: ownedByCode } = await supabase
+      .from("projects")
+      .select("id")
+      .eq("collab_code", project.collabCode)
+      .eq("owner_id", userId)
+      .maybeSingle();
+    if (ownedByCode?.id) {
+      await supabase
+        .from("projects")
+        .update({
+          name: project.name,
+          bpm: project.bpm,
+          musical_key: project.musicalKey,
+          data: payloadData,
+          updated_at: nowIso,
+        })
+        .eq("id", ownedByCode.id);
+      return ownedByCode.id as string;
+    }
+  }
+
+  // 3) Insert a new project row owned by this user; if collab_code collides with another user, generate a unique one
+  const candidateCode =
+    project.collabCode || `YART-${Math.random().toString(36).slice(2, 8).toUpperCase()}`;
+  const attemptInsert = async (code: string) =>
+    supabase
+      .from("projects")
+      .insert({
+        owner_id: userId,
+        name: project.name || "Untitled Project",
+        collab_code: code,
+        bpm: project.bpm || 120,
+        musical_key: project.musicalKey || "C min",
+        data: payloadData,
+        updated_at: nowIso,
+      })
+      .select("id")
+      .maybeSingle();
+
+  let { data, error } = await attemptInsert(candidateCode);
+  if (error && (error.code === "23505" || /duplicate key/i.test(error.message))) {
+    const freshCode = `YART-${Math.random().toString(36).slice(2, 8).toUpperCase()}`;
+    ({ data, error } = await attemptInsert(freshCode));
+  }
 
   if (error || !data?.id) return null;
   return data.id as string;

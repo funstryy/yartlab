@@ -51,6 +51,7 @@ import {
   DEFAULT_COMMENTS,
   DEFAULT_FX,
   createStarterTracks,
+  fetchCloudProjectById,
   loadSavedProjects,
   saveProjectToStore,
   syncProjectToCloud,
@@ -423,6 +424,27 @@ export function StudioDaw() {
           setTracks(starter);
           if (starter[0]) setSelectedTrackId(starter[0].id);
           flashBanner(`Forked "${paramFork}" into Studio`);
+        } else if (paramProj) {
+          setProjectId(paramProj);
+          setProjectName("Loading shared project…");
+          void fetchCloudProjectById(paramProj).then((cloudProj) => {
+            if (!cloudProj) {
+              setProjectName("New Project");
+              return;
+            }
+            setProjectId(cloudProj.id);
+            setProjectName(cloudProj.name);
+            setCollabCode(cloudProj.collabCode);
+            setBpm(cloudProj.bpm);
+            setMusicalKey(cloudProj.musicalKey);
+            setTracks(cloudProj.tracks);
+            setCollaborators(cloudProj.collaborators);
+            setComments(cloudProj.comments);
+            setRevisions(cloudProj.revisions);
+            if (cloudProj.tracks[0]) setSelectedTrackId(cloudProj.tracks[0].id);
+            saveProjectToStore(cloudProj);
+            flashBanner(`Opened shared project "${cloudProj.name}"`);
+          });
         } else {
           setProjectId(`proj-${randNum}`);
           setCollabCode(`YART-${randNum}`);
@@ -3673,8 +3695,16 @@ export function StudioDaw() {
       <InviteCollaboratorsModal
         projectId={projectId}
         projectName={projectName}
+        collabCode={collabCode}
+        bpm={bpm}
+        musicalKey={musicalKey}
+        tracks={tracks}
         open={inviteModalOpen}
         onClose={() => setInviteModalOpen(false)}
+        onCloudProjectLinked={(cloudId, cloudCode) => {
+          setProjectId(cloudId);
+          setCollabCode(cloudCode);
+        }}
       />
 
       {/* GUIDED BANDLAB PROJECT STEM & MIDI IMPORT MODAL */}
