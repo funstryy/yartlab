@@ -34,6 +34,7 @@ export function SiteHeader() {
   const router = useRouter();
   const { user, signOut } = useAuth();
 
+  const [appGridOpen, setAppGridOpen] = useState(false);
   const [createOpen, setCreateOpen] = useState(false);
   const [accountOpen, setAccountOpen] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
@@ -61,23 +62,63 @@ export function SiteHeader() {
   };
 
   const navTabs = [
-    { href: "/", label: "Home", icon: Home, match: pathname === "/" },
-    { href: "/feed", label: "Feed", icon: Rss, match: pathname === "/feed" || pathname === "/explore" },
+    { href: "/", label: "Home", icon: Home, match: pathname === "/" || pathname === "/explore" },
+    { href: "/feed", label: "Feed", icon: Rss, match: pathname === "/feed" },
+    { href: "/distribution", label: "Services", icon: Sparkles, match: pathname === "/distribution" },
     { href: "/library", label: "Library", icon: FolderOpen, match: pathname === "/library" || pathname === "/projects" },
-    { href: "/studio", label: "Studio", icon: Sliders, match: pathname === "/studio" },
-    { href: "/plugins", label: "Plugins", icon: Cpu, match: pathname === "/plugins" },
   ];
 
   return (
     <>
       {/* BANDLAB-EXACT PURE BLACK TOP NAVIGATION BAR */}
-      <header className="fixed top-0 left-0 right-0 z-50 border-b border-white/10 bg-black/95 backdrop-blur-md text-white">
-        <div className="mx-auto flex h-[60px] max-w-[1440px] items-center justify-between gap-4 px-4 sm:px-6">
-          {/* Left: YartLab Logo + Primary Nav Pills */}
-          <div className="flex items-center gap-4 min-w-0">
+      <header className="fixed top-0 left-0 right-0 z-50 border-b border-white/10 bg-[#08080a]/95 backdrop-blur-md text-white">
+        <div className="mx-auto flex h-[56px] max-w-[1440px] items-center justify-between gap-4 px-4 sm:px-6">
+          {/* Left: YartLab Logo + 9-dot App Launcher + Primary Nav Pills */}
+          <div className="flex items-center gap-3 min-w-0">
             <Link href="/" className="shrink-0" aria-label="YartLab Home">
               <BrandLogo inverted />
             </Link>
+
+            <div className="relative">
+              <button
+                type="button"
+                onClick={() => setAppGridOpen((o) => !o)}
+                aria-label="YartLab Tools"
+                className="flex h-8 w-8 items-center justify-center rounded-full text-white/70 hover:bg-white/10 hover:text-white cursor-pointer"
+              >
+                <span className="grid grid-cols-2 gap-0.5">
+                  <span className="h-1.5 w-1.5 rounded-full bg-current" />
+                  <span className="h-1.5 w-1.5 rounded-full bg-current" />
+                  <span className="h-1.5 w-1.5 rounded-full bg-current" />
+                  <span className="h-1.5 w-1.5 rounded-full bg-current" />
+                </span>
+              </button>
+              {appGridOpen && (
+                <div className="absolute left-0 top-full mt-2 w-64 rounded-2xl border border-white/10 bg-[#121218] p-2 shadow-2xl z-50 grid grid-cols-2 gap-1.5">
+                  {[
+                    { href: "/studio", label: "Studio DAW", icon: Sliders },
+                    { href: "/sounds", label: "Sounds", icon: Disc3 },
+                    { href: "/mastering", label: "Mastering", icon: AudioWaveform },
+                    { href: "/splitter", label: "Splitter", icon: Scissors },
+                    { href: "/plugins", label: "Plugins & VST", icon: Cpu },
+                    { href: "/collab", label: "Collab Hub", icon: Users },
+                  ].map((app) => {
+                    const Icon = app.icon;
+                    return (
+                      <Link
+                        key={app.href}
+                        href={app.href}
+                        onClick={() => setAppGridOpen(false)}
+                        className="flex flex-col items-center justify-center gap-1.5 rounded-xl bg-white/[0.04] p-3 text-xs font-medium text-white/85 hover:bg-[#7c3aed]/25 hover:text-white transition"
+                      >
+                        <Icon className="h-4 w-4 text-[#a855f7]" />
+                        {app.label}
+                      </Link>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
 
             <nav className="hidden lg:flex items-center gap-1" aria-label="Main navigation">
               {navTabs.map((tab) => {

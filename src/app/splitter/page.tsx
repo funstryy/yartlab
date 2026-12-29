@@ -82,17 +82,17 @@ export default function SplitterPage() {
   };
 
   return (
-    <div className="bg-white text-[#222529]">
-      <section className="border-b border-[#e5e9ee] bg-[#f0f3f5] py-14">
+    <div className="min-h-[calc(100vh-56px)] bg-[#08080a] text-white">
+      <section className="border-b border-white/[0.08] bg-[#0e0e13] py-14">
         <div className="mx-auto max-w-[1160px] px-5 sm:px-8 flex flex-col gap-6 lg:flex-row lg:items-end lg:justify-between">
           <div className="max-w-2xl space-y-3">
-            <span className="inline-flex items-center gap-1.5 rounded-full bg-white px-3 py-1 text-xs font-semibold text-[#3b5bff] border border-[#e2e7ec]">
+            <span className="inline-flex items-center gap-1.5 rounded-full bg-[#121218] px-3 py-1 text-xs font-semibold text-[#a855f7] border border-white/[0.08]">
               <Scissors className="h-3.5 w-3.5" /> Free 4-Stem Splitter
             </span>
             <h1 className="text-[36px] leading-[44px] sm:text-[46px] sm:leading-[54px] font-medium tracking-[-0.025em]">
               Split any song into Vocals, Drums, Bass &amp; Other.
             </h1>
-            <p className="text-[16px] leading-[26px] text-[#5d646e]">
+            <p className="text-[16px] leading-[26px] text-white/60">
               Mute vocals for karaoke, isolate drums for sampling, or solo the bassline to learn every note — 100% free with zero daily limits.
             </p>
           </div>
@@ -112,7 +112,7 @@ export default function SplitterPage() {
               <button
                 type="button"
                 onClick={togglePlay}
-                className="flex h-12 w-12 items-center justify-center rounded-full bg-white text-[#111317] hover:bg-[#e3e9ed] cursor-pointer"
+                className="flex h-12 w-12 items-center justify-center rounded-full bg-[#121218] text-[#111317] hover:bg-[#e3e9ed] cursor-pointer"
                 aria-label={isPlaying ? "Stop stems" : "Play stems"}
               >
                 {isPlaying ? <Square className="h-4 w-4 fill-current" /> : <Play className="h-5 w-5 fill-current ml-0.5" />}
@@ -133,7 +133,7 @@ export default function SplitterPage() {
               </button>
               <Link
                 href="/studio"
-                className="inline-flex items-center gap-1.5 rounded-full bg-[#3b5bff] px-5 py-2 text-xs font-semibold text-white hover:bg-[#2947e6]"
+                className="inline-flex items-center gap-1.5 rounded-full bg-[#7c3aed] px-5 py-2 text-xs font-semibold text-white hover:bg-[#2947e6]"
               >
                 <Sliders className="h-3.5 w-3.5" /> Open in Studio
               </Link>

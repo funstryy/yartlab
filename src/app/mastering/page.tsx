@@ -142,16 +142,16 @@ export default function MasteringPage() {
   };
 
   return (
-    <div className="bg-white text-[#222529]">
-      <section className="border-b border-[#e5e9ee] bg-[#f0f3f5] py-14">
+    <div className="min-h-[calc(100vh-56px)] bg-[#08080a] text-white">
+      <section className="border-b border-white/[0.08] bg-[#0e0e13] py-14">
         <div className="mx-auto max-w-[1160px] px-5 sm:px-8 space-y-3">
-          <span className="inline-flex items-center gap-1.5 rounded-full bg-white px-3 py-1 text-xs font-semibold text-[#3b5bff] border border-[#e2e7ec]">
+          <span className="inline-flex items-center gap-1.5 rounded-full bg-[#121218] px-3 py-1 text-xs font-semibold text-[#a855f7] border border-white/[0.08]">
             <AudioWaveform className="h-3.5 w-3.5" /> Free Unlimited Mastering
           </span>
           <h1 className="text-[36px] leading-[44px] sm:text-[46px] sm:leading-[54px] font-medium tracking-[-0.025em]">
             Sound like a pro. Get instant results.
           </h1>
-          <p className="max-w-2xl text-[16px] leading-[26px] text-[#5d646e]">
+          <p className="max-w-2xl text-[16px] leading-[26px] text-white/60">
             Audition Universal, Fire, Clarity, and Tape mastering chains with real-time Web Audio EQ &amp; compression. Unlimited tracks, zero fees.
           </p>
         </div>
@@ -159,12 +159,12 @@ export default function MasteringPage() {
 
       <section className="mx-auto max-w-[1160px] px-5 py-12 sm:px-8 grid grid-cols-1 gap-8 lg:grid-cols-12">
         <div className="lg:col-span-5 space-y-5">
-          <label className="flex flex-col items-center justify-center rounded-2xl border-2 border-dashed border-[#cbd5e1] bg-[#f8fafb] p-7 text-center cursor-pointer hover:border-[#3b5bff] transition">
-            <Upload className="h-6 w-6 text-[#3b5bff] mb-2" />
-            <span className="text-sm font-semibold text-[#222529]">
+          <label className="flex flex-col items-center justify-center rounded-2xl border-2 border-dashed border-[#cbd5e1] bg-[#f8fafb] p-7 text-center cursor-pointer hover:border-[#a855f7] transition">
+            <Upload className="h-6 w-6 text-[#a855f7] mb-2" />
+            <span className="text-sm font-semibold text-white">
               {uploadedFileName ?? "Drop or upload WAV / MP3 / OGG"}
             </span>
-            <span className="mt-1 text-xs text-[#5d646e]">Runs locally in Web Audio — 100% private</span>
+            <span className="mt-1 text-xs text-white/60">Runs locally in Web Audio — 100% private</span>
             <input type="file" accept="audio/*" onChange={handleFileChange} className="sr-only" />
           </label>
 
@@ -173,7 +173,7 @@ export default function MasteringPage() {
           )}
 
           <div className="space-y-2">
-            <div className="text-xs font-semibold uppercase tracking-wider text-[#5d646e]">
+            <div className="text-xs font-semibold uppercase tracking-wider text-white/60">
               Or pick a built-in mix
             </div>
             {DEMO_MIXES.map((mix) => {
@@ -192,12 +192,12 @@ export default function MasteringPage() {
                   className={`flex w-full items-center justify-between rounded-xl border px-4 py-3 text-left cursor-pointer ${
                     active
                       ? "border-[#222529] bg-[#222529] text-white"
-                      : "border-[#e2e7ec] bg-white text-[#222529] hover:bg-[#f8fafb]"
+                      : "border-white/[0.08] min-h-[calc(100vh-56px)] bg-[#08080a] text-white hover:bg-[#f8fafb]"
                   }`}
                 >
                   <div>
                     <div className="text-sm font-semibold">{mix.title}</div>
-                    <div className={`text-xs ${active ? "text-white/70" : "text-[#5d646e]"}`}>
+                    <div className={`text-xs ${active ? "text-white/70" : "text-white/60"}`}>
                       {mix.genre} · {mix.bpm} BPM
                     </div>
                   </div>
@@ -215,7 +215,7 @@ export default function MasteringPage() {
                 type="button"
                 onClick={() => setBypassed(true)}
                 className={`rounded-full px-4 py-1.5 cursor-pointer ${
-                  bypassed ? "bg-white text-[#111317]" : "text-[#9ca3af] hover:text-white"
+                  bypassed ? "bg-[#121218] text-[#111317]" : "text-[#9ca3af] hover:text-white"
                 }`}
               >
                 Original
@@ -224,7 +224,7 @@ export default function MasteringPage() {
                 type="button"
                 onClick={() => setBypassed(false)}
                 className={`rounded-full px-4 py-1.5 cursor-pointer ${
-                  !bypassed ? "bg-white text-[#111317]" : "text-[#9ca3af] hover:text-white"
+                  !bypassed ? "bg-[#121218] text-[#111317]" : "text-[#9ca3af] hover:text-white"
                 }`}
               >
                 Mastered
@@ -234,7 +234,7 @@ export default function MasteringPage() {
             <button
               type="button"
               onClick={togglePlayback}
-              className="inline-flex items-center gap-2 rounded-full bg-white px-6 py-2 text-sm font-semibold text-[#111317] hover:bg-[#e3e9ed] cursor-pointer"
+              className="inline-flex items-center gap-2 rounded-full bg-[#121218] px-6 py-2 text-sm font-semibold text-[#111317] hover:bg-[#e3e9ed] cursor-pointer"
             >
               {isPlaying ? <Square className="h-4 w-4 fill-current" /> : <Play className="h-4 w-4 fill-current" />}
               {isPlaying ? "Stop" : "Play"}
@@ -262,7 +262,7 @@ export default function MasteringPage() {
                   }}
                   className={`rounded-xl border p-4 text-left cursor-pointer ${
                     selected
-                      ? "border-[#3b5bff] bg-[#3b5bff]/20"
+                      ? "border-[#a855f7] bg-[#7c3aed]/20"
                       : "border-[#252a36] bg-[#161922] hover:border-white/30"
                   }`}
                 >

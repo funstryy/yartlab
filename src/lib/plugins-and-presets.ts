@@ -78,9 +78,12 @@ export interface AutoPitchSettings {
   strength: number; // 0 to 100
   mode: "Classic" | "Duet" | "Robot" | "Big Harmony" | "Modern Rap";
   key: string;
-  scale: "Major" | "Minor" | "Chromatic";
+  scale: "Major" | "Minor" | "Chromatic" | "Custom";
   effectName?: string;
   category?: "Essentials" | "Hip Hop" | "Hyperpop" | "Sci-Fi";
+  algorithm?: "Original" | "Low-Latency" | "Formant-Preserving";
+  harmonyMix?: number; // 0 to 100
+  customScaleNotes?: number[]; // pitch classes 0..11
 }
 
 export interface VirtualInstrumentPatch {
@@ -111,6 +114,9 @@ export const DEFAULT_AUTOPITCH: AutoPitchSettings = {
   scale: "Minor",
   effectName: "Classic",
   category: "Essentials",
+  algorithm: "Original",
+  harmonyMix: 65,
+  customScaleNotes: [0, 2, 3, 5, 7, 8, 10],
 };
 
 export const VIRTUAL_INSTRUMENTS: VirtualInstrumentPatch[] = [

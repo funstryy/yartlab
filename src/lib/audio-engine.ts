@@ -1676,7 +1676,9 @@ class YartAudioEngine {
   ): AudioBuffer {
     const strength = Math.max(0, Math.min(100, Math.round(settings.strength ?? 65)));
     const effectKey = settings.effectName ?? settings.mode;
-    const cacheKey = `${settings.key}:${settings.scale}:${settings.mode}:${effectKey}:${strength}:${extraSemitones}:${shiftFormants ? 1 : 0}`;
+    const algo = settings.algorithm ?? "Original";
+    const customSig = settings.scale === "Custom" ? (settings.customScaleNotes ?? []).join(",") : "";
+    const cacheKey = `${settings.key}:${settings.scale}:${customSig}:${settings.mode}:${effectKey}:${algo}:${strength}:${extraSemitones}:${shiftFormants ? 1 : 0}`;
     let perBuf = this.autoPitchCache.get(buffer);
     if (!perBuf) {
       perBuf = new Map<string, AudioBuffer>();
@@ -1691,28 +1693,34 @@ class YartAudioEngine {
       C: 0, "C#": 1, D: 2, "D#": 3, E: 4, F: 5, "F#": 6, G: 7, "G#": 8, A: 9, "A#": 10, B: 11,
     };
     const rootPc = keyOffsets[settings.key] ?? 0;
-    const scaleIntervals =
-      settings.scale === "Major"
-        ? [0, 2, 4, 5, 7, 9, 11]
-        : settings.scale === "Minor"
-          ? [0, 2, 3, 5, 7, 8, 10]
-          : [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11];
-    const allowedPcs = new Set(scaleIntervals.map((iv) => (rootPc + iv) % 12));
+    const allowedPcs =
+      settings.scale === "Custom" && settings.customScaleNotes && settings.customScaleNotes.length > 0
+        ? new Set(settings.customScaleNotes)
+        : new Set(
+            (settings.scale === "Major"
+              ? [0, 2, 4, 5, 7, 9, 11]
+              : settings.scale === "Minor"
+                ? [0, 2, 3, 5, 7, 8, 10]
+                : [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]
+            ).map((iv) => (rootPc + iv) % 12),
+          );
 
     const sr = buffer.sampleRate;
     const len = buffer.length;
     const outBuf = ctx.createBuffer(buffer.numberOfChannels, len, sr);
     const refData = buffer.getChannelData(0);
 
-    const isRobotLock = settings.mode === "Robot" || effectKey === "Android" || effectKey === "Synth Mind";
+    const isRobotLock = effectKey === "Robot" || effectKey === "Amped" || effectKey === "Krafty";
     const hardLock =
       isRobotLock ||
-      settings.mode === "Modern Rap" ||
-      effectKey === "Trap Snap" ||
-      effectKey === "Atlanta Glass" ||
-      effectKey === "Glitch Candy" ||
-      effectKey === "Pixel Hook";
-    const strengthFactor = isRobotLock ? 1 : strength / 100;
+      algo === "Low-Latency" ||
+      effectKey === "Modern Rap" ||
+      effectKey === "Play Card" ||
+      effectKey === "Ultrashift" ||
+      effectKey === "Hyper" ||
+      effectKey === "Bitz" ||
+      effectKey === "Chip";
+    const strengthFactor = isRobotLock ? 1 : effectKey === "Natural" ? (strength / 100) * 0.65 : strength / 100;
 
     // 1. Frame-level YIN (Cumulative Mean Normalized Difference Function) pitch analysis
     const winSize = 1024;
@@ -1802,7 +1810,7 @@ class YartAudioEngine {
       let snappedNote = Math.round(detectedMidi);
 
       if (isRobotLock) {
-        // Hard-lock to root note in the selected key
+        // Hard-lock to root or fifth in the selected key
         const candidates = [rootPc, (rootPc + 7) % 12];
         let bestDist = 99;
         for (let cand = Math.floor(detectedMidi) - 6; cand <= Math.ceil(detectedMidi) + 6; cand++) {
@@ -1829,8 +1837,8 @@ class YartAudioEngine {
 
       let targetMidi = detectedMidi + (snappedNote - detectedMidi) * strengthFactor + extraSemitones;
       if (prevTargetMidi > 0 && !hardLock) {
-        // Smooth retune speed for Classic / Melodic
-        targetMidi = prevTargetMidi + (targetMidi - prevTargetMidi) * 0.55;
+        const smooth = effectKey === "Natural" ? 0.35 : 0.55;
+        targetMidi = prevTargetMidi + (targetMidi - prevTargetMidi) * smooth;
       }
       prevTargetMidi = targetMidi;
 
@@ -1847,11 +1855,9 @@ class YartAudioEngine {
       const fIdx = Math.min(numFrames - 1, Math.floor(pos / analysisHop));
       const p = detectedPeriods[fIdx];
       if (p <= 0) {
-        // Unvoiced region: advance cleanly in 128-sample steps
         pos += 128;
         continue;
       }
-      // Snap pitch mark to the strongest local peak within +-0.25*period so every grain is phase-aligned
       const searchR = Math.max(4, Math.floor(p * 0.25));
       const lo = Math.max(0, Math.floor(pos - searchR));
       const hi = Math.min(len - 1, Math.floor(pos + searchR));
@@ -1885,7 +1891,6 @@ class YartAudioEngine {
         }
       }
 
-      // Synthesize voiced regions pitch-period by pitch-period at exact targetPeriod
       if (marks.length > 0) {
         let mCursor = 0;
         let synthPos = marks[0];
@@ -1896,31 +1901,28 @@ class YartAudioEngine {
           const dPer = detectedPeriods[fIdx];
 
           if (tPer <= 0 || dPer <= 0) {
-            // Jump to next voiced mark
             while (mCursor < marks.length && marks[mCursor] <= synthPos + 64) mCursor++;
             if (mCursor >= marks.length) break;
             synthPos = marks[mCursor];
             continue;
           }
 
-          // Find closest input pitch mark to synthPos
           while (mCursor + 1 < marks.length && Math.abs(marks[mCursor + 1] - synthPos) <= Math.abs(marks[mCursor] - synthPos)) {
             mCursor++;
           }
 
           const srcCenter = marks[mCursor];
           const srcPeriod = markPeriods[mCursor];
-          // For Chipmunk Pop / Glitch Candy, resample inside the grain to intentionally shift vocal formants
-          const formantScale = shiftFormants ? Math.max(0.55, Math.min(1.85, srcPeriod / tPer)) : 1.0;
-          // True TD-PSOLA: grain half-width = 1 input period (srcPeriod) so downward shifts (-12 st) never copy 2 cycles!
-          const halfGrain = Math.max(20, Math.round(shiftFormants ? tPer : srcPeriod));
+          const allowFormantShift = shiftFormants && algo !== "Formant-Preserving";
+          const formantScale = allowFormantShift ? Math.max(0.55, Math.min(1.85, srcPeriod / tPer)) : 1.0;
+          const halfGrain = Math.max(20, Math.round(allowFormantShift ? tPer : srcPeriod));
           const grainLen = halfGrain * 2;
           const dstCenter = Math.round(synthPos);
 
           for (let i = -halfGrain; i < halfGrain; i++) {
             const dstIdx = dstCenter + i;
             if (dstIdx < 0 || dstIdx >= len) continue;
-            const w = 0.5 * (1 + Math.cos((Math.PI * i) / halfGrain)); // symmetric Hann window centered at 0
+            const w = 0.5 * (1 + Math.cos((Math.PI * i) / halfGrain));
             const srcPos = srcCenter + i * formantScale;
             const idx0 = Math.floor(srcPos);
             const frac = srcPos - idx0;
@@ -1976,23 +1978,12 @@ class YartAudioEngine {
 
     const apActive = Boolean(autoPitch?.enabled && (autoPitch.strength ?? 0) > 0);
     const apStrength = apActive ? Math.max(0, Math.min(1, (autoPitch?.strength ?? 65) / 100)) : 0;
+    const harmScale = Math.max(0, Math.min(1.4, ((autoPitch?.harmonyMix ?? 65) / 65)));
     const fxName = autoPitch?.effectName ?? autoPitch?.mode ?? "Classic";
 
-    // Distinct per-effect lead shift across all 24 BandLab AutoPitch effects
-    const leadShift =
-      !apActive
-        ? 0
-        : fxName === "Chipmunk Pop"
-          ? 7
-          : fxName === "Glitch Candy"
-            ? 4
-            : fxName === "Void Choir"
-              ? -3
-              : fxName === "Alien Lead"
-                ? 2
-                : 0;
-
-    const shiftFormants = fxName === "Chipmunk Pop" || fxName === "Glitch Candy";
+    // Exact BandLab lead-voice shifts (Chip = +7 st helium, Gorgon = -12 st deep octave)
+    const leadShift = !apActive ? 0 : fxName === "Chip" ? 7 : fxName === "Gorgon" ? -12 : 0;
+    const shiftFormants = fxName === "Chip";
 
     // Apply real scale-aware YIN + TD-PSOLA pitch correction when AutoPitch is enabled
     let playBuf = buffer;
@@ -2004,91 +1995,92 @@ class YartAudioEngine {
       }
     }
 
-    // Primary dry/lead vocal source (always audible!)
     const src = ctx.createBufferSource();
     src.buffer = playBuf;
 
     let routed = false;
     if (apActive && autoPitch) {
       try {
-        const thirdSemi = autoPitch.scale === "Major" ? 4 : 3;
+        const thirdUp = autoPitch.scale === "Major" ? 4 : 3;
+        const thirdDown = autoPitch.scale === "Major" ? -3 : -4;
         const keyMap: Record<string, number> = {
           C: 130.81, "C#": 138.59, D: 146.83, "D#": 155.56, E: 164.81, F: 174.61,
           "F#": 185.0, G: 196.0, "G#": 207.65, A: 220.0, "A#": 233.08, B: 246.94,
         };
         const carrierHz = keyMap[autoPitch.key] ?? 130.81;
 
-        // 1. Vocal presence EQ + tight AutoPitch leveling
+        // 1. Vocal presence EQ + AutoPitch leveling
         const presence = ctx.createBiquadFilter();
         presence.type = "peaking";
-        presence.frequency.value =
-          fxName === "Atlanta Glass" || fxName === "Starlight"
-            ? 5200
-            : fxName === "Drill Lead"
-              ? 2400
-              : fxName === "Modern Rap" || fxName === "Trap Snap"
-                ? 3600
-                : 3100;
-        presence.Q.value = 1.15;
+        presence.frequency.value = fxName === "Natural" ? 6500 : fxName === "Play Card" ? 3800 : 3200;
+        presence.Q.value = 1.1;
         presence.gain.value =
-          2.2 +
-          apStrength *
-            (fxName === "Atlanta Glass" || fxName === "Trap Snap" || fxName === "Modern Rap" ? 5.0 : 3.2);
+          fxName === "Natural"
+            ? 2.2 * apStrength
+            : fxName === "Play Card" || fxName === "Modern Rap"
+              ? 3.0 + apStrength * 3.8
+              : 2.0 + apStrength * 2.8;
 
         const tightComp = ctx.createDynamicsCompressor();
-        tightComp.threshold.value = -25;
-        tightComp.ratio.value = Math.min(20, 5 + apStrength * 9);
+        tightComp.threshold.value = fxName === "Play Card" ? -30 : -24;
+        tightComp.ratio.value = Math.min(20, fxName === "Play Card" ? 12 : 4 + apStrength * 8);
         tightComp.attack.value = 0.003;
-        tightComp.release.value = 0.07;
+        tightComp.release.value = 0.075;
 
         src.connect(presence);
         presence.connect(tightComp);
         let leadOut: AudioNode = tightComp;
 
-        // 2. Effect-specific character DSP (Bit Vox, Drill Lead, Hologram, Alien Lead, Vocoder modes)
-        if (fxName === "Bit Vox") {
+        // 2. Exact BandLab character DSP for Telephone, Hyper, Bitz, Amped, Krafty, Ocean, Futurescape, Drone
+        if (fxName === "Telephone") {
+          const bp = ctx.createBiquadFilter();
+          bp.type = "bandpass";
+          bp.frequency.value = 1450;
+          bp.Q.value = 1.8;
+          const drive = ctx.createWaveShaper();
+          drive.curve = this.makeDriveCurve(26, "overdrive");
+          const boost = ctx.createGain();
+          boost.gain.value = 1.8;
+          leadOut.connect(bp);
+          bp.connect(drive);
+          drive.connect(boost);
+          leadOut = boost;
+        } else if (fxName === "Bitz") {
           const crusher = ctx.createWaveShaper();
           crusher.curve = this.makeDriveCurve(5, "bitcrush");
           crusher.oversample = "none";
           const dryG = ctx.createGain();
           const wetG = ctx.createGain();
           const mixG = ctx.createGain();
-          dryG.gain.value = 0.35;
-          wetG.gain.value = 0.8 * apStrength;
+          dryG.gain.value = 0.32;
+          wetG.gain.value = 0.85 * apStrength;
           leadOut.connect(dryG);
           dryG.connect(mixG);
           leadOut.connect(crusher);
           crusher.connect(wetG);
           wetG.connect(mixG);
           leadOut = mixG;
-        } else if (fxName === "Drill Lead") {
+        } else if (fxName === "Hyper" || fxName === "Amped") {
           const sat = ctx.createWaveShaper();
-          sat.curve = this.makeDriveCurve(45, "tube");
+          sat.curve = this.makeDriveCurve(fxName === "Hyper" ? 65 : 42, "overdrive");
+          const trim = ctx.createGain();
+          trim.gain.value = 0.88;
           leadOut.connect(sat);
-          leadOut = sat;
-        } else if (fxName === "Hologram") {
-          const bp = ctx.createBiquadFilter();
-          bp.type = "bandpass";
-          bp.frequency.value = 1650;
-          bp.Q.value = 1.5;
-          const boost = ctx.createGain();
-          boost.gain.value = 1.75;
-          leadOut.connect(bp);
-          bp.connect(boost);
-          leadOut = boost;
-        } else if (fxName === "Alien Lead") {
-          // Sci-fi LFO-swept resonant filter + metallic ring shimmer
-          const filt = ctx.createBiquadFilter();
-          filt.type = "bandpass";
-          filt.frequency.value = 1400;
-          filt.Q.value = 2.4;
+          sat.connect(trim);
+          leadOut = trim;
+        } else if (fxName === "Krafty") {
+          // BandLab Krafty: Autofilter & Wah LFO modulation
+          const wah = ctx.createBiquadFilter();
+          wah.type = "bandpass";
+          wah.frequency.value = 1350;
+          wah.Q.value = 2.6;
           const lfo = ctx.createOscillator();
           lfo.type = "sine";
-          lfo.frequency.value = 6.5;
+          lfo.frequency.value = 4.2;
           const lfoG = ctx.createGain();
-          lfoG.gain.value = 850 * apStrength;
+          lfoG.gain.value = 900 * apStrength;
           lfo.connect(lfoG);
-          lfoG.connect(filt.frequency);
+          lfoG.connect(wah.frequency);
           this.activeClipSources.add(lfo);
           lfo.onended = () => this.activeClipSources.delete(lfo);
           lfo.start(ctx.currentTime);
@@ -2097,44 +2089,47 @@ class YartAudioEngine {
           const dryG = ctx.createGain();
           const wetG = ctx.createGain();
           const mixG = ctx.createGain();
-          dryG.gain.value = 0.4;
-          wetG.gain.value = 1.35;
+          dryG.gain.value = 0.38;
+          wetG.gain.value = 1.45;
           leadOut.connect(dryG);
           dryG.connect(mixG);
-          leadOut.connect(filt);
-          filt.connect(wetG);
+          leadOut.connect(wah);
+          wah.connect(wetG);
+          wetG.connect(mixG);
+          leadOut = mixG;
+        } else if (fxName === "Ocean" || fxName === "Futurescape" || fxName === "Drone") {
+          // Lush stereo space / chorus shimmer tail
+          const conv = ctx.createConvolver();
+          conv.buffer = this.getReverbImpulse(ctx, fxName === "Drone" ? 3.8 : 2.2, fxName === "Drone" ? "shimmer" : "space");
+          const dryG = ctx.createGain();
+          const wetG = ctx.createGain();
+          const mixG = ctx.createGain();
+          dryG.gain.value = 0.78;
+          wetG.gain.value = (fxName === "Drone" ? 0.65 : 0.42) * apStrength;
+          leadOut.connect(dryG);
+          dryG.connect(mixG);
+          leadOut.connect(conv);
+          conv.connect(wetG);
           wetG.connect(mixG);
           leadOut = mixG;
         }
 
-        const isVocoder =
-          autoPitch.mode === "Robot" ||
-          fxName === "Robot" ||
-          fxName === "Android" ||
-          fxName === "Synth Mind" ||
-          fxName === "Glitch Candy" ||
-          fxName === "Pixel Hook";
-
+        const isVocoder = fxName === "Robot" || fxName === "Amped";
         if (isVocoder) {
           const ringGain = ctx.createGain();
           ringGain.gain.value = 0;
           const osc = ctx.createOscillator();
-          osc.type = fxName === "Pixel Hook" || fxName === "Glitch Candy" ? "square" : "sawtooth";
-          osc.frequency.value =
-            fxName === "Android"
-              ? carrierHz * 0.75
-              : fxName === "Pixel Hook" || fxName === "Glitch Candy"
-                ? carrierHz * 2.0
-                : carrierHz;
+          osc.type = "sawtooth";
+          osc.frequency.value = fxName === "Amped" ? carrierHz * 1.5 : carrierHz;
           const oscDepth = ctx.createGain();
           oscDepth.gain.value = 0.9;
           osc.connect(oscDepth);
           oscDepth.connect(ringGain.gain);
 
           const dryMix = ctx.createGain();
-          dryMix.gain.value = Math.max(0.28, 1 - apStrength * 0.62);
+          dryMix.gain.value = fxName === "Amped" ? 0.55 : Math.max(0.28, 1 - apStrength * 0.62);
           const wetMix = ctx.createGain();
-          wetMix.gain.value = 0.4 + apStrength * 0.65;
+          wetMix.gain.value = fxName === "Amped" ? 0.45 * apStrength : 0.42 + apStrength * 0.62;
 
           leadOut.connect(dryMix);
           dryMix.connect(masterSum);
@@ -2150,57 +2145,60 @@ class YartAudioEngine {
           leadOut.connect(masterSum);
         }
 
-        // 3. Per-effect scale-aware harmony / octave / choir stacks
+        // 3. Exact BandLab harmony intervals for all 24 official AutoPitch effects (scaled by Harmony Mix!)
         const harmonyMap: Record<string, Array<{ semitones: number; gain: number; panVal: number }>> = {
-          Duet: [{ semitones: thirdSemi, gain: 0.44 * apStrength, panVal: 0.35 }],
+          // Essentials
+          Duet: [{ semitones: thirdUp, gain: 0.42 * apStrength * harmScale, panVal: 0.35 }],
           "Big Harmony": [
-            { semitones: -12, gain: 0.34 * apStrength, panVal: -0.6 },
-            { semitones: thirdSemi, gain: 0.32 * apStrength, panVal: 0.6 },
-            { semitones: 7, gain: 0.28 * apStrength, panVal: 0.0 },
+            { semitones: -12, gain: 0.34 * apStrength * harmScale, panVal: -0.6 },
+            { semitones: thirdUp, gain: 0.32 * apStrength * harmScale, panVal: 0.6 },
+            { semitones: 7, gain: 0.28 * apStrength * harmScale, panVal: 0.0 },
           ],
+          Third: [{ semitones: thirdDown, gain: 0.46 * apStrength * harmScale, panVal: 0.25 }],
+          // Hip Hop
+          "Modern Rap": [{ semitones: -12, gain: 0.42 * apStrength * harmScale, panVal: 0.0 }],
+          Stone: [{ semitones: 5, gain: 0.46 * apStrength * harmScale, panVal: 0.3 }],
+          Yummy: [{ semitones: -7, gain: 0.48 * apStrength * harmScale, panVal: -0.25 }],
+          "Play Card": [
+            { semitones: -12, gain: 0.38 * apStrength * harmScale, panVal: -0.45 },
+            { semitones: -5, gain: 0.36 * apStrength * harmScale, panVal: 0.45 },
+          ],
+          Ocean: [{ semitones: thirdDown, gain: 0.44 * apStrength * harmScale, panVal: 0.5 }],
+          // Hyperpop
           Simulacrum: [
-            { semitones: -12, gain: 0.3 * apStrength, panVal: -0.55 },
-            { semitones: 12, gain: 0.28 * apStrength, panVal: 0.55 },
+            { semitones: -12, gain: 0.28 * apStrength * harmScale, panVal: -0.55 },
+            { semitones: 7, gain: 0.26 * apStrength * harmScale, panVal: 0.55 },
+            { semitones: 12, gain: 0.24 * apStrength * harmScale, panVal: 0.0 },
           ],
-          "Trap Snap": [{ semitones: -12, gain: 0.22 * apStrength, panVal: 0.0 }],
-          "Melodic Flow": [
-            { semitones: 0, gain: 0.26 * apStrength, panVal: -0.45 },
-            { semitones: thirdSemi, gain: 0.22 * apStrength, panVal: 0.45 },
+          Ultrashift: [
+            { semitones: 7, gain: 0.42 * apStrength * harmScale, panVal: 0.6 },
+            { semitones: -5, gain: 0.4 * apStrength * harmScale, panVal: -0.6 },
           ],
-          "Cloud Stack": [
-            { semitones: 5, gain: 0.28 * apStrength, panVal: -0.6 },
-            { semitones: 7, gain: 0.28 * apStrength, panVal: 0.6 },
-            { semitones: 12, gain: 0.24 * apStrength, panVal: 0.0 },
+          Hyper: [{ semitones: thirdUp, gain: 0.44 * apStrength * harmScale, panVal: 0.45 }],
+          AppleX: [
+            { semitones: thirdDown, gain: 0.42 * apStrength * harmScale, panVal: -0.75 },
+            { semitones: thirdDown, gain: 0.42 * apStrength * harmScale, panVal: 0.75 },
           ],
-          "Sub Doubler": [{ semitones: -12, gain: 0.52 * apStrength, panVal: 0.0 }],
-          "Atlanta Glass": [{ semitones: 12, gain: 0.2 * apStrength, panVal: 0.25 }],
-          "Neon Choir": [
-            { semitones: thirdSemi, gain: 0.32 * apStrength, panVal: -0.55 },
-            { semitones: 7, gain: 0.3 * apStrength, panVal: 0.55 },
-            { semitones: 12, gain: 0.28 * apStrength, panVal: 0.0 },
+          // Sci-Fi
+          Futurescape: [
+            { semitones: 5, gain: 0.34 * apStrength * harmScale, panVal: -0.65 },
+            { semitones: 12, gain: 0.32 * apStrength * harmScale, panVal: 0.65 },
           ],
-          Starlight: [{ semitones: 12, gain: 0.42 * apStrength, panVal: 0.3 }],
-          "Cyber Twin": [
-            { semitones: -5, gain: 0.36 * apStrength, panVal: -0.6 },
-            { semitones: 7, gain: 0.34 * apStrength, panVal: 0.6 },
+          Halo: [
+            { semitones: thirdUp, gain: 0.32 * apStrength * harmScale, panVal: -0.55 },
+            { semitones: 7, gain: 0.32 * apStrength * harmScale, panVal: 0.55 },
+            { semitones: 12, gain: 0.28 * apStrength * harmScale, panVal: 0.0 },
           ],
-          "Void Choir": [
-            { semitones: -12, gain: 0.44 * apStrength, panVal: -0.65 },
-            { semitones: -7, gain: 0.38 * apStrength, panVal: 0.65 },
+          Drone: [
+            { semitones: -12, gain: 0.5 * apStrength * harmScale, panVal: -0.4 },
+            { semitones: 0, gain: 0.3 * apStrength * harmScale, panVal: 0.4 },
           ],
-          Hologram: [{ semitones: 12, gain: 0.25 * apStrength, panVal: -0.4 }],
         };
 
-        const harmonySpecs =
-          harmonyMap[fxName] ??
-          (autoPitch.mode === "Big Harmony"
-            ? harmonyMap["Big Harmony"]
-            : autoPitch.mode === "Duet"
-              ? harmonyMap["Duet"]
-              : []);
-
+        const harmonySpecs = harmonyMap[fxName] ?? [];
         for (const h of harmonySpecs) {
-          const hBuf = this.getAutoPitchedBuffer(ctx, buffer, autoPitch, h.semitones);
+          if (h.gain <= 0.005) continue;
+          const hBuf = this.getAutoPitchedBuffer(ctx, buffer, autoPitch, h.semitones, false);
           const hSrc = ctx.createBufferSource();
           hSrc.buffer = hBuf;
           const hGain = ctx.createGain();

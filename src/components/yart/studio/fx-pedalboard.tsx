@@ -316,16 +316,38 @@ export function FxPedalboard({
           fxChain.map((mod, idx) => {
             const def = allPlugins.find((p) => p.id === mod.pluginId);
             if (!def) return null;
+            const updateParam = (key: string, num: number) =>
+              onChangeChain(
+                fxChain.map((item) =>
+                  item.instanceId === mod.instanceId ? { ...item, params: { ...item.params, [key]: num } } : item,
+                ),
+                activePresetName,
+              );
+
+            const isGraphicEq = def.id === "graphic-eq";
+            const isReverb = def.dspKind === "reverb";
+            const isGate = def.id === "noise-gate";
+            const isDeEsser = def.id === "de-esser";
+
             return (
               <div
                 key={mod.instanceId}
-                className={`w-[228px] shrink-0 rounded-xl border flex flex-col justify-between p-3 transition ${
-                  mod.enabled
-                    ? "border-[#2e204f] bg-[linear-gradient(180deg,#150c2b_0%,#0b0716_100%)]"
-                    : "border-[#22173b] bg-[#0a0614] opacity-55"
+                className={`${isGraphicEq ? "w-[292px]" : "w-[236px]"} shrink-0 rounded-2xl border flex flex-col justify-between p-3 transition ${
+                  isGraphicEq
+                    ? mod.enabled
+                      ? "border-[#a69e94] bg-gradient-to-b from-[#c7c0b6] to-[#b5ada2] text-[#18181b]"
+                      : "border-[#7d766e] bg-[#9c958c] text-[#18181b] opacity-60"
+                    : mod.enabled
+                      ? "border-white/[0.1] bg-[linear-gradient(180deg,#161124_0%,#0c0a13_100%)] text-white"
+                      : "border-white/[0.06] bg-[#0a0812] text-white opacity-55"
                 }`}
               >
-                <div className="flex items-center justify-between gap-1.5 pb-2 border-b border-[#251842]">
+                {/* Pedal Header: Toggle + Name + Reorder/Remove */}
+                <div
+                  className={`flex items-center justify-between gap-1.5 pb-2 border-b ${
+                    isGraphicEq ? "border-black/10" : "border-white/[0.08]"
+                  }`}
+                >
                   <div className="flex items-center gap-2 min-w-0">
                     <button
                       type="button"
@@ -339,25 +361,29 @@ export function FxPedalboard({
                       }
                       aria-label={mod.enabled ? `Bypass ${def.name}` : `Enable ${def.name}`}
                       className={`relative h-4 w-7 rounded-full transition shrink-0 cursor-pointer ${
-                        mod.enabled ? "bg-white" : "bg-[#2e224a]"
+                        mod.enabled ? (isGraphicEq ? "bg-[#18181b]" : "bg-white") : "bg-black/35"
                       }`}
                     >
                       <span
                         className={`absolute top-0.5 h-3 w-3 rounded-full transition-all ${
-                          mod.enabled ? "right-0.5 bg-[#120b22]" : "left-0.5 bg-[#9b89c4]"
+                          mod.enabled
+                            ? isGraphicEq
+                              ? "right-0.5 bg-white"
+                              : "right-0.5 bg-[#120b22]"
+                            : "left-0.5 bg-white/50"
                         }`}
                       />
                     </button>
-                    <div className="min-w-0">
-                      <div className="truncate text-xs font-semibold text-white">{def.name}</div>
-                    </div>
+                    <div className="truncate text-xs font-semibold">{def.name}</div>
                   </div>
                   <div className="flex items-center gap-0.5 shrink-0">
                     <button
                       type="button"
                       onClick={() => handleMove(idx, -1)}
                       disabled={idx === 0}
-                      className="p-0.5 text-[#8a79b2] hover:text-white disabled:opacity-25 cursor-pointer"
+                      className={`p-0.5 disabled:opacity-25 cursor-pointer ${
+                        isGraphicEq ? "text-black/60 hover:text-black" : "text-white/50 hover:text-white"
+                      }`}
                       title="Move left"
                     >
                       <ChevronLeft className="h-3.5 w-3.5" />
@@ -366,7 +392,9 @@ export function FxPedalboard({
                       type="button"
                       onClick={() => handleMove(idx, 1)}
                       disabled={idx === fxChain.length - 1}
-                      className="p-0.5 text-[#8a79b2] hover:text-white disabled:opacity-25 cursor-pointer"
+                      className={`p-0.5 disabled:opacity-25 cursor-pointer ${
+                        isGraphicEq ? "text-black/60 hover:text-black" : "text-white/50 hover:text-white"
+                      }`}
                       title="Move right"
                     >
                       <ChevronRight className="h-3.5 w-3.5" />
@@ -379,7 +407,9 @@ export function FxPedalboard({
                           activePresetName,
                         )
                       }
-                      className="p-0.5 text-[#8a79b2] hover:text-rose-400 cursor-pointer"
+                      className={`p-0.5 cursor-pointer ${
+                        isGraphicEq ? "text-black/60 hover:text-rose-700" : "text-white/50 hover:text-rose-400"
+                      }`}
                       title="Remove effect"
                     >
                       <X className="h-3.5 w-3.5" />
@@ -387,32 +417,199 @@ export function FxPedalboard({
                   </div>
                 </div>
 
-                <div className="flex-1 flex flex-wrap content-center justify-center gap-x-2 gap-y-2 pt-2">
-                  {def.params.map((param) => {
-                    const val = mod.params[param.key] ?? param.defaultValue;
-                    return (
-                      <Knob
-                        key={param.key}
-                        label={param.label}
-                        value={val}
-                        min={param.min}
-                        max={param.max}
-                        step={param.step}
-                        unit={param.unit}
-                        onChange={(num) =>
-                          onChangeChain(
-                            fxChain.map((item) =>
-                              item.instanceId === mod.instanceId
-                                ? { ...item, params: { ...item.params, [param.key]: num } }
-                                : item,
-                            ),
-                            activePresetName,
-                          )
-                        }
+                {/* BANDLAB 7-BAND TAN GRAPHIC EQ (fx1.png) */}
+                {isGraphicEq ? (
+                  <div className="flex-1 flex flex-col justify-between pt-2 gap-1.5">
+                    <div className="flex items-end justify-between gap-1 px-1 flex-1">
+                      {def.params
+                        .filter((p) => p.key !== "level")
+                        .map((band) => {
+                          const val = mod.params[band.key] ?? band.defaultValue;
+                          const pct = ((val - band.min) / (band.max - band.min)) * 100;
+                          return (
+                            <div key={band.key} className="flex flex-col items-center gap-1 flex-1">
+                              <div className="relative h-24 w-4 flex items-center justify-center">
+                                <div className="h-full w-1.5 rounded-full bg-black/20" />
+                                <input
+                                  type="range"
+                                  min={band.min}
+                                  max={band.max}
+                                  step={band.step}
+                                  value={val}
+                                  aria-label={band.label}
+                                  onChange={(e) => updateParam(band.key, Number(e.target.value))}
+                                  className="absolute inset-0 h-full w-full opacity-0 cursor-ns-resize"
+                                  style={{ writingMode: "vertical-lr", direction: "rtl" }}
+                                />
+                                <div
+                                  className="pointer-events-none absolute left-1/2 -translate-x-1/2 h-3.5 w-4 rounded bg-white shadow border border-black/20"
+                                  style={{ bottom: `calc(${pct}% - 7px)` }}
+                                />
+                              </div>
+                              <span className="text-[9px] font-semibold text-black/70">{band.label}</span>
+                            </div>
+                          );
+                        })}
+                    </div>
+                    <div className="flex items-center justify-center gap-2 pt-1 border-t border-black/10">
+                      <span className="text-[10px] font-semibold text-black/70">Level</span>
+                      <input
+                        type="range"
+                        min={-12}
+                        max={12}
+                        step={0.5}
+                        value={mod.params.level ?? 0}
+                        onChange={(e) => updateParam("level", Number(e.target.value))}
+                        className="w-24 accent-[#18181b]"
                       />
-                    );
-                  })}
-                </div>
+                      <span className="font-mono text-[10px] font-semibold text-black/80">
+                        {(mod.params.level ?? 0) > 0 ? `+${mod.params.level}` : mod.params.level ?? 0}dB
+                      </span>
+                    </div>
+                  </div>
+                ) : isReverb ? (
+                  /* BANDLAB GLOWING RADIAL REVERB CARD (fx3.png) */
+                  <div className="flex-1 flex flex-col justify-between pt-2">
+                    {(() => {
+                      const mix = mod.params.mix ?? 24;
+                      const size = mod.params.size ?? 1.6;
+                      const tone = mod.params.tone ?? 5800;
+                      const sizeParam = def.params.find((p) => p.key === "size");
+                      const toneParam = def.params.find((p) => p.key === "tone");
+                      return (
+                        <>
+                          <div className="relative flex-1 flex flex-col items-center justify-center py-2">
+                            <div
+                              className="rounded-full transition-all duration-150"
+                              style={{
+                                width: `${46 + mix * 0.65}px`,
+                                height: `${46 + mix * 0.65}px`,
+                                background:
+                                  "radial-gradient(circle, rgba(168,85,247,0.45) 0%, rgba(168,85,247,0.12) 55%, transparent 75%)",
+                                border: "1px solid rgba(192,132,252,0.45)",
+                              }}
+                            />
+                            <div className="absolute inset-x-0 top-1/2 -translate-y-1/2 flex items-center justify-between px-1">
+                              <span className="font-mono text-[10px] text-white/75">{Math.round(mix)}%</span>
+                              <span className="rounded-full border border-white/25 bg-[#120d21] px-2.5 py-0.5 text-[10px] font-semibold text-white">
+                                Mix ↕
+                              </span>
+                              <span className="w-7" />
+                            </div>
+                            <input
+                              type="range"
+                              min={0}
+                              max={100}
+                              step={1}
+                              value={mix}
+                              aria-label="Reverb Mix"
+                              onChange={(e) => updateParam("mix", Number(e.target.value))}
+                              className="mt-2 w-full accent-[#a855f7]"
+                            />
+                          </div>
+                          <div className="grid grid-cols-2 gap-2 pt-1.5 border-t border-white/[0.08]">
+                            <div>
+                              <div className="flex justify-between text-[10px] text-white/60">
+                                <span>{sizeParam?.label ?? "Size"}</span>
+                                <span className="font-mono text-white">{size}s</span>
+                              </div>
+                              <input
+                                type="range"
+                                min={sizeParam?.min ?? 0.2}
+                                max={sizeParam?.max ?? 6}
+                                step={sizeParam?.step ?? 0.1}
+                                value={size}
+                                onChange={(e) => updateParam("size", Number(e.target.value))}
+                                className="w-full accent-[#a855f7]"
+                              />
+                            </div>
+                            <div>
+                              <div className="flex justify-between text-[10px] text-white/60">
+                                <span>{toneParam?.label ?? "Tone"}</span>
+                                <span className="font-mono text-white">{Math.round(tone / 100) / 10}k</span>
+                              </div>
+                              <input
+                                type="range"
+                                min={toneParam?.min ?? 800}
+                                max={toneParam?.max ?? 12000}
+                                step={toneParam?.step ?? 200}
+                                value={tone}
+                                onChange={(e) => updateParam("tone", Number(e.target.value))}
+                                className="w-full accent-[#a855f7]"
+                              />
+                            </div>
+                          </div>
+                        </>
+                      );
+                    })()}
+                  </div>
+                ) : isGate || isDeEsser ? (
+                  /* BANDLAB WAVEFORM GATE / SIBILANCE DE-ESSER CARD (fx1.png, fx2.png) */
+                  <div className="flex-1 flex flex-col justify-between pt-2">
+                    <div className="relative flex-1 flex flex-col items-center justify-center rounded-xl bg-black/30 border border-white/[0.06] px-3 py-2 my-1">
+                      <svg viewBox="0 0 180 44" className="w-full h-11 opacity-75">
+                        <path
+                          d={
+                            isGate
+                              ? "M0 22 Q 22 4, 45 22 T 90 22 T 135 22 T 180 22"
+                              : "M0 22 L 30 22 L 50 10 L 62 34 L 78 6 L 94 36 L 112 18 L 180 22"
+                          }
+                          fill="none"
+                          stroke="#a855f7"
+                          strokeWidth="1.6"
+                        />
+                        <line x1="0" y1="22" x2="180" y2="22" stroke="rgba(255,255,255,0.35)" strokeDasharray="3 3" />
+                      </svg>
+                      <span className="rounded-full border border-white/25 bg-[#120d21] px-2.5 py-0.5 text-[10px] font-semibold text-white -mt-6">
+                        {isGate ? `${mod.params.threshold ?? -44} dB` : `-${mod.params.reduction ?? 4.5} dB`}
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-2 gap-2 pt-1">
+                      {def.params.map((param) => {
+                        const val = mod.params[param.key] ?? param.defaultValue;
+                        return (
+                          <div key={param.key}>
+                            <div className="flex justify-between text-[10px] text-white/60">
+                              <span>{param.label}</span>
+                              <span className="font-mono text-white">
+                                {val}
+                                {param.unit}
+                              </span>
+                            </div>
+                            <input
+                              type="range"
+                              min={param.min}
+                              max={param.max}
+                              step={param.step}
+                              value={val}
+                              onChange={(e) => updateParam(param.key, Number(e.target.value))}
+                              className="w-full accent-[#a855f7]"
+                            />
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                ) : (
+                  /* BANDLAB ROTARY KNOB PEDAL CARD (FBK Comp, D-Delay, etc. — fx2.png) */
+                  <div className="flex-1 flex flex-wrap content-center justify-center gap-x-2 gap-y-2 pt-2">
+                    {def.params.map((param) => {
+                      const val = mod.params[param.key] ?? param.defaultValue;
+                      return (
+                        <Knob
+                          key={param.key}
+                          label={param.label}
+                          value={val}
+                          min={param.min}
+                          max={param.max}
+                          step={param.step}
+                          unit={param.unit}
+                          onChange={(num) => updateParam(param.key, num)}
+                        />
+                      );
+                    })}
+                  </div>
+                )}
               </div>
             );
           })

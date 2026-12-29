@@ -46,14 +46,14 @@ export default function SoundsPage() {
   };
 
   return (
-    <div className="bg-white text-[#222529]">
+    <div className="min-h-[calc(100vh-56px)] bg-[#08080a] text-white">
       {/* HEADER BAND */}
       <section className="bg-black text-white py-14">
         <div className="mx-auto max-w-[1312px] px-5 sm:px-8 lg:px-10">
           <div className="flex flex-col gap-6 lg:flex-row lg:items-end lg:justify-between">
             <div className="max-w-2xl space-y-3">
               <span className="text-xs font-semibold uppercase tracking-widest text-[#7c94ff]">
-                YartStudio Sounds · 100% Free Royalty-Free
+                YartLab Sounds · 100% Free Royalty-Free
               </span>
               <h1 className="text-[36px] leading-[44px] sm:text-[46px] sm:leading-[54px] font-medium tracking-[-0.025em]">
                 Packs, Loops &amp; One-Shots
@@ -65,7 +65,7 @@ export default function SoundsPage() {
 
             <Link
               href="/studio"
-              className="inline-flex h-11 shrink-0 items-center justify-center rounded-full bg-white px-6 text-sm font-medium text-[#010101] hover:bg-[#e3e9ed]"
+              className="inline-flex h-11 shrink-0 items-center justify-center rounded-full bg-[#121218] px-6 text-sm font-medium text-[#010101] hover:bg-[#e3e9ed]"
             >
               Open in Studio
             </Link>
@@ -103,15 +103,15 @@ export default function SoundsPage() {
 
       {/* FILTER + SAMPLE BROWSER */}
       <section className="mx-auto max-w-[1312px] px-5 py-10 sm:px-8 lg:px-10 space-y-5">
-        <div className="rounded-2xl border border-[#e2e7ec] bg-[#f8fafb] p-4 flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
+        <div className="rounded-2xl border border-white/[0.08] bg-[#f8fafb] p-4 flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
           <div className="relative flex-1 max-w-md">
-            <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[#5d646e]" />
+            <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-white/60" />
             <input
               type="text"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               placeholder="Search loops, packs, keys, instruments..."
-              className="w-full rounded-full border border-[#d5dce3] bg-white pl-10 pr-4 py-2 text-sm text-[#222529] focus:border-[#3b5bff] focus:outline-none"
+              className="w-full rounded-full border border-white/[0.12] bg-[#121218] pl-10 pr-4 py-2 text-sm text-white focus:border-[#a855f7] focus:outline-none"
             />
           </div>
 
@@ -124,7 +124,7 @@ export default function SoundsPage() {
                 className={`rounded-full px-3.5 py-1.5 text-xs font-medium cursor-pointer ${
                   genre === g
                     ? "bg-[#222529] text-white"
-                    : "bg-white border border-[#e2e7ec] text-[#5d646e] hover:text-[#222529]"
+                    : "bg-[#121218] border border-white/[0.08] text-white/60 hover:text-white"
                 }`}
               >
                 {g}
@@ -133,8 +133,8 @@ export default function SoundsPage() {
           </div>
 
           <div className="flex items-center gap-4">
-            <label className="flex items-center gap-2 text-xs text-[#5d646e]">
-              <span className="font-mono font-semibold text-[#222529]">≤ {maxBpm} BPM</span>
+            <label className="flex items-center gap-2 text-xs text-white/60">
+              <span className="font-mono font-semibold text-white">≤ {maxBpm} BPM</span>
               <input
                 type="range"
                 min={80}
@@ -150,7 +150,7 @@ export default function SoundsPage() {
               className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-medium cursor-pointer ${
                 favoritesOnly
                   ? "border-red-300 bg-red-50 text-red-600"
-                  : "border-[#d5dce3] bg-white text-[#5d646e]"
+                  : "border-white/[0.12] bg-[#121218] text-white/60"
               }`}
             >
               <Heart className={`h-3.5 w-3.5 ${favoritesOnly ? "fill-current" : ""}`} />
@@ -159,16 +159,16 @@ export default function SoundsPage() {
           </div>
         </div>
 
-        <div className="flex items-center justify-between text-xs text-[#5d646e] px-1">
+        <div className="flex items-center justify-between text-xs text-white/60 px-1">
           <span>
-            Showing <strong className="text-[#222529]">{filtered.length}</strong> of {allSamples.length} royalty-free loops
+            Showing <strong className="text-white">{filtered.length}</strong> of {allSamples.length} royalty-free loops
           </span>
           <span>100% Free · WAV &amp; Studio Ready</span>
         </div>
 
-        <div className="rounded-2xl border border-[#e2e7ec] bg-white divide-y divide-[#eef1f5] max-h-[640px] overflow-y-auto">
+        <div className="rounded-2xl border border-white/[0.08] bg-[#121218] divide-y divide-[#eef1f5] max-h-[640px] overflow-y-auto">
           {filtered.length === 0 ? (
-            <div className="p-12 text-center text-sm text-[#5d646e]">
+            <div className="p-12 text-center text-sm text-white/60">
               <Music2 className="mx-auto h-8 w-8 text-[#9ca3af] mb-2" />
               No loops match your filters.
             </div>
@@ -187,8 +187,8 @@ export default function SoundsPage() {
                       onClick={() => togglePlay(sample.id, sample.bpm, sample.seed)}
                       className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full cursor-pointer ${
                         isPlaying
-                          ? "bg-[#3b5bff] text-white"
-                          : "bg-[#f0f3f5] text-[#222529] hover:bg-[#222529] hover:text-white"
+                          ? "bg-[#7c3aed] text-white"
+                          : "bg-[#0e0e13] text-white hover:bg-[#222529] hover:text-white"
                       }`}
                       aria-label={isPlaying ? `Stop ${sample.title}` : `Play ${sample.title}`}
                     >
@@ -206,25 +206,25 @@ export default function SoundsPage() {
                     />
 
                     <div className="min-w-0">
-                      <div className="truncate text-sm font-semibold text-[#222529]">{sample.title}</div>
-                      <div className="text-xs text-[#5d646e]">
+                      <div className="truncate text-sm font-semibold text-white">{sample.title}</div>
+                      <div className="text-xs text-white/60">
                         {sample.pack} · {sample.instrument}
                       </div>
                     </div>
                   </div>
 
-                  <div className="flex items-center gap-4 text-xs font-mono text-[#5d646e]">
-                    <span className="rounded-full bg-[#f0f3f5] px-2.5 py-0.5 text-[#222529] font-sans font-medium">
+                  <div className="flex items-center gap-4 text-xs font-mono text-white/60">
+                    <span className="rounded-full bg-[#0e0e13] px-2.5 py-0.5 text-white font-sans font-medium">
                       {sample.genre}
                     </span>
                     <span>{sample.bpm} BPM</span>
-                    <span className="w-10 text-center text-[#3b5bff] font-semibold">{sample.musicalKey}</span>
+                    <span className="w-10 text-center text-[#a855f7] font-semibold">{sample.musicalKey}</span>
 
                     <button
                       type="button"
                       onClick={() => setFavorites((prev) => ({ ...prev, [sample.id]: !prev[sample.id] }))}
                       className={`p-1.5 rounded-full cursor-pointer ${
-                        isFav ? "text-red-500" : "text-[#9ca3af] hover:text-[#222529]"
+                        isFav ? "text-red-500" : "text-[#9ca3af] hover:text-white"
                       }`}
                       aria-label={`Favorite ${sample.title}`}
                     >
@@ -233,7 +233,7 @@ export default function SoundsPage() {
 
                     <Link
                       href={`/studio?fork=${encodeURIComponent(sample.title)}&bpm=${sample.bpm}`}
-                      className="hidden md:inline-flex items-center gap-1 rounded-full border border-[#d5dce3] px-3 py-1 text-[11px] font-sans font-semibold text-[#222529] hover:bg-[#222529] hover:text-white"
+                      className="hidden md:inline-flex items-center gap-1 rounded-full border border-white/[0.12] px-3 py-1 text-[11px] font-sans font-semibold text-white hover:bg-[#222529] hover:text-white"
                     >
                       <Sliders className="h-3 w-3" /> Studio
                     </Link>
