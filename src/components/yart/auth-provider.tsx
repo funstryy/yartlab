@@ -172,10 +172,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         const code = params.get("code");
         if (code && window.location.pathname !== "/auth/callback") {
           try {
-            await sb.auth.exchangeCodeForSession(code);
-            params.delete("code");
-            const cleanUrl = `${window.location.pathname}${params.toString() ? `?${params.toString()}` : ""}${window.location.hash}`;
-            window.history.replaceState({}, "", cleanUrl);
+            const { error: exErr } = await sb.auth.exchangeCodeForSession(code);
+            if (!exErr) {
+              window.location.replace("/auth/verified");
+              return;
+            }
           } catch {
             // ignore if already exchanged
           }
