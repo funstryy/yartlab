@@ -6,8 +6,11 @@ const ALLOWED_HOSTS = new Set([
   "m.bandlab.com",
   "bnd.lc",
   "static.bandlab.com",
+  "cdn.bandlab.com",
   "bandlabimages.azureedge.net",
   "bl-prod-images.azureedge.net",
+  "bl-prod-samples.azureedge.net",
+  "bandlab-samples.azureedge.net",
 ]);
 
 function isAllowedBandLabUrl(raw: string): URL | null {
@@ -15,13 +18,28 @@ function isAllowedBandLabUrl(raw: string): URL | null {
     const parsed = new URL(raw.trim());
     if (parsed.protocol !== "https:" && parsed.protocol !== "http:") return null;
     const host = parsed.hostname.toLowerCase();
-    if (ALLOWED_HOSTS.has(host) || host.endsWith(".bandlab.com") || host.endsWith(".azureedge.net")) {
+    if (
+      ALLOWED_HOSTS.has(host) ||
+      host.endsWith(".bandlab.com") ||
+      host.endsWith(".azureedge.net") ||
+      host.endsWith(".blob.core.windows.net")
+    ) {
       return parsed;
     }
     return null;
   } catch {
     return null;
   }
+}
+
+function decodeEntities(s: string): string {
+  return s
+    .replace(/&amp;/g, "&")
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;/g, "'")
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .trim();
 }
 
 function extractMeta(html: string, prop: string): string | undefined {
@@ -36,19 +54,128 @@ function extractMeta(html: string, prop: string): string | undefined {
   return undefined;
 }
 
-function decodeEntities(s: string): string {
-  return s
-    .replace(/&amp;/g, "&")
-    .replace(/&quot;/g, '"')
-    .replace(/&#39;/g, "'")
-    .replace(/&lt;/g, "<")
-    .replace(/&gt;/g, ">")
-    .trim();
+function extractAllUuids(str: string): string[] {
+  const matches = str.match(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi);
+  return matches ? Array.from(new Set(matches)) : [];
 }
 
-function extractUuid(str: string): string | undefined {
-  const m = str.match(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i);
-  return m?.[0];
+interface ExtractedBandLabTrack {
+  name: string;
+  kind: "audio" | "drums" | "synth" | "bass" | "guitar";
+  volume: number;
+  pan: number;
+  muted: boolean;
+  solo: boolean;
+  audioUrl?: string;
+  startBar: number;
+  lengthBars: number;
+  effects: Array<{ slug: string; params: Record<string, number>; bypass?: boolean }>;
+}
+
+interface BandLabSample {
+  id?: string;
+  audioUrl?: string;
+  file?: string;
+  url?: string;
+}
+
+interface BandLabRegion {
+  sampleId?: string;
+  startPosition?: number;
+  endPosition?: number;
+}
+
+interface BandLabTrackRaw {
+  name?: string;
+  type?: string;
+  volume?: number;
+  pan?: number;
+  isMuted?: boolean;
+  isSolo?: boolean;
+  regions?: BandLabRegion[];
+  effects?: Array<{ slug?: string; id?: string; bypass?: boolean; params?: Record<string, number> }>;
+  effectChain?: Array<{ slug?: string; id?: string; bypass?: boolean; params?: Record<string, number> }>;
+}
+
+interface BandLabRevisionPayload {
+  id?: string;
+  name?: string;
+  description?: string;
+  bpm?: number;
+  key?: string;
+  creator?: { username?: string; name?: string };
+  mixdown?: { file?: string; url?: string };
+  song?: { name?: string; description?: string; author?: { username?: string; name?: string } };
+  tracks?: BandLabTrackRaw[];
+  samples?: BandLabSample[];
+  revision?: BandLabRevisionPayload;
+  track?: { sample?: { audioUrl?: string; file?: string }; name?: string };
+}
+
+function mapBandLabTrackKind(rawType?: string, name?: string): ExtractedBandLabTrack["kind"] {
+  const t = `${rawType ?? ""} ${name ?? ""}`.toLowerCase();
+  if (/drum|beat|808|perc|kit/.test(t)) return "drums";
+  if (/bass|sub/.test(t)) return "bass";
+  if (/guitar|gtr/.test(t)) return "guitar";
+  if (/midi|synth|keys|piano|pad|lead|instrument/.test(t)) return "synth";
+  return "audio";
+}
+
+function parseRevisionTracks(
+  data: BandLabRevisionPayload,
+  bpm: number,
+): ExtractedBandLabTrack[] {
+  const rev = data.revision ?? data;
+  const rawTracks = Array.isArray(rev.tracks) ? rev.tracks : [];
+  if (rawTracks.length === 0) return [];
+
+  const sampleMap = new Map<string, string>();
+  if (Array.isArray(rev.samples)) {
+    for (const s of rev.samples) {
+      const url = s.audioUrl || s.file || s.url;
+      if (s.id && url) sampleMap.set(s.id, url);
+    }
+  }
+
+  const secondsPerBar = (4 * 60) / Math.max(60, bpm || 120);
+
+  return rawTracks.map((tr, idx) => {
+    const regions = Array.isArray(tr.regions) ? tr.regions : [];
+    const firstRegionWithSample = regions.find((r) => r.sampleId && sampleMap.has(r.sampleId));
+    const audioUrl = firstRegionWithSample?.sampleId
+      ? sampleMap.get(firstRegionWithSample.sampleId)
+      : undefined;
+
+    const startSec = firstRegionWithSample?.startPosition ?? regions[0]?.startPosition ?? 0;
+    const endSec = firstRegionWithSample?.endPosition ?? regions[0]?.endPosition ?? startSec + secondsPerBar * 8;
+    const startBar = Math.max(0, Math.round((startSec / secondsPerBar) * 4) / 4);
+    const lengthBars = Math.max(1, Math.round(((endSec - startSec) / secondsPerBar) * 4) / 4);
+
+    const rawFx = Array.isArray(tr.effects)
+      ? tr.effects
+      : Array.isArray(tr.effectChain)
+        ? tr.effectChain
+        : [];
+
+    return {
+      name: tr.name?.trim() || `Track ${idx + 1}`,
+      kind: mapBandLabTrackKind(tr.type, tr.name),
+      volume: typeof tr.volume === "number" ? Math.max(0, Math.min(1.2, tr.volume)) : 0.85,
+      pan: typeof tr.pan === "number" ? Math.max(-1, Math.min(1, tr.pan)) : 0,
+      muted: Boolean(tr.isMuted),
+      solo: Boolean(tr.isSolo),
+      audioUrl,
+      startBar,
+      lengthBars,
+      effects: rawFx
+        .filter((e) => e && (e.slug || e.id))
+        .map((e) => ({
+          slug: String(e.slug ?? e.id),
+          params: e.params ?? {},
+          bypass: Boolean(e.bypass),
+        })),
+    };
+  });
 }
 
 export async function GET(req: NextRequest) {
@@ -62,7 +189,9 @@ export async function GET(req: NextRequest) {
   }
   try {
     const upstream = await fetch(safeUrl.toString(), {
-      headers: { "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 Chrome/126.0 Safari/537.36" },
+      headers: {
+        "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 Chrome/126.0 Safari/537.36",
+      },
     });
     if (!upstream.ok) {
       return NextResponse.json({ error: `Upstream audio returned ${upstream.status}` }, { status: 502 });
@@ -104,7 +233,9 @@ export async function POST(req: NextRequest) {
     Accept: "application/json, text/html;q=0.9,*/*;q=0.8",
   };
 
-  const uuid = extractUuid(rawUrl);
+  const revIdParam = parsed.searchParams.get("revId") || parsed.searchParams.get("revisionId") || undefined;
+  const allUuids = extractAllUuids(rawUrl);
+  const primaryUuid = allUuids[0];
   const pathParts = parsed.pathname.split("/").filter(Boolean);
   const lastSegment = pathParts[pathParts.length - 1] ?? "";
 
@@ -116,10 +247,11 @@ export async function POST(req: NextRequest) {
   let audioUrl: string | undefined;
   let isPrivate = false;
   let extractedEffects: Array<{ slug: string; params: Record<string, number>; bypass?: boolean }> = [];
+  let extractedTracks: ExtractedBandLabTrack[] = [];
 
-  // 1. Try BandLab public JSON API first when a UUID or preset slug is present
-  if (mode === "preset" && (uuid || lastSegment)) {
-    const slugOrId = uuid || lastSegment;
+  // 1. Try BandLab public JSON APIs (prioritizing ?revId= when present!)
+  if (mode === "preset" && (primaryUuid || lastSegment)) {
+    const slugOrId = primaryUuid || lastSegment;
     try {
       const apiRes = await fetch(`https://www.bandlab.com/api/v1.3/presets/${encodeURIComponent(slugOrId)}`, {
         headers: { ...headers, Accept: "application/json" },
@@ -149,11 +281,20 @@ export async function POST(req: NextRequest) {
     } catch {
       // fall through to HTML metadata scraping
     }
-  } else if (mode === "project" && uuid) {
-    for (const endpoint of [
-      `https://www.bandlab.com/api/v1.3/revisions/${uuid}`,
-      `https://www.bandlab.com/api/v1.3/songs/${uuid}`,
-    ]) {
+  } else if (mode === "project") {
+    const endpoints: string[] = [];
+    if (revIdParam) {
+      endpoints.push(`https://www.bandlab.com/api/v1.3/revisions/${encodeURIComponent(revIdParam)}`);
+    }
+    for (const u of allUuids) {
+      if (u !== revIdParam) {
+        endpoints.push(`https://www.bandlab.com/api/v1.3/revisions/${encodeURIComponent(u)}`);
+        endpoints.push(`https://www.bandlab.com/api/v1.3/posts/${encodeURIComponent(u)}`);
+        endpoints.push(`https://www.bandlab.com/api/v1.3/songs/${encodeURIComponent(u)}`);
+      }
+    }
+
+    for (const endpoint of endpoints) {
       try {
         const apiRes = await fetch(endpoint, {
           headers: { ...headers, Accept: "application/json" },
@@ -161,32 +302,39 @@ export async function POST(req: NextRequest) {
         });
         if (apiRes.status === 401 || apiRes.status === 403) {
           isPrivate = true;
-        } else if (apiRes.ok) {
-          const data = (await apiRes.json()) as {
-            name?: string;
-            description?: string;
-            bpm?: number;
-            key?: string;
-            creator?: { username?: string; name?: string };
-            mixdown?: { file?: string };
-            song?: { name?: string; description?: string; author?: { username?: string } };
-          };
-          title = data.name || data.song?.name || title;
-          description = data.description || data.song?.description || description;
-          if (typeof data.bpm === "number" && data.bpm >= 40 && data.bpm <= 240) bpm = Math.round(data.bpm);
-          if (typeof data.key === "string" && data.key.length > 0) musicalKey = data.key;
-          if (data.creator?.username) author = `@${data.creator.username}`;
-          else if (data.song?.author?.username) author = `@${data.song.author.username}`;
-          if (data.mixdown?.file) audioUrl = data.mixdown.file;
-          if (title) break;
+          continue;
+        }
+        if (!apiRes.ok) continue;
+
+        const data = (await apiRes.json()) as BandLabRevisionPayload;
+        const rev = data.revision ?? data;
+        title = rev.song?.name || rev.name || data.name || data.track?.name || title;
+        description = rev.description || rev.song?.description || description;
+        if (typeof rev.bpm === "number" && rev.bpm >= 40 && rev.bpm <= 240) bpm = Math.round(rev.bpm);
+        if (typeof rev.key === "string" && rev.key.length > 0) musicalKey = rev.key;
+        if (rev.creator?.username) author = `@${rev.creator.username}`;
+        else if (rev.song?.author?.username) author = `@${rev.song.author.username}`;
+        else if (rev.creator?.name) author = rev.creator.name;
+
+        const mixFile = rev.mixdown?.file || rev.mixdown?.url || data.track?.sample?.audioUrl || data.track?.sample?.file;
+        if (mixFile && !audioUrl) audioUrl = mixFile;
+
+        const parsedTracks = parseRevisionTracks(data, bpm ?? 120);
+        if (parsedTracks.length > 0 && extractedTracks.length === 0) {
+          extractedTracks = parsedTracks;
+        }
+
+        if (extractedTracks.length > 0 || (title && audioUrl)) {
+          isPrivate = false;
+          break;
         }
       } catch {
-        // fall through to HTML scraping
+        // try next endpoint
       }
     }
   }
 
-  // 2. Fetch the BandLab web page HTML for OpenGraph / title / description / audio / embedded JSON
+  // 2. Fetch the BandLab web page HTML for OpenGraph / embedded audio / metadata
   try {
     const pageRes = await fetch(parsed.toString(), {
       headers,
@@ -194,7 +342,7 @@ export async function POST(req: NextRequest) {
       signal: AbortSignal.timeout(6500),
     });
     if (pageRes.status === 401 || pageRes.status === 403) {
-      isPrivate = true;
+      if (!audioUrl && extractedTracks.length === 0) isPrivate = true;
     } else if (pageRes.ok) {
       const html = await pageRes.text();
       const ogTitle = extractMeta(html, "og:title");
@@ -210,7 +358,16 @@ export async function POST(req: NextRequest) {
       if (!description && ogDesc) description = ogDesc;
       if (!audioUrl && ogAudio) audioUrl = ogAudio;
 
-      // Check for BPM / key in page text or embedded JSON
+      // Also scan embedded JSON in HTML for mixdown/audioUrl if og:audio wasn't present
+      if (!audioUrl) {
+        const embeddedAudio = html.match(
+          /"(?:file|audioUrl|mixdownUrl)"\s*:\s*"(https?:\/\/[^"]+\.(?:m4a|mp3|wav|ogg)[^"]*)"/i,
+        );
+        if (embeddedAudio?.[1]) {
+          audioUrl = embeddedAudio[1].replace(/\\u002F/g, "/");
+        }
+      }
+
       if (!bpm) {
         const bpmMatch = html.match(/"bpm"\s*:\s*(\d{2,3})/i) ?? description.match(/\b(\d{2,3})\s*bpm\b/i);
         if (bpmMatch) {
@@ -222,7 +379,12 @@ export async function POST(req: NextRequest) {
         const keyMatch = html.match(/"key"\s*:\s*"([A-G][#b]?\s*(?:maj|min|major|minor)?)"/i);
         if (keyMatch?.[1]) musicalKey = keyMatch[1];
       }
-      if (html.includes("Sign in to BandLab") && (!title || title.toLowerCase() === "bandlab")) {
+      if (
+        !audioUrl &&
+        extractedTracks.length === 0 &&
+        html.includes("Sign in to BandLab") &&
+        (!title || title.toLowerCase() === "bandlab")
+      ) {
         isPrivate = true;
       }
     }
@@ -253,6 +415,7 @@ export async function POST(req: NextRequest) {
     bpm: bpm ?? 120,
     musicalKey: musicalKey ?? "C Minor",
     audioUrl: audioUrl ?? null,
+    tracks: extractedTracks,
     isPrivate,
     effects: extractedEffects,
   });
