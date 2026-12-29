@@ -57,12 +57,12 @@ export default function PluginsHubPage() {
   }, [cat, query]);
 
   return (
-    <div className="bg-[#f4f6f8] min-h-screen text-[#222529] pb-24">
+    <div className="bg-black min-h-screen text-white pb-24">
       {/* HEADER */}
-      <section className="border-b border-[#e5e9ee] bg-[#0d0f14] text-white py-12">
+      <section className="border-b border-white/10 bg-[#0d0f14] text-white py-12">
         <div className="mx-auto max-w-[1280px] px-5 sm:px-8 flex flex-col gap-5 lg:flex-row lg:items-end lg:justify-between">
           <div className="space-y-2.5 max-w-2xl">
-            <span className="inline-flex items-center gap-1.5 rounded-full bg-[#3b5bff]/20 border border-[#3b5bff]/40 px-3 py-1 text-xs font-semibold text-[#9bb0ff]">
+            <span className="inline-flex items-center gap-1.5 rounded-full bg-[#7c3aed]/20 border border-[#7c3aed]/40 px-3 py-1 text-xs font-semibold text-[#9bb0ff]">
               <Cpu className="h-3.5 w-3.5" /> 100% Free Plugins, VSTs &amp; BandLab Preset Transfer
             </span>
             <h1 className="text-[32px] leading-[40px] sm:text-[42px] sm:leading-[50px] font-medium tracking-[-0.025em]">
@@ -74,7 +74,7 @@ export default function PluginsHubPage() {
           </div>
           <Link
             href="/studio"
-            className="inline-flex h-11 shrink-0 items-center justify-center gap-2 rounded-full bg-[#3b5bff] px-6 text-sm font-semibold text-white hover:bg-[#2947e6]"
+            className="inline-flex h-11 shrink-0 items-center justify-center gap-2 rounded-full bg-[#7c3aed] px-6 text-sm font-semibold text-white hover:bg-[#6d28d9]"
           >
             Open Studio DAW <ArrowRight className="h-4 w-4" />
           </Link>
@@ -114,11 +114,11 @@ export default function PluginsHubPage() {
         <section className="space-y-4">
           <div className="flex items-center justify-between">
             <div>
-              <h2 className="text-xl font-semibold text-[#222529] flex items-center gap-2">
-                <Sparkles className="h-5 w-5 text-[#3b5bff]" />
+              <h2 className="text-xl font-semibold text-white flex items-center gap-2">
+                <Sparkles className="h-5 w-5 text-[#7c3aed]" />
                 Studio FX Presets ({BUILTIN_FX_PRESETS.length} Built-In + {userPresets.length} Yours)
               </h2>
-              <p className="text-xs text-[#5d646e] mt-0.5">
+              <p className="text-xs text-white/60 mt-0.5">
                 Click any preset to launch YartStudio with that exact stompbox chain loaded and ready to record.
               </p>
             </div>
@@ -128,23 +128,23 @@ export default function PluginsHubPage() {
             {[...userPresets, ...BUILTIN_FX_PRESETS].map((preset) => (
               <div
                 key={preset.id}
-                className="rounded-2xl border border-[#e2e7ec] bg-white p-4 flex flex-col justify-between gap-3 hover:border-[#3b5bff]/50 transition"
+                className="rounded-2xl border border-white/10 bg-[#111116] p-4 flex flex-col justify-between gap-3 hover:border-[#7c3aed]/50 transition"
               >
                 <div className="space-y-1.5">
                   <div className="flex items-center justify-between gap-2">
-                    <span className="text-sm font-semibold text-[#222529]">{preset.name}</span>
-                    <span className="rounded-full bg-[#f0f3f5] px-2.5 py-0.5 text-[10px] font-semibold text-[#3b5bff]">
+                    <span className="text-sm font-semibold text-white">{preset.name}</span>
+                    <span className="rounded-full bg-[#1a1a22] px-2.5 py-0.5 text-[10px] font-semibold text-[#7c3aed]">
                       {preset.category}
                     </span>
                   </div>
-                  <p className="text-xs text-[#5d646e] leading-relaxed">{preset.description}</p>
+                  <p className="text-xs text-white/60 leading-relaxed">{preset.description}</p>
                 </div>
 
                 <div className="flex items-center justify-between pt-2 border-t border-[#eef1f5]">
-                  <span className="text-[11px] font-mono text-[#5d646e]">{preset.modules.length} FX pedals</span>
+                  <span className="text-[11px] font-mono text-white/60">{preset.modules.length} FX pedals</span>
                   <Link
                     href={`/studio?preset=${encodeURIComponent(preset.id)}`}
-                    className="inline-flex items-center gap-1 rounded-full bg-[#222529] px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-[#3b5bff]"
+                    className="inline-flex items-center gap-1 rounded-full bg-[#222529] px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-[#7c3aed]"
                   >
                     Load in Studio <ArrowRight className="h-3 w-3" />
                   </Link>
@@ -158,10 +158,10 @@ export default function PluginsHubPage() {
         <section className="space-y-4">
           <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
             <div>
-              <h2 className="text-xl font-semibold text-[#222529]">
+              <h2 className="text-xl font-semibold text-white">
                 Complete Built-In FX Plugin Suite ({BUILTIN_FX_PLUGINS.length} Effects)
               </h2>
-              <p className="text-xs text-[#5d646e]">
+              <p className="text-xs text-white/60">
                 Every Dynamics, EQ, Reverb, Delay, Distortion/Amp, Modulation, and Tone plugin included free forever.
               </p>
             </div>
@@ -172,7 +172,7 @@ export default function PluginsHubPage() {
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
                 placeholder="Search 1176, EQ3-M, Reverb, OTT..."
-                className="w-full h-9 rounded-full border border-[#e2e7ec] bg-white pl-9 pr-4 text-xs focus:border-[#3b5bff] focus:outline-none"
+                className="w-full h-9 rounded-full border border-white/10 bg-[#111116] pl-9 pr-4 text-xs focus:border-[#7c3aed] focus:outline-none"
               />
             </div>
           </div>
@@ -184,7 +184,7 @@ export default function PluginsHubPage() {
                 type="button"
                 onClick={() => setCat(c)}
                 className={`rounded-full px-3.5 py-1.5 text-xs font-semibold cursor-pointer ${
-                  cat === c ? "bg-[#222529] text-white" : "bg-white border border-[#e2e7ec] text-[#5d646e] hover:text-[#222529]"
+                  cat === c ? "bg-[#222529] text-white" : "bg-[#111116] border border-white/10 text-white/60 hover:text-white"
                 }`}
               >
                 {c}
@@ -196,17 +196,17 @@ export default function PluginsHubPage() {
             {filteredBuiltins.map((plugin) => (
               <div
                 key={plugin.id}
-                className="rounded-2xl border border-[#e2e7ec] bg-white p-4 flex flex-col justify-between gap-3"
+                className="rounded-2xl border border-white/10 bg-[#111116] p-4 flex flex-col justify-between gap-3"
                 style={{ borderTopWidth: 3, borderTopColor: plugin.accent }}
               >
                 <div>
                   <div className="flex items-center justify-between gap-2">
-                    <span className="text-sm font-semibold text-[#222529]">{plugin.name}</span>
-                    <span className="rounded bg-[#f0f3f5] px-1.5 py-0.5 text-[10px] font-medium text-[#5d646e]">
+                    <span className="text-sm font-semibold text-white">{plugin.name}</span>
+                    <span className="rounded bg-[#1a1a22] px-1.5 py-0.5 text-[10px] font-medium text-white/60">
                       {plugin.category}
                     </span>
                   </div>
-                  <p className="mt-1.5 text-xs text-[#5d646e] leading-snug">{plugin.description}</p>
+                  <p className="mt-1.5 text-xs text-white/60 leading-snug">{plugin.description}</p>
                 </div>
 
                 <div className="flex items-center justify-between pt-1">
@@ -223,7 +223,7 @@ export default function PluginsHubPage() {
                         },
                       ])
                     }
-                    className="inline-flex items-center gap-1 rounded-full bg-[#f0f3f5] px-3 py-1 text-[11px] font-semibold text-[#222529] hover:bg-[#3b5bff] hover:text-white cursor-pointer"
+                    className="inline-flex items-center gap-1 rounded-full bg-[#1a1a22] px-3 py-1 text-[11px] font-semibold text-white hover:bg-[#7c3aed] hover:text-white cursor-pointer"
                   >
                     <Play className="h-3 w-3 fill-current" /> Audition
                   </button>

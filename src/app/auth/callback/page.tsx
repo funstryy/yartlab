@@ -47,8 +47,8 @@ export default function AuthCallbackPage() {
   }, [router]);
 
   return (
-    <div className="min-h-[calc(100vh-80px)] bg-[#f4f6f8] flex items-center justify-center px-4 text-[#222529]">
-      <div className="w-full max-w-md rounded-2xl border border-[#e2e7ec] bg-white p-8 text-center space-y-4">
+    <div className="min-h-[calc(100vh-80px)] bg-black flex items-center justify-center px-4 text-white">
+      <div className="w-full max-w-md rounded-2xl border border-white/10 bg-[#111116] p-8 text-center space-y-4">
         {error ? (
           <>
             <h1 className="text-xl font-semibold">Sign-in could not be completed</h1>
@@ -62,9 +62,9 @@ export default function AuthCallbackPage() {
           </>
         ) : (
           <>
-            <div className="mx-auto h-8 w-8 rounded-full border-2 border-[#3b5bff] border-t-transparent animate-spin" />
+            <div className="mx-auto h-8 w-8 rounded-full border-2 border-[#7c3aed] border-t-transparent animate-spin" />
             <h1 className="text-lg font-semibold">Signing you into YartStudio…</h1>
-            <p className="text-xs text-[#5d646e]">Completing secure authentication.</p>
+            <p className="text-xs text-white/60">Completing secure authentication.</p>
           </>
         )}
       </div>

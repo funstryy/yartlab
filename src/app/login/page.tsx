@@ -47,16 +47,16 @@ export default function LoginPage() {
   };
 
   return (
-    <div className="min-h-[calc(100vh-80px)] bg-[#f4f6f8] flex items-center justify-center px-4 py-14 text-[#222529]">
-      <div className="w-full max-w-[420px] rounded-2xl border border-[#e2e7ec] bg-white p-8 shadow-sm space-y-6">
+    <div className="min-h-[calc(100vh-80px)] bg-black flex items-center justify-center px-4 py-14 text-white">
+      <div className="w-full max-w-[420px] rounded-2xl border border-white/10 bg-[#111116] p-8 shadow-sm space-y-6">
         <div className="text-center space-y-2">
           <div className="flex justify-center">
-            <BrandLogo />
+            <BrandLogo inverted />
           </div>
-          <h1 className="text-2xl font-semibold tracking-[-0.02em] text-[#222529] pt-2">
+          <h1 className="text-2xl font-semibold tracking-[-0.02em] text-white pt-2">
             Log in to YartStudio
           </h1>
-          <p className="text-sm text-[#5d646e]">
+          <p className="text-sm text-white/60">
             Pick up your tracks, collabs, and revisions — always free.
           </p>
         </div>
@@ -65,16 +65,16 @@ export default function LoginPage() {
           type="button"
           onClick={handleGoogle}
           disabled={submitting}
-          className="flex h-11 w-full items-center justify-center gap-2.5 rounded-full border border-[#d5dce3] bg-white px-4 text-sm font-medium text-[#222529] hover:bg-[#f4f6f8] disabled:opacity-50 cursor-pointer transition"
+          className="flex h-11 w-full items-center justify-center gap-2.5 rounded-full border border-white/15 bg-[#111116] px-4 text-sm font-medium text-white hover:bg-black disabled:opacity-50 cursor-pointer transition"
         >
           <GoogleIcon className="h-4 w-4" />
           Continue with Google
         </button>
 
         <div className="relative flex items-center">
-          <div className="flex-1 border-t border-[#e5e9ee]" />
+          <div className="flex-1 border-t border-white/10" />
           <span className="px-3 text-xs text-[#8d96a5]">or log in with email</span>
-          <div className="flex-1 border-t border-[#e5e9ee]" />
+          <div className="flex-1 border-t border-white/10" />
         </div>
 
         {error && (
@@ -86,7 +86,7 @@ export default function LoginPage() {
 
         <form onSubmit={handleSubmit} className="space-y-4">
           <div>
-            <label htmlFor="login-email" className="block text-xs font-semibold text-[#5d646e] mb-1.5">
+            <label htmlFor="login-email" className="block text-xs font-semibold text-white/60 mb-1.5">
               Email
             </label>
             <input
@@ -97,12 +97,12 @@ export default function LoginPage() {
               value={email}
               onChange={(e) => setEmail(e.target.value)}
               placeholder="you@example.com"
-              className="w-full rounded-xl border border-[#d5dce3] bg-white px-3.5 py-2.5 text-sm text-[#222529] focus:border-[#3b5bff] focus:outline-none"
+              className="w-full rounded-xl border border-white/15 bg-[#111116] px-3.5 py-2.5 text-sm text-white focus:border-[#7c3aed] focus:outline-none"
             />
           </div>
 
           <div>
-            <label htmlFor="login-password" className="block text-xs font-semibold text-[#5d646e] mb-1.5">
+            <label htmlFor="login-password" className="block text-xs font-semibold text-white/60 mb-1.5">
               Password
             </label>
             <div className="relative">
@@ -114,12 +114,12 @@ export default function LoginPage() {
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
                 placeholder="••••••••"
-                className="w-full rounded-xl border border-[#d5dce3] bg-white pl-3.5 pr-10 py-2.5 text-sm text-[#222529] focus:border-[#3b5bff] focus:outline-none"
+                className="w-full rounded-xl border border-white/15 bg-[#111116] pl-3.5 pr-10 py-2.5 text-sm text-white focus:border-[#7c3aed] focus:outline-none"
               />
               <button
                 type="button"
                 onClick={() => setShowPw((s) => !s)}
-                className="absolute right-3 top-1/2 -translate-y-1/2 text-[#8d96a5] hover:text-[#222529] cursor-pointer"
+                className="absolute right-3 top-1/2 -translate-y-1/2 text-[#8d96a5] hover:text-white cursor-pointer"
                 aria-label={showPw ? "Hide password" : "Show password"}
               >
                 {showPw ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
@@ -136,15 +136,15 @@ export default function LoginPage() {
           </button>
         </form>
 
-        <div className="text-center text-sm text-[#5d646e]">
+        <div className="text-center text-sm text-white/60">
           New to YartStudio?{" "}
-          <Link href="/signup" className="font-semibold text-[#3b5bff] hover:underline">
+          <Link href="/signup" className="font-semibold text-[#7c3aed] hover:underline">
             Sign up free
           </Link>
         </div>
 
         {authMode === "local" && (
-          <div className="rounded-xl bg-[#f4f6f8] px-3.5 py-2.5 text-[11px] leading-relaxed text-[#5d646e]">
+          <div className="rounded-xl bg-black px-3.5 py-2.5 text-[11px] leading-relaxed text-white/60">
             <strong>Local preview mode:</strong> Email accounts work right now in this browser. Add your Supabase env vars on Netlify to enable cloud accounts &amp; live Google Sign-In.
           </div>
         )}

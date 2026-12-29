@@ -1,52 +1,67 @@
 "use client";
 
-import React from "react";
-import { Play, Sparkles, ShieldCheck } from "lucide-react";
+import React, { useRef } from "react";
+import { Headphones, Play, Sparkles, Mic } from "lucide-react";
 import { yartAudio } from "@/lib/audio-engine";
 import { type AutoPitchSettings, type FxModuleInstance } from "@/lib/plugins-and-presets";
 
-const KEYS = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"];
 const CATEGORIES = ["Essentials", "Hip Hop", "Hyperpop", "Sci-Fi"] as const;
 type AutoPitchCategory = (typeof CATEGORIES)[number];
 
 interface AutoPitchEffectItem {
   name: string;
-  desc: string;
   category: AutoPitchCategory;
   mode: AutoPitchSettings["mode"];
   defaultStrength: number;
 }
 
 const AUTOPITCH_EFFECTS: AutoPitchEffectItem[] = [
-  // Essentials (6 free classics)
-  { name: "Classic", desc: "Natural studio pitch lock", category: "Essentials", mode: "Classic", defaultStrength: 65 },
-  { name: "Modern Rap", desc: "Tight trap vocal snap", category: "Essentials", mode: "Modern Rap", defaultStrength: 88 },
-  { name: "Big Harmony", desc: "Lush 3-voice chord stack", category: "Essentials", mode: "Big Harmony", defaultStrength: 75 },
-  { name: "Duet", desc: "Octave-up vocal double", category: "Essentials", mode: "Duet", defaultStrength: 70 },
-  { name: "Robot", desc: "Hard quantized vocoder edge", category: "Essentials", mode: "Robot", defaultStrength: 100 },
-  { name: "Simulacrum", desc: "Wide stereo formant shift", category: "Essentials", mode: "Duet", defaultStrength: 82 },
+  // Essentials (6)
+  { name: "Classic", category: "Essentials", mode: "Classic", defaultStrength: 65 },
+  { name: "Duet", category: "Essentials", mode: "Duet", defaultStrength: 70 },
+  { name: "Big Harmony", category: "Essentials", mode: "Big Harmony", defaultStrength: 75 },
+  { name: "Modern Rap", category: "Essentials", mode: "Modern Rap", defaultStrength: 88 },
+  { name: "Robot", category: "Essentials", mode: "Robot", defaultStrength: 100 },
+  { name: "Simulacrum", category: "Essentials", mode: "Duet", defaultStrength: 82 },
   // Hip Hop (6)
-  { name: "Trap Snap", desc: "Fast retune for 808 hooks", category: "Hip Hop", mode: "Modern Rap", defaultStrength: 94 },
-  { name: "Drill Lead", desc: "Dark crisp vocal edge", category: "Hip Hop", mode: "Modern Rap", defaultStrength: 85 },
-  { name: "Melodic Flow", desc: "Smooth sing-rap glide", category: "Hip Hop", mode: "Classic", defaultStrength: 78 },
-  { name: "Cloud Stack", desc: "Airy layered ad-libs", category: "Hip Hop", mode: "Big Harmony", defaultStrength: 72 },
-  { name: "Sub Doubler", desc: "Low-octave hook thicken", category: "Hip Hop", mode: "Duet", defaultStrength: 68 },
-  { name: "Atlanta Glass", desc: "Bright hard-tuned lead", category: "Hip Hop", mode: "Modern Rap", defaultStrength: 98 },
+  { name: "Trap Snap", category: "Hip Hop", mode: "Modern Rap", defaultStrength: 94 },
+  { name: "Drill Lead", category: "Hip Hop", mode: "Modern Rap", defaultStrength: 85 },
+  { name: "Melodic Flow", category: "Hip Hop", mode: "Classic", defaultStrength: 78 },
+  { name: "Cloud Stack", category: "Hip Hop", mode: "Big Harmony", defaultStrength: 72 },
+  { name: "Sub Doubler", category: "Hip Hop", mode: "Duet", defaultStrength: 68 },
+  { name: "Atlanta Glass", category: "Hip Hop", mode: "Modern Rap", defaultStrength: 98 },
   // Hyperpop (6)
-  { name: "Glitch Candy", desc: "Instant stepped pitch jump", category: "Hyperpop", mode: "Robot", defaultStrength: 100 },
-  { name: "Chipmunk Pop", desc: "High-energy bright formant", category: "Hyperpop", mode: "Duet", defaultStrength: 96 },
-  { name: "Neon Choir", desc: "Wide detuned pop stack", category: "Hyperpop", mode: "Big Harmony", defaultStrength: 90 },
-  { name: "Bit Vox", desc: "Crisp digital vocal snap", category: "Hyperpop", mode: "Robot", defaultStrength: 92 },
-  { name: "Starlight", desc: "Glossy hyper-tuned top", category: "Hyperpop", mode: "Classic", defaultStrength: 95 },
-  { name: "Pixel Hook", desc: "Ultra-tight synth vocal", category: "Hyperpop", mode: "Modern Rap", defaultStrength: 100 },
+  { name: "Glitch Candy", category: "Hyperpop", mode: "Robot", defaultStrength: 100 },
+  { name: "Chipmunk Pop", category: "Hyperpop", mode: "Duet", defaultStrength: 96 },
+  { name: "Neon Choir", category: "Hyperpop", mode: "Big Harmony", defaultStrength: 90 },
+  { name: "Bit Vox", category: "Hyperpop", mode: "Robot", defaultStrength: 92 },
+  { name: "Starlight", category: "Hyperpop", mode: "Classic", defaultStrength: 95 },
+  { name: "Pixel Hook", category: "Hyperpop", mode: "Modern Rap", defaultStrength: 100 },
   // Sci-Fi (6)
-  { name: "Android", desc: "Metallic stepped vocoder", category: "Sci-Fi", mode: "Robot", defaultStrength: 100 },
-  { name: "Cyber Twin", desc: "Phase-locked stereo clone", category: "Sci-Fi", mode: "Duet", defaultStrength: 88 },
-  { name: "Void Choir", desc: "Deep spectral harmony", category: "Sci-Fi", mode: "Big Harmony", defaultStrength: 84 },
-  { name: "Alien Lead", desc: "Unusual quantized glide", category: "Sci-Fi", mode: "Robot", defaultStrength: 95 },
-  { name: "Hologram", desc: "Ghostly shifted double", category: "Sci-Fi", mode: "Duet", defaultStrength: 76 },
-  { name: "Synth Mind", desc: "Pure robotic pitch grid", category: "Sci-Fi", mode: "Robot", defaultStrength: 100 },
+  { name: "Android", category: "Sci-Fi", mode: "Robot", defaultStrength: 100 },
+  { name: "Cyber Twin", category: "Sci-Fi", mode: "Duet", defaultStrength: 88 },
+  { name: "Void Choir", category: "Sci-Fi", mode: "Big Harmony", defaultStrength: 84 },
+  { name: "Alien Lead", category: "Sci-Fi", mode: "Robot", defaultStrength: 95 },
+  { name: "Hologram", category: "Sci-Fi", mode: "Duet", defaultStrength: 76 },
+  { name: "Synth Mind", category: "Sci-Fi", mode: "Robot", defaultStrength: 100 },
 ];
+
+const WHITE_KEYS = ["C", "D", "E", "F", "G", "A", "B"];
+const BLACK_KEYS: Array<{ note: string; label: string; col: number }> = [
+  { note: "C#", label: "C#/Db", col: 0 },
+  { note: "D#", label: "D#/Eb", col: 1 },
+  { note: "F#", label: "F#/Gb", col: 3 },
+  { note: "G#", label: "G#/Ab", col: 4 },
+  { note: "A#", label: "A#/Bb", col: 5 },
+];
+
+function strengthWord(v: number): string {
+  if (v <= 5) return "Off";
+  if (v < 35) return "Light";
+  if (v < 65) return "Medium";
+  if (v < 88) return "Heavy";
+  return "Heaviest";
+}
 
 interface AutoPitchPanelProps {
   settings: AutoPitchSettings;
@@ -65,155 +80,252 @@ export function AutoPitchPanel({
 }: AutoPitchPanelProps) {
   const [category, setCategory] = React.useState<AutoPitchCategory>("Essentials");
   const [selectedEffect, setSelectedEffect] = React.useState<string>(settings.mode);
-  const angle = -135 + (settings.strength / 100) * 270;
+  const [monitoring, setMonitoring] = React.useState(false);
+  const dialDrag = useRef<{ y: number; v: number } | null>(null);
+
   const visibleEffects = AUTOPITCH_EFFECTS.filter((fx) => fx.category === category);
+  const angle = -135 + (settings.strength / 100) * 270;
+  const ticks = Array.from({ length: 33 }, (_, i) => -135 + (i / 32) * 270);
 
   return (
-    <div className="flex h-full flex-col lg:flex-row items-center justify-between gap-5 px-2">
-      {/* LEFT: BANDLAB-STYLE AUTOPITCH STRENGTH DIAL */}
-      <div className="flex items-center gap-5">
-        <div className="relative flex flex-col items-center">
-          <div className="relative h-32 w-32 rounded-full border-4 border-[#322059] bg-gradient-to-b from-[#1a0d38] to-[#0c0717] flex items-center justify-center shadow-inner">
-            <svg viewBox="0 0 120 120" className="absolute inset-0 h-full w-full -rotate-90">
-              <circle cx="60" cy="60" r="52" fill="none" stroke="#28184d" strokeWidth="7" />
-              <circle
-                cx="60"
-                cy="60"
-                r="52"
-                fill="none"
-                stroke={settings.enabled ? "#a855f7" : "#4b3b6b"}
-                strokeWidth="7"
-                strokeLinecap="round"
-                strokeDasharray={`${(settings.strength / 100) * 245} 327`}
-              />
-            </svg>
-            <div
-              className="absolute h-10 w-1 bg-white rounded-full origin-bottom"
-              style={{ transform: `translateY(-18px) rotate(${angle}deg)` }}
-            />
-            <div className="text-center z-10">
-              <div className="font-mono text-2xl font-bold text-white">{settings.strength}%</div>
-              <div className="text-[10px] uppercase tracking-wider text-[#b6a6d9]">AutoPitch</div>
-            </div>
-          </div>
-
-          <input
-            type="range"
-            min={0}
-            max={100}
-            step={1}
-            value={settings.strength}
-            onChange={(e) => onChange({ ...settings, enabled: true, strength: Number(e.target.value) })}
-            className="mt-2 w-32 h-1 accent-[#a855f7]"
-            aria-label="AutoPitch strength"
-          />
+    <div className="flex h-full items-stretch justify-between gap-4 px-2 select-none">
+      {/* LEFT: BANDLAB INPUT COLUMN (s04.png) */}
+      <div className="hidden lg:flex w-[188px] shrink-0 flex-col justify-center gap-2.5 pr-2">
+        <div className="text-xs font-semibold text-white">Input</div>
+        <div className="rounded-lg border border-white/10 bg-[#140e24] px-3 py-1.5 text-xs text-white/60 flex items-center gap-2">
+          <Mic className="h-3.5 w-3.5 text-[#a855f7]" />
+          <span className="truncate">Default Mic</span>
         </div>
+        <div className="rounded-lg border border-white/10 bg-[#140e24] px-3 py-1.5 text-xs text-white/60">
+          Channel 1
+        </div>
+        <div className="flex items-center gap-2 pt-1">
+          <button
+            type="button"
+            onClick={() => setMonitoring((m) => !m)}
+            className={`inline-flex flex-1 items-center justify-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-semibold transition cursor-pointer ${
+              monitoring
+                ? "bg-[#7c3aed] text-white"
+                : "border border-white/15 bg-[#18102b] text-white/80 hover:text-white"
+            }`}
+          >
+            <Headphones className="h-3.5 w-3.5" />
+            Monitoring
+          </button>
+        </div>
+        <label className="inline-flex items-center gap-2 text-[11px] text-[#b6a6d9] cursor-pointer pt-0.5">
+          <input
+            type="checkbox"
+            checked={voiceCleaner}
+            onChange={(e) => onToggleVoiceCleaner(e.target.checked)}
+            className="accent-[#a855f7]"
+          />
+          Voice Cleaner
+        </label>
+      </div>
 
-        <div className="space-y-2.5">
-          <div className="flex items-center gap-2">
+      {/* CENTER: BANDLAB AUTOPITCH CARD (s04.png) */}
+      <div className="flex-1 rounded-2xl border border-[#2a1d47] bg-[#100a1f] px-5 py-3 flex flex-col justify-between min-w-0">
+        {/* Card Header: Toggle + Title + AutoDetect Key / Audition */}
+        <div className="flex items-center justify-between gap-2">
+          <button
+            type="button"
+            onClick={() => onChange({ ...settings, enabled: !settings.enabled })}
+            aria-label={settings.enabled ? "Disable AutoPitch" : "Enable AutoPitch"}
+            className={`relative h-5 w-9 rounded-full transition cursor-pointer ${
+              settings.enabled ? "bg-[#a855f7]" : "bg-[#2a2042]"
+            }`}
+          >
+            <span
+              className={`absolute top-0.5 h-4 w-4 rounded-full bg-white transition-all ${
+                settings.enabled ? "right-0.5" : "left-0.5"
+              }`}
+            />
+          </button>
+
+          <span className="text-sm font-semibold text-white tracking-tight">AutoPitch</span>
+
+          <div className="flex items-center gap-1.5">
             <button
               type="button"
-              onClick={() => onChange({ ...settings, enabled: !settings.enabled })}
-              className={`rounded-full px-3.5 py-1 text-xs font-semibold cursor-pointer ${
-                settings.enabled
-                  ? "bg-gradient-to-r from-[#7c3aed] to-[#a855f7] text-white shadow-[0_0_16px_rgba(168,85,247,0.35)]"
-                  : "border border-[#36245e] bg-[#170c2e] text-[#a493c9]"
-              }`}
+              onClick={() => onChange({ ...settings, enabled: true, key: "C", scale: "Minor" })}
+              className="rounded-lg border border-white/15 bg-[#1b1230] px-2.5 py-1 text-[11px] font-semibold text-white hover:border-[#a855f7] cursor-pointer"
             >
-              {settings.enabled ? "AutoPitch ON" : "AutoPitch OFF"}
+              AutoDetect Key
             </button>
             <button
               type="button"
               onClick={() => yartAudio.triggerAutoPitchDemo(settings, fxChain)}
-              className="inline-flex items-center gap-1.5 rounded-full bg-white px-3 py-1 text-xs font-semibold text-[#111214] hover:bg-[#e4e7ec] cursor-pointer"
+              className="inline-flex items-center gap-1 rounded-lg bg-white px-2.5 py-1 text-[11px] font-semibold text-black hover:bg-white/90 cursor-pointer"
             >
               <Play className="h-3 w-3 fill-current" /> Audition
             </button>
           </div>
-
-          <div className="flex items-center gap-2">
-            <select
-              value={settings.key}
-              onChange={(e) => onChange({ ...settings, key: e.target.value })}
-              aria-label="AutoPitch Key"
-              className="rounded-md border border-[#322059] bg-[#140b28] px-2.5 py-1.5 text-xs font-semibold text-white"
-            >
-              {KEYS.map((k) => (
-                <option key={k} value={k}>
-                  Key: {k}
-                </option>
-              ))}
-            </select>
-            <select
-              value={settings.scale}
-              onChange={(e) => onChange({ ...settings, scale: e.target.value as AutoPitchSettings["scale"] })}
-              aria-label="AutoPitch Scale"
-              className="rounded-md border border-[#322059] bg-[#140b28] px-2.5 py-1.5 text-xs font-semibold text-white"
-            >
-              <option value="Minor">Minor</option>
-              <option value="Major">Major</option>
-              <option value="Chromatic">Chromatic</option>
-            </select>
-          </div>
-
-          <label className="inline-flex items-center gap-2 rounded-lg border border-[#322059] bg-[#140b28] px-3 py-1.5 text-xs text-[#ddd2f4] cursor-pointer">
-            <input
-              type="checkbox"
-              checked={voiceCleaner}
-              onChange={(e) => onToggleVoiceCleaner(e.target.checked)}
-              className="accent-[#a855f7]"
-            />
-            <ShieldCheck className="h-3.5 w-3.5 text-emerald-400" />
-            Voice Cleaner (De-Noise &amp; Room Cut)
-          </label>
         </div>
-      </div>
 
-      {/* RIGHT: 24 BANDLAB-STYLE AUTOPITCH EFFECTS ACROSS 4 CATEGORIES */}
-      <div className="flex-1 max-w-2xl space-y-2.5">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-[#b6a6d9]">
-            <Sparkles className="h-3.5 w-3.5 text-[#a855f7]" /> 24 Pitch Effects
-          </div>
-          <div className="flex items-center gap-1 rounded-full border border-[#322059] bg-[#0e081c] p-0.5">
-            {CATEGORIES.map((cat) => (
-              <button
-                key={cat}
-                type="button"
-                onClick={() => setCategory(cat)}
-                className={`rounded-full px-2.5 py-0.5 text-[10px] font-semibold transition cursor-pointer ${
-                  category === cat
-                    ? "bg-gradient-to-r from-[#7c3aed] to-[#a855f7] text-white"
-                    : "text-[#9b89c4] hover:text-white"
-                }`}
+        {/* Card 3-Column Body */}
+        <div className="grid grid-cols-1 md:grid-cols-[1fr_auto_1fr] items-center gap-4 my-auto">
+          {/* Left: Category Dropdown + 3x2 Effect Tile Grid */}
+          <div className="space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[11px] font-medium text-[#9b89c4]">Category</span>
+              <select
+                value={category}
+                onChange={(e) => setCategory(e.target.value as AutoPitchCategory)}
+                aria-label="AutoPitch Category"
+                className="rounded-lg border border-[#322059] bg-[#170e2b] px-2.5 py-1 text-xs font-medium text-white focus:border-[#a855f7] focus:outline-none"
               >
-                {cat}
-              </button>
-            ))}
+                {CATEGORIES.map((c) => (
+                  <option key={c} value={c}>
+                    {c}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div className="grid grid-cols-3 gap-1.5">
+              {visibleEffects.map((m) => {
+                const active = selectedEffect === m.name;
+                return (
+                  <button
+                    key={m.name}
+                    type="button"
+                    onClick={() => {
+                      setSelectedEffect(m.name);
+                      onChange({ ...settings, enabled: true, mode: m.mode, strength: m.defaultStrength });
+                    }}
+                    className={`rounded-lg border px-2 py-2 text-center transition cursor-pointer ${
+                      active
+                        ? "border-[#a855f7] bg-[#2a1752] text-white"
+                        : "border-[#261942] bg-[#160e29] text-[#b5a7d6] hover:border-[#7c3aed] hover:text-white"
+                    }`}
+                  >
+                    <Sparkles className={`mx-auto h-3.5 w-3.5 mb-1 ${active ? "text-[#c084fc]" : "text-[#7a68a6]"}`} />
+                    <div className="truncate text-[10px] font-semibold">{m.name}</div>
+                  </button>
+                );
+              })}
+            </div>
           </div>
-        </div>
-        <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
-          {visibleEffects.map((m) => {
-            const active = selectedEffect === m.name;
-            return (
-              <button
-                key={m.name}
-                type="button"
-                onClick={() => {
-                  setSelectedEffect(m.name);
-                  onChange({ ...settings, enabled: true, mode: m.mode, strength: m.defaultStrength });
-                }}
-                className={`rounded-xl border p-2.5 text-left transition cursor-pointer ${
-                  active
-                    ? "border-[#a855f7] bg-gradient-to-br from-[#7c3aed]/30 to-[#a855f7]/15 text-white shadow-[0_0_14px_rgba(168,85,247,0.2)]"
-                    : "border-[#2a1c47] bg-gradient-to-b from-[#160d2b] to-[#0d0818] text-[#d5c9ee] hover:border-[#a855f7]/60"
-                }`}
+
+          {/* Center: Huge BandLab Tick-Ring Rotary Dial (draggable!) */}
+          <div className="flex flex-col items-center justify-center px-2">
+            <div
+              role="slider"
+              tabIndex={0}
+              aria-label="AutoPitch intensity"
+              aria-valuemin={0}
+              aria-valuemax={100}
+              aria-valuenow={settings.strength}
+              className="relative h-[132px] w-[132px] cursor-ns-resize touch-none outline-none"
+              onPointerDown={(e) => {
+                (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+                dialDrag.current = { y: e.clientY, v: settings.strength };
+              }}
+              onPointerMove={(e) => {
+                if (!dialDrag.current) return;
+                const next = Math.max(0, Math.min(100, Math.round(dialDrag.current.v + (dialDrag.current.y - e.clientY) * 0.8)));
+                onChange({ ...settings, enabled: true, strength: next });
+              }}
+              onPointerUp={() => (dialDrag.current = null)}
+              onWheel={(e) => {
+                const next = Math.max(0, Math.min(100, settings.strength + (e.deltaY < 0 ? 4 : -4)));
+                onChange({ ...settings, enabled: true, strength: next });
+              }}
+            >
+              <svg viewBox="0 0 140 140" className="h-full w-full">
+                {ticks.map((deg, idx) => {
+                  const rad = ((deg - 90) * Math.PI) / 180;
+                  const activeTick = settings.enabled && deg <= angle + 1;
+                  return (
+                    <line
+                      key={idx}
+                      x1={70 + 54 * Math.cos(rad)}
+                      y1={70 + 54 * Math.sin(rad)}
+                      x2={70 + 64 * Math.cos(rad)}
+                      y2={70 + 64 * Math.sin(rad)}
+                      stroke={activeTick ? "#a855f7" : "#2f234a"}
+                      strokeWidth="2.4"
+                      strokeLinecap="round"
+                    />
+                  );
+                })}
+                <circle cx="70" cy="70" r="46" fill="#171026" stroke="#2d204d" strokeWidth="2" />
+                <line
+                  x1={70 + 20 * Math.cos(((angle - 90) * Math.PI) / 180)}
+                  y1={70 + 20 * Math.sin(((angle - 90) * Math.PI) / 180)}
+                  x2={70 + 38 * Math.cos(((angle - 90) * Math.PI) / 180)}
+                  y2={70 + 38 * Math.sin(((angle - 90) * Math.PI) / 180)}
+                  stroke="#ffffff"
+                  strokeWidth="3"
+                  strokeLinecap="round"
+                />
+              </svg>
+            </div>
+            <div className="text-xs font-medium text-[#b6a6d9] -mt-1">
+              {strengthWord(settings.strength)} ({settings.strength}%)
+            </div>
+          </div>
+
+          {/* Right: Scale Dropdown + BandLab 2-Row Piano Key Selector */}
+          <div className="space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[11px] font-medium text-[#9b89c4]">Scale</span>
+              <select
+                value={settings.scale}
+                onChange={(e) => onChange({ ...settings, scale: e.target.value as AutoPitchSettings["scale"] })}
+                aria-label="AutoPitch Scale"
+                className="rounded-lg border border-[#322059] bg-[#170e2b] px-2.5 py-1 text-xs font-medium text-white focus:border-[#a855f7] focus:outline-none"
               >
-                <div className="text-xs font-semibold text-white">{m.name}</div>
-                <div className="mt-0.5 text-[10px] leading-snug text-[#9b89c4]">{m.desc}</div>
-              </button>
-            );
-          })}
+                <option value="Major">Major</option>
+                <option value="Minor">Minor</option>
+                <option value="Chromatic">Chromatic</option>
+              </select>
+            </div>
+
+            {/* Black keys row */}
+            <div className="grid grid-cols-7 gap-1 pl-3">
+              {Array.from({ length: 7 }, (_, col) => {
+                const bk = BLACK_KEYS.find((k) => k.col === col);
+                if (!bk) return <div key={col} />;
+                const active = settings.key === bk.note;
+                return (
+                  <button
+                    key={bk.note}
+                    type="button"
+                    onClick={() => onChange({ ...settings, enabled: true, key: bk.note })}
+                    className={`h-8 rounded border text-[9px] font-semibold leading-tight transition cursor-pointer ${
+                      active
+                        ? "border-[#a855f7] bg-[#7c3aed] text-white"
+                        : "border-[#2a1d47] bg-[#140d24] text-[#9b89c4] hover:border-[#7c3aed] hover:text-white"
+                    }`}
+                  >
+                    {bk.note}
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* White keys row */}
+            <div className="grid grid-cols-7 gap-1">
+              {WHITE_KEYS.map((note) => {
+                const active = settings.key === note;
+                return (
+                  <button
+                    key={note}
+                    type="button"
+                    onClick={() => onChange({ ...settings, enabled: true, key: note })}
+                    className={`h-8 rounded border text-xs font-semibold transition cursor-pointer ${
+                      active
+                        ? "border-[#a855f7] bg-[#7c3aed] text-white"
+                        : "border-[#2a1d47] bg-[#18102b] text-[#d6c9f7] hover:border-[#7c3aed] hover:text-white"
+                    }`}
+                  >
+                    {note}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
         </div>
       </div>
     </div>
