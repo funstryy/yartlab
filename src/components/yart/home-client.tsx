@@ -1,530 +1,346 @@
+/* eslint-disable @next/next/no-img-element */
 "use client";
 
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useMemo, useState } from "react";
 import Link from "next/link";
 import {
+  Flame,
+  Headphones,
+  Radio,
+  Zap,
+  Guitar,
+  Disc3,
+  Heart,
+  MessageCircle,
+  GitFork,
+  ChevronUp,
+  ChevronDown,
   Play,
   Square,
-  Zap,
-  Infinity as InfinityIcon,
-  Users,
-  Star,
-  ChevronRight,
-  Upload,
+  PenSquare,
+  Send,
+  Sliders,
 } from "lucide-react";
-import { BrandLogo } from "@/components/yart/brand-logo";
-import { GoogleIcon } from "@/components/yart/google-icon";
-import { MASTERING_PRESETS, yartAudio } from "@/lib/audio-engine";
-import { CREATOR_REVIEWS, SOUND_PACKS } from "@/lib/catalog-data";
-import { createStarterTracks } from "@/lib/projects-store";
-import {
-  MidiClipCanvas,
-  WaveformCanvas,
-  computeDrumClipPeaks,
-  computeGroovePeaks,
-} from "@/components/yart/real-waveform";
+import { BASE_EXPLORE_TRACKS } from "@/lib/catalog-data";
+import { usePlayer } from "@/components/yart/global-player";
+import { useAuth } from "@/components/yart/auth-provider";
+
+const GENRE_FILTERS = [
+  { id: "Hot Now", label: "Hot Now", icon: Flame },
+  { id: "Hip-Hop", label: "Hip Hop", icon: Headphones },
+  { id: "Electronic", label: "Dance & EDM", icon: Radio },
+  { id: "Trap", label: "Trap & Rap", icon: Zap },
+  { id: "Rock", label: "Rock", icon: Guitar },
+  { id: "Lo-Fi", label: "Lo-Fi", icon: Disc3 },
+];
+
+interface FeedComment {
+  id: string;
+  author: string;
+  text: string;
+  time: string;
+}
+
+const CARD_GRADIENTS = [
+  "from-[#3a1659] via-[#1c102e] to-[#0d0a14]",
+  "from-[#1b294d] via-[#111629] to-[#0b0d14]",
+  "from-[#3b1526] via-[#1e0f18] to-[#0d0a10]",
+  "from-[#14383a] via-[#0e1f22] to-[#0a0f12]",
+];
 
 export function HomeClient() {
-  const [masterPlaying, setMasterPlaying] = useState(false);
-  const [masterBypass, setMasterBypass] = useState(false);
-  const [masterPresetId, setMasterPresetId] = useState(MASTERING_PRESETS[0].id);
-  const [masterProgress, setMasterProgress] = useState(0);
+  const { currentTrack, isPlaying, toggleTrack } = usePlayer();
+  const { user } = useAuth();
+  const [activeGenre, setActiveGenre] = useState("Hot Now");
+  const [activeIndex, setActiveIndex] = useState(0);
+  const [likedIds, setLikedIds] = useState<Record<string, boolean>>({});
+  const [followedArtists, setFollowedArtists] = useState<Record<string, boolean>>({});
+  const [commentInput, setCommentInput] = useState("");
+  const [commentsByTrack, setCommentsByTrack] = useState<Record<string, FeedComment[]>>({});
 
-  const activePreset =
-    MASTERING_PRESETS.find((p) => p.id === masterPresetId) ?? MASTERING_PRESETS[0];
-
-  const previewTracks = useMemo(() => createStarterTracks(), []);
-  const previewDrumPeaks = useMemo(() => {
-    const drum = previewTracks[0];
-    return drum?.drumPattern ? computeDrumClipPeaks(drum.drumPattern, 4, 80) : new Float32Array(240);
-  }, [previewTracks]);
-
-  const masteringPeaks = useMemo(
-    () => computeGroovePeaks(11, 2, 260, !masterBypass, activePreset.makeupGain),
-    [masterBypass, activePreset.makeupGain],
-  );
-
-  useEffect(() => {
-    yartAudio.applyMasteringPreset(masterBypass ? null : activePreset);
-  }, [activePreset, masterBypass]);
-
-  useEffect(() => {
-    if (!masterPlaying) return;
-    const started = performance.now();
-    const totalMs = (60 / 122 / 4) * 64 * 1000;
-    let raf = 0;
-    const tick = (now: number) => {
-      const p = Math.min(1, (now - started) / totalMs);
-      setMasterProgress(p);
-      if (p < 1) raf = window.requestAnimationFrame(tick);
-    };
-    raf = window.requestAnimationFrame(tick);
-    return () => window.cancelAnimationFrame(raf);
-  }, [masterPlaying]);
-
-  useEffect(() => {
-    return () => {
-      yartAudio.stopPreview();
-      yartAudio.applyMasteringPreset(null);
-    };
-  }, []);
-
-  const toggleMasterSample = () => {
-    if (masterPlaying) {
-      yartAudio.stopPreview();
-      setMasterPlaying(false);
-      setMasterProgress(0);
-      return;
-    }
-    yartAudio.ensureContext();
-    yartAudio.applyMasteringPreset(masterBypass ? null : activePreset);
-    setMasterProgress(0);
-    setMasterPlaying(true);
-    yartAudio.startGroovePreview(
-      11,
-      122,
-      () => {
-        setMasterPlaying(false);
-        setMasterProgress(0);
-      },
-      4,
+  const filteredTracks = useMemo(() => {
+    if (activeGenre === "Hot Now") return BASE_EXPLORE_TRACKS;
+    const matched = BASE_EXPLORE_TRACKS.filter((t) =>
+      t.genre.toLowerCase().includes(activeGenre.toLowerCase().split(" ")[0]),
     );
+    return matched.length > 0 ? matched : BASE_EXPLORE_TRACKS;
+  }, [activeGenre]);
+
+  const safeIndex = activeIndex % filteredTracks.length;
+  const track = filteredTracks[safeIndex] ?? BASE_EXPLORE_TRACKS[0];
+  const isTrackPlaying = currentTrack?.id === track.id && isPlaying;
+  const isLiked = Boolean(likedIds[track.id]);
+  const isFollowed = Boolean(followedArtists[track.artist]);
+  const trackComments = commentsByTrack[track.id] ?? [
+    { id: "c1", author: "@koraanalog", text: "808s sit super clean in the mix", time: "2h ago" },
+    { id: "c2", author: "@milavance", text: "Let me hop on this beat", time: "1d ago" },
+  ];
+
+  const handlePrev = () => {
+    setActiveIndex((i) => (i - 1 + filteredTracks.length) % filteredTracks.length);
   };
 
+  const handleNext = () => {
+    setActiveIndex((i) => (i + 1) % filteredTracks.length);
+  };
+
+  const handlePostComment = (e: React.FormEvent) => {
+    e.preventDefault();
+    const text = commentInput.trim();
+    if (!text) return;
+    const author = user ? `@${user.handle}` : "@guest";
+    setCommentsByTrack((prev) => ({
+      ...prev,
+      [track.id]: [{ id: `cm-${trackComments.length + 1}`, author, text, time: "Just now" }, ...trackComments],
+    }));
+    setCommentInput("");
+  };
+
+  const gradient = CARD_GRADIENTS[safeIndex % CARD_GRADIENTS.length];
+
   return (
-    <div className="bg-white text-[#222529]">
-      {/* SECTION 0: PURE BLACK HERO -> DIAGONAL BEVEL INTO COOL GREY */}
-      <section className="relative bg-[#f0f3f5]">
-        <div
-          aria-hidden="true"
-          className="bevel-hero-bottom absolute inset-x-0 top-0 h-[690px] lg:h-[630px] bg-black"
-        />
+    <div className="min-h-[calc(100vh-60px)] bg-black text-white pb-24">
+      <div className="mx-auto max-w-[1320px] px-4 sm:px-6 py-6 grid grid-cols-1 lg:grid-cols-[220px_minmax(0,460px)_minmax(0,380px)] justify-center gap-6 items-start">
+        {/* LEFT SIDEBAR: GENRES + NEW POST (BANDLAB s15.png) */}
+        <aside className="space-y-1.5">
+          {GENRE_FILTERS.map((g) => {
+            const Icon = g.icon;
+            const active = activeGenre === g.id;
+            return (
+              <button
+                key={g.id}
+                type="button"
+                onClick={() => {
+                  setActiveGenre(g.id);
+                  setActiveIndex(0);
+                }}
+                className={`w-full flex items-center gap-3 rounded-xl px-3.5 py-2.5 text-sm font-medium transition cursor-pointer ${
+                  active ? "bg-[#1a1a22] text-white" : "text-white/65 hover:bg-white/5 hover:text-white"
+                }`}
+              >
+                <Icon className="h-4 w-4 shrink-0" />
+                {g.label}
+              </button>
+            );
+          })}
 
-        <div className="relative mx-auto max-w-[1312px] px-5 pt-[124px] pb-16 sm:px-8 lg:px-10 lg:pt-[144px] lg:pb-16">
-          <div className="grid grid-cols-1 items-center gap-12 lg:grid-cols-12">
-            <div className="lg:col-span-6 space-y-8 pb-4 lg:pb-12">
-              <h1 className="text-[44px] leading-[50px] sm:text-[56px] sm:leading-[64px] lg:text-[64px] lg:leading-[72px] font-medium tracking-[-0.025em] text-white text-balance">
-                The Future of Music. Here Today.
-              </h1>
-              <p className="max-w-[520px] text-[17px] leading-[28px] sm:text-[18px] sm:leading-[28px] font-normal tracking-[-0.01em] text-white/90">
-                Make music anytime, anywhere. Collaborate with bands, master your tracks, and share your sound — 100% free forever.
-              </p>
-              <div className="pt-1">
-                <Link
-                  href="/studio"
-                  className="inline-flex h-12 items-center justify-center rounded-full bg-white px-7 text-[16px] font-medium text-[#010101] transition hover:bg-[#e3e9ed]"
-                >
-                  Get Started
-                </Link>
-              </div>
-            </div>
-
-            <div className="lg:col-span-6 flex justify-center lg:justify-end">
-              <div className="relative w-full max-w-[540px] lg:translate-y-4">
-                <div className="hero-portrait-mask overflow-hidden bg-black">
-                  <img
-                    src="/images/hero-artist.jpg"
-                    alt="Independent music producer and vocalist wearing studio headphones"
-                    className="aspect-[4/3] w-full object-cover brightness-95 contrast-110"
-                  />
-                </div>
-                <div className="absolute bottom-6 right-6 rounded-full bg-black/85 px-3.5 py-1.5 text-xs font-medium text-white backdrop-blur-sm border border-white/15">
-                  @yart_originals
-                </div>
-              </div>
-            </div>
-          </div>
-        </div>
-
-        {/* COOL GREY FEATURE STRIP — cleanly below diagonal bevel & keeps next section below 900px fold */}
-        <div className="relative mx-auto max-w-[1312px] px-5 pt-14 pb-24 sm:px-8 lg:px-10 text-center">
-          <p className="text-xs font-medium tracking-[0.06em] text-[#5d646e]">
-            Everything included — 100% free forever
-          </p>
-          <div className="mt-6 flex flex-wrap items-center justify-center gap-x-12 gap-y-4 text-[17px] font-semibold tracking-tight text-[#4c535e]">
-            <span>Multitrack Studio</span>
-            <span>Live Collab Rooms</span>
-            <span>Revision History</span>
-            <span>4-Stem Splitter</span>
-            <span>Instant Mastering</span>
-            <span>Lossless WAV</span>
-          </div>
-        </div>
-      </section>
-
-      {/* SECTION 1: MUSIC CREATION FOR ALL (Silver Monitor Frame with Real BandLab-Style DAW Waveforms) */}
-      <section className="bg-white py-24 lg:py-[120px]">
-        <div className="mx-auto max-w-[1160px] px-5 sm:px-8 text-center">
-          <h2 className="mx-auto max-w-[560px] text-[34px] leading-[42px] sm:text-[40px] sm:leading-[48px] font-medium tracking-[-0.025em] text-[#222529]">
-            Music creation for all.
-          </h2>
-          <p className="mx-auto mt-4 max-w-[540px] text-[16px] leading-[28px] text-[#5d646e]">
-            Record, mix and collaborate on your music projects from start to finish with our browser Studio.
-          </p>
-
-          {/* Clean Silver Display Frame with authentic BandLab DAW chrome */}
-          <div className="mx-auto mt-14 max-w-[960px]">
+          <div className="pt-4 space-y-3">
             <Link
               href="/studio"
-              className="block rounded-[22px] border-[10px] border-[#eceff2] bg-[#111216] shadow-[0_24px_70px_rgba(0,0,0,0.16)] overflow-hidden text-left text-white ring-1 ring-[#d8dee6] hover:ring-[#3b5bff]/50 transition"
+              className="flex h-11 w-full items-center justify-center gap-2 rounded-full bg-white text-sm font-semibold text-black hover:bg-white/90 transition"
             >
-              {/* Row 1 */}
-              <div className="grid grid-cols-3 items-center h-9 border-b border-[#22252b] bg-[#141519] px-3 text-[11px]">
-                <BrandLogo inverted compact />
-                <span className="text-center font-medium text-white/90">Cobalt Session</span>
-                <div className="flex justify-end gap-1.5">
-                  <span className="rounded-full border border-[#343842] px-2.5 py-0.5 text-[10px] text-white/80">Save</span>
-                  <span className="rounded-full bg-white px-2.5 py-0.5 text-[10px] font-semibold text-[#111214]">Export</span>
-                </div>
-              </div>
-
-              {/* Row 2 Transport */}
-              <div className="flex items-center justify-between h-9 border-b border-[#22252b] bg-[#111216] px-3 text-[10px] text-[#9aa0ab]">
-                <span className="font-mono">120 bpm · 4/4 · C min</span>
-                <div className="flex items-center gap-2.5">
-                  <span className="text-white/70">◀◀</span>
-                  <span className="text-white">▶</span>
-                  <span className="h-2 w-2 rounded-full bg-[#e5484d]" />
-                  <span className="font-mono text-white">00:08.4</span>
-                </div>
-                <span className="rounded-full bg-[#3b5bff] px-2.5 py-0.5 font-sans font-semibold text-white">Invite (3)</span>
-              </div>
-
-              {/* Bar Ruler */}
-              <div className="grid grid-cols-[155px_1fr] sm:grid-cols-[200px_1fr] h-6 border-b border-[#22252b] bg-[#141519] text-[10px] font-mono text-[#7c828f]">
-                <div className="flex items-center border-r border-[#22252b] px-2.5 text-white/80">+ Add Track</div>
-                <div className="grid grid-cols-6 items-center">
-                  {[1, 2, 3, 4, 5, 6].map((b) => (
-                    <div key={b} className="border-r border-[#22252b] px-1.5">
-                      {b}
-                    </div>
-                  ))}
-                </div>
-              </div>
-
-              {/* Real PCM & Exact MIDI Track Clips with vertical playhead */}
-              <div className="relative divide-y divide-[#1c1e24] bg-[#0e0f12]">
-                <div
-                  aria-hidden="true"
-                  className="pointer-events-none absolute top-0 bottom-0 left-[44%] z-10 w-[1.5px] bg-white/90 shadow-[0_0_6px_rgba(255,255,255,0.65)]"
-                />
-                {previewTracks.map((track) => (
-                  <div key={track.id} className="grid grid-cols-[155px_1fr] sm:grid-cols-[200px_1fr] h-[68px]">
-                    <div className="flex items-center gap-2 border-r border-[#22252b] bg-[#141519] px-2.5 text-xs">
-                      <div className="flex flex-col gap-0.5 text-[9px] font-semibold text-[#8e95a3]">
-                        <span className="rounded-[2px] bg-[#242730] px-1">M</span>
-                        <span className="rounded-[2px] bg-[#242730] px-1">S</span>
-                      </div>
-                      <div className="min-w-0">
-                        <div className="truncate font-medium text-white text-[11px]">{track.name}</div>
-                        <div className="truncate text-[10px] text-[#6d7380]">{track.addedBy}</div>
-                      </div>
-                    </div>
-
-                    <div className="relative flex items-center px-1.5 py-1.5 overflow-hidden">
-                      <div
-                        style={{
-                          width: track.id === "trk-vox" ? "82%" : "100%",
-                          marginLeft: track.id === "trk-vox" ? "18%" : "0%",
-                          backgroundColor: `${track.color}20`,
-                          borderColor: `${track.color}bb`,
-                        }}
-                        className="h-full rounded-[4px] border overflow-hidden flex flex-col"
-                      >
-                        <div
-                          style={{ backgroundColor: `${track.color}cc` }}
-                          className="px-1.5 py-[1px] text-[9px] font-medium text-white truncate"
-                        >
-                          {track.clips[0]?.name}
-                        </div>
-                        <div className="flex-1 flex items-center px-0.5">
-                          {track.kind === "drums" ? (
-                            <WaveformCanvas peaks={previewDrumPeaks} color={track.color} height={38} />
-                          ) : (
-                            <MidiClipCanvas notes={track.midiNotes ?? []} lengthBars={4} color={track.color} height={38} />
-                          )}
-                        </div>
-                      </div>
-                    </div>
-                  </div>
-                ))}
-              </div>
+              <PenSquare className="h-4 w-4" />
+              New Post
             </Link>
 
-            <div className="mt-10 flex items-center justify-center">
-              <Link
-                href="/studio"
-                className="inline-flex h-12 items-center justify-center rounded-full bg-[#222529] px-8 text-[15px] font-medium text-white hover:bg-[#3a3f46]"
+            <Link
+              href="/studio"
+              className="block rounded-2xl border border-purple-500/30 bg-gradient-to-br from-[#231042] to-[#0e081a] p-4 hover:border-[#a855f7] transition"
+            >
+              <div className="flex items-center gap-2 text-xs font-bold text-white">
+                <Sliders className="h-4 w-4 text-[#a855f7]" />
+                YartLab Studio
+              </div>
+              <p className="mt-1 text-[11px] leading-relaxed text-white/60">
+                Record vocals, load FX presets, AutoPitch, and collaborate live for free.
+              </p>
+            </Link>
+          </div>
+        </aside>
+
+        {/* CENTER: BANDLAB VERTICAL DISCOVER PLAYER CARD + RAIL */}
+        <div className="flex items-center justify-center gap-3">
+          <div
+            className={`relative w-full max-w-[380px] h-[560px] rounded-2xl bg-gradient-to-b ${gradient} border border-white/10 flex flex-col justify-between p-5 overflow-hidden shadow-2xl`}
+          >
+            {/* Top genre pill */}
+            <div className="flex items-center justify-between">
+              <span className="rounded-full bg-black/40 px-3 py-1 text-[11px] font-medium text-white/80 backdrop-blur-sm">
+                {track.genre} · {track.bpm} BPM
+              </span>
+              <span className="text-[11px] text-white/50">
+                {safeIndex + 1} / {filteredTracks.length}
+              </span>
+            </div>
+
+            {/* Center Cover Art + Play Overlay */}
+            <div className="flex flex-col items-center justify-center my-auto">
+              <button
+                type="button"
+                onClick={() =>
+                  toggleTrack({
+                    id: track.id,
+                    title: track.title,
+                    artist: track.artist,
+                    bpm: track.bpm,
+                    seed: track.seed,
+                    cover: track.cover,
+                    genre: track.genre,
+                  })
+                }
+                className="group relative h-52 w-52 rounded-2xl overflow-hidden shadow-2xl border border-white/15 cursor-pointer"
+                aria-label={isTrackPlaying ? `Pause ${track.title}` : `Play ${track.title}`}
               >
-                Open Web Studio
+                <img
+                  src={track.cover}
+                  alt={track.title}
+                  className="h-full w-full object-cover group-hover:scale-105 transition duration-300"
+                />
+                <div className="absolute inset-0 bg-black/35 flex items-center justify-center group-hover:bg-black/20 transition">
+                  <span className="flex h-14 w-14 items-center justify-center rounded-full bg-white/95 text-black shadow-xl">
+                    {isTrackPlaying ? (
+                      <Square className="h-5 w-5 fill-current" />
+                    ) : (
+                      <Play className="h-6 w-6 fill-current ml-0.5" />
+                    )}
+                  </span>
+                </div>
+              </button>
+            </div>
+
+            {/* Bottom Track Meta Pill */}
+            <div className="rounded-xl bg-black/50 backdrop-blur-md border border-white/10 p-3 flex items-center gap-3">
+              <img src={track.cover} alt="" className="h-10 w-10 rounded-lg object-cover shrink-0" />
+              <div className="min-w-0 flex-1">
+                <div className="truncate text-sm font-bold text-white">{track.title}</div>
+                <div className="truncate text-xs text-white/60">
+                  {track.artist} · {track.genre}
+                </div>
+              </div>
+              <Link
+                href={`/studio?fork=${encodeURIComponent(track.title)}&bpm=${track.bpm}`}
+                className="rounded-full bg-[#7c3aed] px-3 py-1.5 text-[11px] font-semibold text-white hover:bg-[#6d28d9] shrink-0"
+              >
+                Fork
               </Link>
             </div>
           </div>
-        </div>
-      </section>
 
-      {/* SECTION 2: 3-COLUMN VALUE PILLARS */}
-      <section id="free-forever" className="bg-white py-20 border-t border-[#f0f3f5]">
-        <div className="mx-auto max-w-[1160px] px-5 sm:px-8">
-          <div className="grid grid-cols-1 gap-12 md:grid-cols-3 text-center">
-            <div className="space-y-3">
-              <div className="mx-auto flex h-12 w-12 items-center justify-center text-[#222529]">
-                <Zap className="h-9 w-9 stroke-[1.6]" />
-              </div>
-              <h3 className="text-xl font-semibold text-[#222529]">Fast</h3>
-              <p className="mx-auto max-w-xs text-[15px] leading-[26px] text-[#5d646e]">
-                Record vocals, program drums, play MIDI keys, and bounce lossless WAV stems right in your browser.
-              </p>
+          {/* RIGHT ACTION RAIL (Prev, Next, Like, Comment, Fork) */}
+          <div className="flex flex-col items-center gap-3 shrink-0">
+            <button
+              type="button"
+              onClick={handlePrev}
+              aria-label="Previous track"
+              className="flex h-10 w-10 items-center justify-center rounded-full bg-[#181820] border border-white/10 text-white/80 hover:bg-[#252530] hover:text-white cursor-pointer"
+            >
+              <ChevronUp className="h-5 w-5" />
+            </button>
+            <button
+              type="button"
+              onClick={handleNext}
+              aria-label="Next track"
+              className="flex h-10 w-10 items-center justify-center rounded-full bg-[#181820] border border-white/10 text-white/80 hover:bg-[#252530] hover:text-white cursor-pointer"
+            >
+              <ChevronDown className="h-5 w-5" />
+            </button>
+
+            <div className="h-2" />
+
+            <button
+              type="button"
+              onClick={() => setLikedIds((prev) => ({ ...prev, [track.id]: !prev[track.id] }))}
+              className="flex flex-col items-center gap-1 cursor-pointer group"
+            >
+              <span
+                className={`flex h-11 w-11 items-center justify-center rounded-full border transition ${
+                  isLiked
+                    ? "bg-[#7c3aed] border-[#a855f7] text-white"
+                    : "bg-[#181820] border-white/10 text-white/80 group-hover:bg-[#252530]"
+                }`}
+              >
+                <Heart className={`h-5 w-5 ${isLiked ? "fill-current" : ""}`} />
+              </span>
+              <span className="text-[11px] font-medium text-white/70">
+                {track.likes + (isLiked ? 1 : 0)}
+              </span>
+            </button>
+
+            <div className="flex flex-col items-center gap-1">
+              <span className="flex h-11 w-11 items-center justify-center rounded-full bg-[#181820] border border-white/10 text-white/80">
+                <MessageCircle className="h-5 w-5" />
+              </span>
+              <span className="text-[11px] font-medium text-white/70">{trackComments.length}</span>
             </div>
 
-            <div className="space-y-3">
-              <div className="mx-auto flex h-12 w-12 items-center justify-center text-[#222529]">
-                <InfinityIcon className="h-9 w-9 stroke-[1.6]" />
-              </div>
-              <h3 className="text-xl font-semibold text-[#222529]">Unlimited</h3>
-              <p className="mx-auto max-w-xs text-[15px] leading-[26px] text-[#5d646e]">
-                100% free forever. Unlimited projects, revisions, mastering, and stems with zero memberships.
-              </p>
-            </div>
-
-            <div className="space-y-3">
-              <div className="mx-auto flex h-12 w-12 items-center justify-center text-[#222529]">
-                <Users className="h-9 w-9 stroke-[1.6]" />
-              </div>
-              <h3 className="text-xl font-semibold text-[#222529]">Social</h3>
-              <p className="mx-auto max-w-xs text-[15px] leading-[26px] text-[#5d646e]">
-                Invite collaborators into your Studio, leave bar-pinned mix notes, and fork tracks from the feed.
-              </p>
-            </div>
+            <Link
+              href={`/studio?fork=${encodeURIComponent(track.title)}&bpm=${track.bpm}`}
+              title="Fork in Studio"
+              className="flex flex-col items-center gap-1 group"
+            >
+              <span className="flex h-11 w-11 items-center justify-center rounded-full bg-[#181820] border border-white/10 text-white/80 group-hover:bg-[#7c3aed] group-hover:text-white transition">
+                <GitFork className="h-5 w-5" />
+              </span>
+              <span className="text-[11px] font-medium text-white/70">Fork</span>
+            </Link>
           </div>
         </div>
-      </section>
 
-      {/* SECTION 3: TESTIMONIALS CAROUSEL (#f0f3f5 Bevel Band) */}
-      <section className="bevel-grey-band bg-[#f0f3f5] py-28">
-        <div className="mx-auto max-w-[1312px] px-5 sm:px-8 lg:px-10">
-          <h2 className="text-center text-[34px] leading-[42px] sm:text-[40px] sm:leading-[48px] font-medium tracking-[-0.025em] text-[#222529]">
-            What’s the word?
-          </h2>
+        {/* RIGHT COLUMN: ARTIST + COMMENTS PANEL (BANDLAB s15.png) */}
+        <section className="rounded-2xl border border-white/10 bg-[#121218] flex flex-col h-[560px] overflow-hidden">
+          <div className="flex items-center justify-between gap-3 border-b border-white/10 p-4">
+            <div className="flex items-center gap-3 min-w-0">
+              <img src={track.cover} alt={track.artist} className="h-10 w-10 rounded-full object-cover shrink-0" />
+              <div className="min-w-0">
+                <div className="truncate text-sm font-bold text-white">{track.artist}</div>
+                <div className="truncate text-xs text-white/50">@{track.handle}</div>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => setFollowedArtists((prev) => ({ ...prev, [track.artist]: !prev[track.artist] }))}
+              className={`rounded-full px-4 py-1.5 text-xs font-semibold transition cursor-pointer ${
+                isFollowed
+                  ? "border border-white/20 bg-transparent text-white"
+                  : "bg-[#24242f] text-white hover:bg-[#323242]"
+              }`}
+            >
+              {isFollowed ? "Following" : "Follow"}
+            </button>
+          </div>
 
-          <div className="mt-14 grid grid-cols-1 gap-8 sm:grid-cols-2 lg:grid-cols-4">
-            {CREATOR_REVIEWS.map((rev) => (
-              <div key={rev.author} className="flex flex-col justify-between gap-5">
-                <div className="space-y-4">
-                  <div className="flex items-center gap-1 text-[#ffaf13]">
-                    {Array.from({ length: 5 }, (_, i) => (
-                      <Star key={i} className="h-4 w-4 fill-current" />
-                    ))}
+          <div className="border-b border-white/10 px-4 py-3 text-xs text-white/80 space-y-1.5">
+            <p className="font-medium text-white">{track.title}</p>
+            <p className="text-white/55">
+              #{track.genre.toLowerCase().replace(/[^a-z0-9]/g, "")} #yartlab #{track.bpm}bpm #fyp
+            </p>
+          </div>
+
+          <div className="flex-1 overflow-y-auto p-4 space-y-4">
+            {trackComments.map((cm) => (
+              <div key={cm.id} className="flex items-start gap-2.5 text-xs">
+                <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-[#241645] text-[11px] font-bold text-[#d8b4fe] uppercase">
+                  {cm.author.replace("@", "").slice(0, 1)}
+                </span>
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-semibold text-white">{cm.author}</span>
+                    <span className="text-[10px] text-white/40">{cm.time}</span>
                   </div>
-                  <p className="text-[16px] leading-[26px] font-medium text-[#222529]">“{rev.quote}”</p>
-                </div>
-                <div className="text-xs text-[#5d646e]">
-                  <span className="font-semibold text-[#222529]">{rev.author}</span> · {rev.source}
+                  <p className="mt-0.5 text-white/80">{cm.text}</p>
                 </div>
               </div>
             ))}
           </div>
-        </div>
-      </section>
 
-      {/* SECTION 4: INTERACTIVE MASTERING WITH TRUE DYNAMICS WAVEFORM */}
-      <section className="bg-white py-24">
-        <div className="mx-auto max-w-[1312px] px-5 sm:px-8 lg:px-10">
-          <div className="grid grid-cols-1 items-center gap-12 lg:grid-cols-12">
-            <div className="lg:col-span-5 space-y-5">
-              <BrandLogo suffix="Mastering" />
-              <h2 className="text-[34px] leading-[42px] sm:text-[40px] sm:leading-[48px] font-medium tracking-[-0.025em] text-[#222529]">
-                Sound like a pro. Get instant results.
-              </h2>
-              <p className="text-[16px] leading-[28px] text-[#5d646e]">
-                Compare Original vs Mastered live and watch real loudness and dynamics respond across four studio presets.
-              </p>
-              <div className="pt-2">
-                <Link
-                  href="/mastering"
-                  className="inline-flex h-12 items-center justify-center rounded-full bg-[#222529] px-7 text-[15px] font-medium text-white hover:bg-[#3a3f46]"
-                >
-                  Get Started
-                </Link>
-              </div>
-            </div>
-
-            <div className="lg:col-span-7">
-              <div className="rounded-2xl bg-[#0e1014] p-6 text-white shadow-2xl border border-[#222630]">
-                <div className="flex flex-wrap items-center justify-between gap-3">
-                  <div className="flex items-center gap-3">
-                    <button
-                      type="button"
-                      onClick={toggleMasterSample}
-                      className="flex h-11 w-11 items-center justify-center rounded-full bg-white text-[#010101] hover:bg-[#e3e9ed] cursor-pointer"
-                      aria-label={masterPlaying ? "Stop sample" : "Play sample"}
-                    >
-                      {masterPlaying ? <Square className="h-4 w-4 fill-current" /> : <Play className="h-4 w-4 fill-current ml-0.5" />}
-                    </button>
-                    <div>
-                      <div className="text-sm font-semibold text-white">Sample Track</div>
-                      <div className="font-mono text-xs text-[#9ca3af]">
-                        {masterBypass ? "Original Mix (-15.2 LUFS)" : `${activePreset.name} · ${activePreset.targetLufs}`}
-                      </div>
-                    </div>
-                  </div>
-
-                  <Link
-                    href="/mastering"
-                    className="inline-flex items-center gap-1.5 rounded-full border border-white/15 bg-white/5 px-3.5 py-1.5 text-xs font-medium text-white hover:bg-white/10"
-                  >
-                    <Upload className="h-3.5 w-3.5" /> Import Your Track
-                  </Link>
-                </div>
-
-                <div className="mt-6 rounded-xl bg-[#15171e] px-3 py-2.5 border border-[#232630]">
-                  <WaveformCanvas
-                    peaks={masteringPeaks}
-                    color={masterBypass ? "#64748b" : "#3b5bff"}
-                    playedColor="#ffffff"
-                    progress={masterProgress}
-                    height={64}
-                  />
-                </div>
-
-                <div className="mt-5 flex items-center justify-between flex-wrap gap-3">
-                  <div className="inline-flex rounded-full bg-[#1a1d26] p-1 text-xs font-medium">
-                    <button
-                      type="button"
-                      onClick={() => setMasterBypass(true)}
-                      className={`rounded-full px-4 py-1.5 cursor-pointer ${
-                        masterBypass ? "bg-white text-[#111214]" : "text-[#9ca3af] hover:text-white"
-                      }`}
-                    >
-                      Original
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setMasterBypass(false)}
-                      className={`rounded-full px-4 py-1.5 cursor-pointer ${
-                        !masterBypass ? "bg-white text-[#111214]" : "text-[#9ca3af] hover:text-white"
-                      }`}
-                    >
-                      Mastered
-                    </button>
-                  </div>
-                  <span className="text-xs text-[#9ca3af]">Try it yourself</span>
-                </div>
-
-                <div className="mt-4 grid grid-cols-2 gap-2.5 sm:grid-cols-4">
-                  {MASTERING_PRESETS.map((preset) => {
-                    const selected = !masterBypass && masterPresetId === preset.id;
-                    return (
-                      <button
-                        key={preset.id}
-                        type="button"
-                        onClick={() => {
-                          setMasterBypass(false);
-                          setMasterPresetId(preset.id);
-                        }}
-                        className={`rounded-xl border px-3 py-3 text-left transition cursor-pointer ${
-                          selected
-                            ? "border-[#3b5bff] bg-[#3b5bff]/20 text-white"
-                            : "border-[#252a36] bg-[#161922] text-[#b4bcc8] hover:border-white/30"
-                        }`}
-                      >
-                        <div className="text-sm font-semibold">{preset.name}</div>
-                        <div className="mt-0.5 font-mono text-[10px] text-[#8d96a5]">{preset.targetLufs}</div>
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-            </div>
-          </div>
-        </div>
-      </section>
-
-      {/* SECTION 5: SOUNDS LIBRARY & 5-COLUMN TRENDING PACKS */}
-      <section className="bevel-black-top bg-black text-white pt-28 pb-24">
-        <div className="mx-auto max-w-[1312px] px-5 sm:px-8 lg:px-10">
-          <div className="mx-auto max-w-[600px] text-center space-y-5">
-            <div className="flex justify-center">
-              <BrandLogo inverted suffix="Sounds" />
-            </div>
-            <h2 className="text-[34px] leading-[42px] sm:text-[40px] sm:leading-[48px] font-medium tracking-[-0.025em] text-white">
-              Find the right sounds for your next hit.
-            </h2>
-            <p className="text-[16px] leading-[28px] text-white/75">
-              Explore royalty-free loops, breaks, and synth packs. Drop any loop straight into your YartStudio timeline.
-            </p>
-            <div className="pt-2">
-              <Link
-                href="/sounds"
-                className="inline-flex h-12 items-center justify-center rounded-full bg-white px-7 text-[15px] font-medium text-[#010101] hover:bg-[#e3e9ed]"
-              >
-                Explore Sounds
-              </Link>
-            </div>
-          </div>
-
-          <div className="mt-16">
-            <div className="flex items-center justify-between mb-6">
-              <h3 className="text-lg font-medium text-white">Trending Packs</h3>
-              <Link href="/sounds" className="inline-flex items-center gap-1 text-sm font-medium text-white/80 hover:text-white">
-                View More <ChevronRight className="h-4 w-4" />
-              </Link>
-            </div>
-
-            <div className="grid grid-cols-2 gap-5 sm:grid-cols-3 lg:grid-cols-5">
-              {SOUND_PACKS.map((pack) => (
-                <Link key={pack.id} href="/sounds" className="group space-y-2.5">
-                  <div className="aspect-square overflow-hidden rounded-lg bg-[#161920]">
-                    <img
-                      src={pack.cover}
-                      alt={pack.title}
-                      className="h-full w-full object-cover transition duration-300 group-hover:scale-105"
-                    />
-                  </div>
-                  <div>
-                    <div className="text-sm font-medium text-white group-hover:text-[#7c94ff] transition-colors line-clamp-1">
-                      {pack.title}
-                    </div>
-                    <div className="text-xs text-white/55">
-                      {pack.genre} · {pack.sampleCount} loops
-                    </div>
-                  </div>
-                </Link>
-              ))}
-            </div>
-          </div>
-        </div>
-      </section>
-
-      {/* SECTION 6: FULL-BLEED CREATOR COLLABORATION BANNER */}
-      <section className="relative bevel-banner-bottom overflow-hidden bg-black py-36">
-        <img
-          src="/images/movement-banner.jpg"
-          alt="Musicians collaborating in a recording studio"
-          className="absolute inset-0 h-full w-full object-cover object-[center_22%] opacity-55"
-        />
-        <div className="absolute inset-0 bg-gradient-to-t from-black/75 via-black/45 to-black/55" />
-        <div className="relative mx-auto max-w-[680px] px-5 text-center space-y-6">
-          <h2 className="text-[34px] leading-[42px] sm:text-[42px] sm:leading-[50px] font-medium tracking-[-0.025em] text-white">
-            Join a global community of creators and fans on YartStudio.
-          </h2>
-          <div className="pt-2 flex flex-wrap items-center justify-center gap-3">
-            <Link
-              href="/signup"
-              className="inline-flex h-12 items-center justify-center gap-2.5 rounded-full bg-white px-7 text-[15px] font-medium text-[#010101] hover:bg-[#e3e9ed]"
+          <form onSubmit={handlePostComment} className="border-t border-white/10 p-3 flex items-center gap-2">
+            <input
+              type="text"
+              value={commentInput}
+              onChange={(e) => setCommentInput(e.target.value)}
+              placeholder="Leave a comment..."
+              className="h-9 flex-1 rounded-full bg-[#1a1a22] border border-white/10 px-3.5 text-xs text-white placeholder:text-white/40 focus:border-[#a855f7] focus:outline-none"
+            />
+            <button
+              type="submit"
+              aria-label="Post comment"
+              className="flex h-9 w-9 items-center justify-center rounded-full bg-[#7c3aed] text-white hover:bg-[#6d28d9] cursor-pointer"
             >
-              <GoogleIcon className="h-4 w-4" />
-              Continue with Google
-            </Link>
-            <Link
-              href="/signup"
-              className="inline-flex h-12 items-center justify-center rounded-full border border-white/30 px-6 text-[15px] font-medium text-white hover:bg-white/10"
-            >
-              Sign up with Email
-            </Link>
-          </div>
-        </div>
-      </section>
+              <Send className="h-3.5 w-3.5" />
+            </button>
+          </form>
+        </section>
+      </div>
     </div>
   );
 }

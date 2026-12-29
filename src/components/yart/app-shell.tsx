@@ -5,11 +5,11 @@ import { usePathname } from "next/navigation";
 import { AuthProvider } from "@/components/yart/auth-provider";
 import { PlayerProvider, GlobalPlayerBar } from "@/components/yart/global-player";
 import { SiteHeader } from "@/components/yart/site-header";
-import { SiteFooter } from "@/components/yart/site-footer";
 
 export function AppShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const isFullBleedStudio = pathname === "/studio";
+  const isAuthPage = pathname === "/login" || pathname === "/signup" || pathname === "/auth/callback";
 
   return (
     <AuthProvider>
@@ -17,12 +17,11 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         {isFullBleedStudio ? (
           <main className="h-screen w-screen overflow-hidden bg-[#07050c] text-white">{children}</main>
         ) : (
-          <>
-            <SiteHeader />
+          <div className="min-h-screen bg-black text-white flex flex-col">
+            {!isAuthPage && <SiteHeader />}
             <main className="flex-1">{children}</main>
-            <SiteFooter />
             <GlobalPlayerBar />
-          </>
+          </div>
         )}
       </PlayerProvider>
     </AuthProvider>

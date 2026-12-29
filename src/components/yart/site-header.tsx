@@ -1,6 +1,7 @@
+/* eslint-disable @next/next/no-img-element */
 "use client";
 
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useMemo, useState } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import {
@@ -11,7 +12,6 @@ import {
   Disc3,
   AudioWaveform,
   Scissors,
-  Globe2,
   User,
   LogOut,
   Users,
@@ -19,9 +19,10 @@ import {
   Search,
   Plus,
   Home,
-  Compass,
+  Rss,
   Cpu,
   Sparkles,
+  Upload,
 } from "lucide-react";
 import { BrandLogo } from "@/components/yart/brand-logo";
 import { NotificationsBell } from "@/components/yart/notifications-bell";
@@ -29,40 +30,16 @@ import { useAuth } from "@/components/yart/auth-provider";
 import { BASE_EXPLORE_TRACKS } from "@/lib/catalog-data";
 import { BUILTIN_FX_PRESETS } from "@/lib/plugins-and-presets";
 
-const PRODUCT_LINKS = [
-  { href: "/studio", label: "Studio DAW", desc: "Multitrack DAW with 42+ FX, AutoPitch, Sampler & Tuner", icon: Sliders },
-  { href: "/plugins", label: "Plugins, VSTs & BandLab Transfer", desc: "Upload VST3/AU/FXP/JS or transfer BandLab presets", icon: Cpu },
-  { href: "/feed", label: "For You Feed", desc: "Discover, fork & comment on creator tracks", icon: Home },
-  { href: "/library", label: "My Library & Projects", desc: "Saved projects, revisions, tracks, albums & bands", icon: FolderOpen },
-  { href: "/collab", label: "Collab & Bands", desc: "Live collab rooms, invites & revision history", icon: Users },
-  { href: "/sounds", label: "Sounds", desc: "100% free royalty-free loops, packs & one-shots", icon: Disc3 },
-  { href: "/mastering", label: "Mastering", desc: "Instant studio-grade EQ & dynamics mastering", icon: AudioWaveform },
-  { href: "/splitter", label: "Splitter", desc: "Isolate Vocals, Drums, Bass & Other stems free", icon: Scissors },
-  { href: "/distribution", label: "Distribution", desc: "Release planner & 100% artist royalty splits", icon: Globe2 },
-];
-
 export function SiteHeader() {
   const pathname = usePathname();
   const router = useRouter();
   const { user, signOut } = useAuth();
-  const isHeroPage = pathname === "/";
-  const isAuthPage = pathname === "/login" || pathname === "/signup" || pathname === "/auth/callback";
-  const isAppBar = !isHeroPage && !isAuthPage;
 
-  const [scrolled, setScrolled] = useState(false);
-  const [productsOpen, setProductsOpen] = useState(false);
   const [createOpen, setCreateOpen] = useState(false);
   const [accountOpen, setAccountOpen] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
   const [searchFocused, setSearchFocused] = useState(false);
-
-  useEffect(() => {
-    const onScroll = () => setScrolled(window.scrollY > 36);
-    onScroll();
-    window.addEventListener("scroll", onScroll, { passive: true });
-    return () => window.removeEventListener("scroll", onScroll);
-  }, []);
 
   const searchResults = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -82,8 +59,6 @@ export function SiteHeader() {
     };
   }, [searchQuery]);
 
-  const darkHeader = isHeroPage && !scrolled && !mobileOpen;
-
   const handleLogout = async () => {
     setAccountOpen(false);
     setMobileOpen(false);
@@ -91,95 +66,36 @@ export function SiteHeader() {
     router.push("/");
   };
 
-  if (isAppBar) {
-    return (
-      <>
-        {/* BANDLAB EXACT IN-APP TOP NAVIGATION BAR */}
-        <header className="fixed top-0 left-0 right-0 z-50 border-b border-[#e5e9ee] bg-white text-[#222529]">
-          <div className="mx-auto flex h-[64px] max-w-[1360px] items-center justify-between gap-4 px-4 sm:px-6">
-            {/* Left: Logo + BandLab Search */}
-            <div className="flex items-center gap-4 flex-1 max-w-md">
-              <Link href="/feed" className="shrink-0" aria-label="YartStudio Feed">
-                <BrandLogo />
-              </Link>
+  const navTabs = [
+    { href: "/", label: "Home", icon: Home, match: pathname === "/" },
+    { href: "/feed", label: "Feed", icon: Rss, match: pathname === "/feed" || pathname === "/explore" },
+    { href: "/library", label: "Library", icon: FolderOpen, match: pathname === "/library" || pathname === "/projects" },
+    { href: "/studio", label: "Studio", icon: Sliders, match: pathname === "/studio" },
+    { href: "/plugins", label: "Plugins", icon: Cpu, match: pathname === "/plugins" },
+  ];
 
-              <div className="relative hidden md:block flex-1">
-                <Search className="h-4 w-4 text-[#8d96a5] absolute left-3 top-1/2 -translate-y-1/2" />
-                <input
-                  type="text"
-                  value={searchQuery}
-                  onFocus={() => setSearchFocused(true)}
-                  onBlur={() => window.setTimeout(() => setSearchFocused(false), 180)}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                  placeholder="Search tracks, creators, presets, sounds..."
-                  className="w-full h-9 rounded-full bg-[#f0f3f5] pl-9 pr-4 text-xs text-[#222529] placeholder:text-[#7c8594] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#7c3aed]/30"
-                />
+  return (
+    <>
+      {/* BANDLAB-EXACT PURE BLACK TOP NAVIGATION BAR */}
+      <header className="fixed top-0 left-0 right-0 z-50 border-b border-white/10 bg-black/95 backdrop-blur-md text-white">
+        <div className="mx-auto flex h-[60px] max-w-[1440px] items-center justify-between gap-4 px-4 sm:px-6">
+          {/* Left: YartLab Logo + Primary Nav Pills */}
+          <div className="flex items-center gap-4 min-w-0">
+            <Link href="/" className="shrink-0" aria-label="YartLab Home">
+              <BrandLogo inverted />
+            </Link>
 
-                {searchFocused && searchQuery.trim().length > 0 && (
-                  <div className="absolute left-0 right-0 top-full mt-2 rounded-2xl border border-[#e2e7ec] bg-white p-2 shadow-2xl space-y-2 z-50">
-                    {searchResults.tracks.length === 0 && searchResults.presets.length === 0 ? (
-                      <div className="p-3 text-xs text-[#5d646e]">No matching tracks or presets found.</div>
-                    ) : (
-                      <>
-                        {searchResults.tracks.length > 0 && (
-                          <div>
-                            <div className="px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wider text-[#8d96a5]">
-                              Tracks
-                            </div>
-                            {searchResults.tracks.map((t) => (
-                              <Link
-                                key={t.id}
-                                href={`/studio?fork=${encodeURIComponent(t.title)}&bpm=${t.bpm}`}
-                                className="flex items-center justify-between rounded-xl px-2.5 py-1.5 text-xs hover:bg-[#f0f3f5]"
-                              >
-                                <span className="font-medium text-[#222529] truncate">{t.title}</span>
-                                <span className="text-[11px] text-[#5d646e] shrink-0 ml-2">{t.artist}</span>
-                              </Link>
-                            ))}
-                          </div>
-                        )}
-                        {searchResults.presets.length > 0 && (
-                          <div>
-                            <div className="px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wider text-[#8d96a5]">
-                              FX Presets
-                            </div>
-                            {searchResults.presets.map((p) => (
-                              <Link
-                                key={p.id}
-                                href={`/studio?preset=${encodeURIComponent(p.id)}`}
-                                className="flex items-center justify-between rounded-xl px-2.5 py-1.5 text-xs hover:bg-[#f0f3f5]"
-                              >
-                                <span className="font-medium text-[#222529] truncate">{p.name}</span>
-                                <span className="text-[11px] text-[#7c3aed] shrink-0 ml-2">Try in Studio</span>
-                              </Link>
-                            ))}
-                          </div>
-                        )}
-                      </>
-                    )}
-                  </div>
-                )}
-              </div>
-            </div>
-
-            {/* Center/Right: BandLab Primary Tabs */}
-            <nav className="hidden lg:flex items-center gap-1" aria-label="App navigation">
-              {[
-                { href: "/feed", label: "Feed", icon: Home, match: pathname === "/feed" },
-                { href: "/library", label: "Library", icon: FolderOpen, match: pathname === "/library" || pathname === "/projects" },
-                { href: "/explore", label: "Explore", icon: Compass, match: pathname === "/explore" },
-                { href: "/plugins", label: "Plugins & VST", icon: Cpu, match: pathname === "/plugins" },
-                { href: "/sounds", label: "Sounds", icon: Disc3, match: pathname === "/sounds" },
-              ].map((tab) => {
+            <nav className="hidden lg:flex items-center gap-1" aria-label="Main navigation">
+              {navTabs.map((tab) => {
                 const Icon = tab.icon;
                 return (
                   <Link
                     key={tab.href}
                     href={tab.href}
-                    className={`inline-flex items-center gap-1.5 rounded-full px-3.5 py-2 text-xs font-semibold transition ${
+                    className={`inline-flex items-center gap-2 rounded-full px-4 py-1.5 text-xs font-semibold transition ${
                       tab.match
-                        ? "bg-[#222529] text-white"
-                        : "text-[#5d646e] hover:bg-[#f0f3f5] hover:text-[#222529]"
+                        ? "bg-white text-black"
+                        : "text-white/75 hover:bg-white/10 hover:text-white"
                     }`}
                   >
                     <Icon className="h-3.5 w-3.5" />
@@ -188,309 +104,235 @@ export function SiteHeader() {
                 );
               })}
             </nav>
+          </div>
 
-            {/* Far Right: + Create Pill (BandLab signature), Notifications, Account */}
-            <div className="flex items-center gap-2">
+          {/* Center: Dark Search Input */}
+          <div className="relative hidden md:block flex-1 max-w-sm">
+            <Search className="h-4 w-4 text-white/40 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <input
+              type="text"
+              value={searchQuery}
+              onFocus={() => setSearchFocused(true)}
+              onBlur={() => window.setTimeout(() => setSearchFocused(false), 180)}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="Search"
+              className="w-full h-9 rounded-full bg-[#16161b] border border-white/10 pl-9 pr-4 text-xs text-white placeholder:text-white/40 focus:border-[#a855f7] focus:outline-none"
+            />
+
+            {searchFocused && searchQuery.trim().length > 0 && (
+              <div className="absolute left-0 right-0 top-full mt-2 rounded-2xl border border-white/10 bg-[#121218] p-2 shadow-2xl space-y-2 z-50">
+                {searchResults.tracks.length === 0 && searchResults.presets.length === 0 ? (
+                  <div className="p-3 text-xs text-white/50">No matching tracks or presets found.</div>
+                ) : (
+                  <>
+                    {searchResults.tracks.length > 0 && (
+                      <div>
+                        <div className="px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wider text-white/40">
+                          Tracks
+                        </div>
+                        {searchResults.tracks.map((t) => (
+                          <Link
+                            key={t.id}
+                            href={`/studio?fork=${encodeURIComponent(t.title)}&bpm=${t.bpm}`}
+                            className="flex items-center justify-between rounded-xl px-2.5 py-1.5 text-xs hover:bg-white/10"
+                          >
+                            <span className="font-medium text-white truncate">{t.title}</span>
+                            <span className="text-[11px] text-white/50 shrink-0 ml-2">{t.artist}</span>
+                          </Link>
+                        ))}
+                      </div>
+                    )}
+                    {searchResults.presets.length > 0 && (
+                      <div>
+                        <div className="px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wider text-white/40">
+                          FX Presets
+                        </div>
+                        {searchResults.presets.map((p) => (
+                          <Link
+                            key={p.id}
+                            href={`/studio?preset=${encodeURIComponent(p.id)}`}
+                            className="flex items-center justify-between rounded-xl px-2.5 py-1.5 text-xs hover:bg-white/10"
+                          >
+                            <span className="font-medium text-white truncate">{p.name}</span>
+                            <span className="text-[11px] text-[#a855f7] shrink-0 ml-2">Open in Studio</span>
+                          </Link>
+                        ))}
+                      </div>
+                    )}
+                  </>
+                )}
+              </div>
+            )}
+          </div>
+
+          {/* Right: Notifications Bell + Account + + Create Pill */}
+          <div className="flex items-center gap-2.5 shrink-0">
+            <NotificationsBell variant="dark" />
+
+            {user ? (
               <div className="relative">
                 <button
                   type="button"
-                  onClick={() => setCreateOpen((o) => !o)}
-                  className="inline-flex h-9 items-center gap-1.5 rounded-full bg-[#7c3aed] px-4 text-xs font-semibold text-white hover:bg-[#6d28d9] cursor-pointer"
+                  onClick={() => setAccountOpen((o) => !o)}
+                  className="inline-flex h-9 items-center gap-2 rounded-full bg-[#16161b] border border-white/10 pl-1.5 pr-3 text-xs font-semibold text-white hover:bg-[#1f1f27] cursor-pointer"
                 >
-                  <Plus className="h-4 w-4" />
-                  Create
+                  {user.avatarUrl ? (
+                    <img src={user.avatarUrl} alt={user.displayName} className="h-6 w-6 rounded-full object-cover" />
+                  ) : (
+                    <span className="flex h-6 w-6 items-center justify-center rounded-full bg-[#7c3aed] text-[11px] font-bold text-white uppercase">
+                      {user.displayName.slice(0, 1)}
+                    </span>
+                  )}
+                  <span className="hidden sm:inline">@{user.handle}</span>
+                  <ChevronDown className="h-3.5 w-3.5 text-white/60" />
                 </button>
 
-                {createOpen && (
-                  <div className="absolute right-0 top-full mt-2 w-64 rounded-2xl border border-[#e2e7ec] bg-white p-1.5 shadow-2xl z-50">
-                    {[
-                      { href: "/studio", label: "New Project (Studio DAW)", desc: "42+ FX, AutoPitch, Sampler & MIDI", icon: Sliders },
-                      { href: "/studio?openImporter=bandlab", label: "Transfer BandLab Preset", desc: "Import BandLab chains or links", icon: Sparkles },
-                      { href: "/studio?openImporter=vst", label: "Upload VST / Plugin", desc: "VST3, AU, DLL, FXP, JS", icon: Cpu },
-                      { href: "/splitter", label: "Stem Splitter (4-Stem)", desc: "Isolate Vocals, Drums, Bass, Other", icon: Scissors },
-                      { href: "/mastering", label: "Instant Mastering", desc: "Free EQ & loudness chains", icon: AudioWaveform },
-                      { href: "/collab", label: "Start a Collab Band", desc: "Invite friends to a live room", icon: Users },
-                    ].map((item) => {
-                      const Icon = item.icon;
-                      return (
-                        <Link
-                          key={item.label}
-                          href={item.href}
-                          onClick={() => setCreateOpen(false)}
-                          className="flex items-start gap-2.5 rounded-xl p-2.5 hover:bg-[#f0f3f5]"
-                        >
-                          <Icon className="h-4 w-4 text-[#7c3aed] mt-0.5 shrink-0" />
-                          <div>
-                            <div className="text-xs font-semibold text-[#222529]">{item.label}</div>
-                            <div className="text-[11px] text-[#5d646e]">{item.desc}</div>
-                          </div>
-                        </Link>
-                      );
-                    })}
+                {accountOpen && (
+                  <div className="absolute right-0 top-full mt-2 w-56 rounded-2xl border border-white/10 bg-[#121218] p-1.5 text-white shadow-2xl z-50">
+                    <div className="px-3 py-2 border-b border-white/10">
+                      <div className="text-xs font-semibold truncate">{user.displayName}</div>
+                      <div className="text-[11px] text-white/50 truncate">{user.email}</div>
+                    </div>
+                    <Link
+                      href="/profile"
+                      onClick={() => setAccountOpen(false)}
+                      className="flex items-center gap-2 rounded-xl px-3 py-2 text-xs text-white/80 hover:bg-white/10 hover:text-white"
+                    >
+                      <User className="h-3.5 w-3.5" /> View Profile
+                    </Link>
+                    <Link
+                      href="/library"
+                      onClick={() => setAccountOpen(false)}
+                      className="flex items-center gap-2 rounded-xl px-3 py-2 text-xs text-white/80 hover:bg-white/10 hover:text-white"
+                    >
+                      <FolderOpen className="h-3.5 w-3.5" /> My Library
+                    </Link>
+                    <Link
+                      href="/studio"
+                      onClick={() => setAccountOpen(false)}
+                      className="flex items-center gap-2 rounded-xl px-3 py-2 text-xs text-white/80 hover:bg-white/10 hover:text-white"
+                    >
+                      <Sliders className="h-3.5 w-3.5" /> Open Studio
+                    </Link>
+                    <button
+                      type="button"
+                      onClick={handleLogout}
+                      className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-xs text-rose-400 hover:bg-rose-500/10 cursor-pointer"
+                    >
+                      <LogOut className="h-3.5 w-3.5" /> Sign Out
+                    </button>
                   </div>
                 )}
               </div>
-
-              <div className="hidden sm:block">
-                <NotificationsBell variant="light" />
-              </div>
-
-              {user ? (
-                <div className="relative">
-                  <button
-                    type="button"
-                    onClick={() => setAccountOpen((o) => !o)}
-                    className="inline-flex h-9 items-center gap-2 rounded-full bg-[#f0f3f5] pl-1.5 pr-3 text-xs font-semibold text-[#222529] hover:bg-[#e5e9ee] cursor-pointer"
-                  >
-                    {user.avatarUrl ? (
-                      <img src={user.avatarUrl} alt={user.displayName} className="h-6 w-6 rounded-full object-cover" />
-                    ) : (
-                      <span className="flex h-6 w-6 items-center justify-center rounded-full bg-[#7c3aed] text-[11px] font-bold text-white uppercase">
-                        {user.displayName.slice(0, 1)}
-                      </span>
-                    )}
-                    <span className="hidden sm:inline">@{user.handle}</span>
-                    <ChevronDown className="h-3.5 w-3.5 opacity-60" />
-                  </button>
-
-                  {accountOpen && (
-                    <div className="absolute right-0 top-full mt-2 w-52 rounded-2xl border border-[#e2e7ec] bg-white p-1.5 shadow-2xl z-50">
-                      <div className="px-3 py-2 border-b border-[#eef1f5]">
-                        <div className="text-xs font-semibold truncate">{user.displayName}</div>
-                        <div className="text-[11px] text-[#5d646e] truncate">{user.email}</div>
-                      </div>
-                      <Link href="/library" onClick={() => setAccountOpen(false)} className="flex items-center gap-2 rounded-xl px-3 py-2 text-xs font-medium hover:bg-[#f0f3f5]">
-                        <FolderOpen className="h-3.5 w-3.5" /> My Library
-                      </Link>
-                      <Link href="/plugins" onClick={() => setAccountOpen(false)} className="flex items-center gap-2 rounded-xl px-3 py-2 text-xs font-medium hover:bg-[#f0f3f5]">
-                        <Cpu className="h-3.5 w-3.5" /> My Plugins &amp; Presets
-                      </Link>
-                      <Link href="/profile" onClick={() => setAccountOpen(false)} className="flex items-center gap-2 rounded-xl px-3 py-2 text-xs font-medium hover:bg-[#f0f3f5]">
-                        <User className="h-3.5 w-3.5" /> Profile Settings
-                      </Link>
-                      <button
-                        type="button"
-                        onClick={handleLogout}
-                        className="w-full flex items-center gap-2 rounded-xl px-3 py-2 text-xs font-medium text-red-600 hover:bg-red-50 cursor-pointer"
-                      >
-                        <LogOut className="h-3.5 w-3.5" /> Log out
-                      </button>
-                    </div>
-                  )}
-                </div>
-              ) : (
-                <div className="hidden sm:flex items-center gap-2">
-                  <Link href="/login" className="px-3 py-1.5 text-xs font-semibold text-[#5d646e] hover:text-[#222529]">
-                    Log in
-                  </Link>
-                  <Link href="/signup" className="inline-flex h-9 items-center rounded-full bg-[#222529] px-4 text-xs font-semibold text-white hover:bg-[#3a3f46]">
-                    Sign up
-                  </Link>
-                </div>
-              )}
-
-              <button
-                type="button"
-                onClick={() => setMobileOpen((o) => !o)}
-                className="lg:hidden rounded-lg p-2 text-[#222529] hover:bg-[#f0f3f5]"
-                aria-label="Menu"
-              >
-                {mobileOpen ? <X className="h-5 w-5" /> : <Menu className="h-5 w-5" />}
-              </button>
-            </div>
-          </div>
-
-          {mobileOpen && (
-            <div className="lg:hidden border-t border-[#e5e9ee] bg-white px-4 py-4 space-y-1 shadow-xl">
-              {[
-                { href: "/feed", label: "For You Feed" },
-                { href: "/library", label: "My Library & Projects" },
-                { href: "/explore", label: "Explore" },
-                { href: "/plugins", label: "Plugins, VSTs & BandLab Transfer" },
-                { href: "/sounds", label: "Free Sounds" },
-                { href: "/collab", label: "Collab & Bands" },
-                { href: "/splitter", label: "Stem Splitter" },
-                { href: "/mastering", label: "Mastering" },
-              ].map((item) => (
-                <Link
-                  key={item.href}
-                  href={item.href}
-                  onClick={() => setMobileOpen(false)}
-                  className="block rounded-xl px-3 py-2 text-sm font-medium text-[#222529] hover:bg-[#f0f3f5]"
-                >
-                  {item.label}
-                </Link>
-              ))}
-            </div>
-          )}
-        </header>
-        <div className="h-[64px]" />
-      </>
-    );
-  }
-
-  return (
-    <>
-      <header
-        className={`fixed top-0 left-0 right-0 z-50 ${
-          darkHeader
-            ? "bg-black text-white"
-            : "bg-white text-[#222529] border-b border-[#e5e9ee]"
-        }`}
-      >
-        <div className="mx-auto flex h-[80px] max-w-[1312px] items-center justify-between px-5 sm:px-8 lg:px-10">
-          <Link href="/" className="shrink-0" aria-label="YartStudio Home">
-            <BrandLogo inverted={darkHeader} />
-          </Link>
-
-          {/* Desktop Right Nav — BandLab landing rhythm */}
-          <nav className="hidden lg:flex items-center gap-8" aria-label="Primary navigation">
-            <div
-              className="relative"
-              onMouseEnter={() => setProductsOpen(true)}
-              onMouseLeave={() => setProductsOpen(false)}
-            >
-              <button
-                type="button"
-                onClick={() => setProductsOpen((o) => !o)}
-                className={`inline-flex items-center gap-1.5 py-2 text-[15px] font-medium transition-colors cursor-pointer ${
-                  darkHeader ? "text-white hover:text-white/80" : "text-[#222529] hover:text-[#7c3aed]"
-                }`}
-                aria-expanded={productsOpen}
-              >
-                Products
-                <ChevronDown className={`h-4 w-4 transition-transform ${productsOpen ? "rotate-180" : ""}`} />
-              </button>
-
-              {productsOpen && (
-                <div className="absolute right-0 top-full pt-2 w-[380px]">
-                  <div className="rounded-2xl border border-[#e2e7ec] bg-white p-2 shadow-2xl text-[#222529] max-h-[75vh] overflow-y-auto">
-                    {PRODUCT_LINKS.map((item) => {
-                      const Icon = item.icon;
-                      return (
-                        <Link
-                          key={item.href}
-                          href={item.href}
-                          onClick={() => setProductsOpen(false)}
-                          className="flex items-start gap-3 rounded-xl p-2.5 hover:bg-[#f0f3f5] transition-colors"
-                        >
-                          <div className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-[#f0f3f5] text-[#222529]">
-                            <Icon className="h-4 w-4" />
-                          </div>
-                          <div>
-                            <div className="text-sm font-semibold text-[#222529]">{item.label}</div>
-                            <div className="text-xs text-[#5d646e] leading-snug mt-0.5">{item.desc}</div>
-                          </div>
-                        </Link>
-                      );
-                    })}
-                  </div>
-                </div>
-              )}
-            </div>
-
-            <Link
-              href="/feed"
-              className={`text-[15px] font-medium transition-colors ${
-                darkHeader ? "text-white hover:text-white/80" : "text-[#222529] hover:text-[#7c3aed]"
-              }`}
-            >
-              Feed
-            </Link>
-
-            <Link
-              href="/plugins"
-              className={`text-[15px] font-medium transition-colors ${
-                darkHeader ? "text-white hover:text-white/80" : "text-[#222529] hover:text-[#7c3aed]"
-              }`}
-            >
-              Plugins &amp; VST
-            </Link>
-
-            <Link
-              href="/library"
-              className={`text-[15px] font-medium transition-colors ${
-                darkHeader ? "text-white hover:text-white/80" : "text-[#222529] hover:text-[#7c3aed]"
-              }`}
-            >
-              Library
-            </Link>
-
-            {user ? (
-              <div className="flex items-center gap-3">
-                <Link
-                  href="/feed"
-                  className={`inline-flex items-center gap-2 rounded-full pl-1.5 pr-3 py-1 text-sm font-medium transition ${
-                    darkHeader ? "bg-white/15 text-white hover:bg-white/25" : "bg-[#f0f3f5] text-[#222529]"
-                  }`}
-                >
-                  <span className="flex h-6 w-6 items-center justify-center rounded-full bg-[#7c3aed] text-[11px] font-bold text-white uppercase">
-                    {user.displayName.slice(0, 1)}
-                  </span>
-                  <span>@{user.handle}</span>
-                </Link>
-                <Link
-                  href="/studio"
-                  className={`inline-flex h-10 items-center justify-center rounded-full px-5 text-[15px] font-medium transition-colors ${
-                    darkHeader ? "bg-white text-[#010101] hover:bg-[#e3e9ed]" : "bg-[#222529] text-white"
-                  }`}
-                >
-                  Open Studio
-                </Link>
-              </div>
             ) : (
-              <>
+              <div className="hidden sm:flex items-center gap-2">
                 <Link
                   href="/login"
-                  className={`text-[15px] font-medium transition-colors ${
-                    darkHeader ? "text-white hover:text-white/80" : "text-[#222529] hover:text-[#7c3aed]"
-                  }`}
+                  className="inline-flex h-9 items-center rounded-full border border-white/15 px-3.5 text-xs font-semibold text-white/90 hover:bg-white/10"
                 >
                   Log in
                 </Link>
-
                 <Link
                   href="/signup"
-                  className={`inline-flex h-10 items-center justify-center rounded-full px-5 text-[15px] font-medium transition-colors ${
-                    darkHeader ? "bg-white text-[#010101] hover:bg-[#e3e9ed]" : "bg-[#222529] text-white hover:bg-[#3a3f46]"
-                  }`}
+                  className="inline-flex h-9 items-center rounded-full bg-white px-4 text-xs font-semibold text-black hover:bg-white/90"
                 >
                   Sign up
                 </Link>
-              </>
+              </div>
             )}
-          </nav>
 
-          <button
-            type="button"
-            onClick={() => setMobileOpen((o) => !o)}
-            className={`lg:hidden rounded-lg p-2 ${
-              darkHeader ? "text-white hover:bg-white/10" : "text-[#222529] hover:bg-[#f0f3f5]"
-            }`}
-            aria-label={mobileOpen ? "Close menu" : "Open menu"}
-            aria-expanded={mobileOpen}
-          >
-            {mobileOpen ? <X className="h-6 w-6" /> : <Menu className="h-6 w-6" />}
-          </button>
+            <div className="relative">
+              <button
+                type="button"
+                onClick={() => setCreateOpen((o) => !o)}
+                className="inline-flex h-9 items-center gap-1.5 rounded-full bg-gradient-to-r from-[#7c3aed] to-[#a855f7] px-4 text-xs font-semibold text-white hover:brightness-110 cursor-pointer"
+              >
+                <Plus className="h-4 w-4" />
+                Create
+              </button>
+
+              {createOpen && (
+                <div className="absolute right-0 top-full mt-2 w-64 rounded-2xl border border-white/10 bg-[#121218] p-1.5 shadow-2xl z-50">
+                  {[
+                    { href: "/studio", label: "New Project", desc: "Open YartLab Studio DAW", icon: Sliders },
+                    { href: "/studio?openImporter=bandlab", label: "Transfer BandLab Preset", desc: "Import BandLab FX chains or links", icon: Sparkles },
+                    { href: "/studio?openImporter=vst", label: "Upload VST / Plugin", desc: "VST3, AU, DLL, FXP, JS", icon: Upload },
+                    { href: "/splitter", label: "Splitter", desc: "Isolate Vocals, Drums, Bass, Other", icon: Scissors },
+                    { href: "/mastering", label: "Mastering", desc: "Instant studio loudness & EQ", icon: AudioWaveform },
+                    { href: "/sounds", label: "Sounds", desc: "Free royalty-free loops & packs", icon: Disc3 },
+                    { href: "/collab", label: "Collaborations", desc: "Invite friends & bands", icon: Users },
+                  ].map((item) => {
+                    const Icon = item.icon;
+                    return (
+                      <Link
+                        key={item.label}
+                        href={item.href}
+                        onClick={() => setCreateOpen(false)}
+                        className="flex items-start gap-2.5 rounded-xl p-2.5 hover:bg-white/10"
+                      >
+                        <Icon className="h-4 w-4 text-[#a855f7] mt-0.5 shrink-0" />
+                        <div>
+                          <div className="text-xs font-semibold text-white">{item.label}</div>
+                          <div className="text-[11px] text-white/50">{item.desc}</div>
+                        </div>
+                      </Link>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+
+            <button
+              type="button"
+              onClick={() => setMobileOpen((o) => !o)}
+              className="lg:hidden p-2 rounded-full text-white hover:bg-white/10 cursor-pointer"
+              aria-label="Toggle menu"
+            >
+              {mobileOpen ? <X className="h-5 w-5" /> : <Menu className="h-5 w-5" />}
+            </button>
+          </div>
         </div>
 
         {mobileOpen && (
-          <div className="lg:hidden border-t border-[#e5e9ee] bg-white px-5 py-5 text-[#222529] shadow-xl space-y-1">
-            {PRODUCT_LINKS.map((item) => (
-              <Link
-                key={item.href}
-                href={item.href}
-                onClick={() => setMobileOpen(false)}
-                className="block rounded-xl px-3 py-2.5 text-[15px] font-medium hover:bg-[#f0f3f5]"
-              >
-                {item.label}
-              </Link>
-            ))}
+          <div className="lg:hidden border-t border-white/10 bg-[#0b0b0f] px-4 py-3 space-y-1">
+            {navTabs.map((tab) => {
+              const Icon = tab.icon;
+              return (
+                <Link
+                  key={tab.href}
+                  href={tab.href}
+                  onClick={() => setMobileOpen(false)}
+                  className={`flex items-center gap-2.5 rounded-xl px-3 py-2 text-sm font-medium ${
+                    tab.match ? "bg-white text-black" : "text-white/80 hover:bg-white/10"
+                  }`}
+                >
+                  <Icon className="h-4 w-4" />
+                  {tab.label}
+                </Link>
+              );
+            })}
+            {!user && (
+              <div className="flex gap-2 pt-2">
+                <Link
+                  href="/login"
+                  onClick={() => setMobileOpen(false)}
+                  className="flex-1 rounded-full border border-white/15 py-2 text-center text-xs font-semibold text-white"
+                >
+                  Log in
+                </Link>
+                <Link
+                  href="/signup"
+                  onClick={() => setMobileOpen(false)}
+                  className="flex-1 rounded-full bg-white py-2 text-center text-xs font-semibold text-black"
+                >
+                  Sign up
+                </Link>
+              </div>
+            )}
           </div>
         )}
       </header>
-
-      {!isHeroPage && <div className="h-[80px]" />}
+      <div className="h-[60px]" aria-hidden="true" />
     </>
   );
 }
