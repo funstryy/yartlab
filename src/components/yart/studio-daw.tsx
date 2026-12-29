@@ -837,11 +837,14 @@ export function StudioDaw() {
     };
   }, [selectedTrackId, editorTab, getTrackVoice]);
 
+  const resyncAudioOnNextTickRef = useRef(false);
+
   // Step audio scheduler
   useEffect(() => {
     if (!isPlaying) return;
     yartAudio.ensureContext();
     const stepMs = (60 / bpm / 4) * 1000;
+    let justStartedPlayback = true;
 
     const tick = () => {
       const maxSteps = (loopEnabledRef.current ? loopBarsRef.current : TOTAL_BARS) * 16;
@@ -849,8 +852,10 @@ export function StudioDaw() {
       lastStepTimestampRef.current = performance.now();
       setPlayheadStep(step);
 
-      const currentBar = Math.floor(step / 16);
+      const exactBar = step / 16;
+      const currentBar = Math.floor(exactBar);
       const stepInBar = step % 16;
+      const shouldStartMidClip = justStartedPlayback || resyncAudioOnNextTickRef.current;
 
       if (metronomeRef.current && stepInBar % 4 === 0) {
         yartAudio.triggerMetronome(stepInBar === 0);
@@ -859,6 +864,7 @@ export function StudioDaw() {
       const list = tracksRef.current;
       const anySolo = list.some((t) => t.solo);
       const gainScale = list.length > 10 ? 6 / list.length : 1;
+      const secPerBar = (60 / bpm) * 4;
 
       for (let i = 0; i < list.length; i++) {
         const track = list[i];
@@ -867,7 +873,7 @@ export function StudioDaw() {
         const audible = anySolo ? track.solo : !track.muted;
         if (!audible) continue;
         const activeClip = track.clips.find(
-          (c) => currentBar >= c.startBar && currentBar < c.startBar + c.lengthBars,
+          (c) => exactBar >= c.startBar - 0.001 && exactBar < c.startBar + c.lengthBars - 0.001,
         );
         if (!activeClip) continue;
 
@@ -899,8 +905,25 @@ export function StudioDaw() {
         } else if (track.kind === "audio") {
           const decoded = audioBuffersRef.current[track.id];
           const clipStartStep = Math.round(activeClip.startBar * 16);
-          if (decoded && step === clipStartStep) {
-            yartAudio.playAudioBufferClip(decoded, effVol, track.pan, track.fxChain, 0, (60 / bpm) * 4 * activeClip.lengthBars);
+          const clipEndStep = Math.max(
+            clipStartStep + 1,
+            Math.round((activeClip.startBar + activeClip.lengthBars) * 16),
+          );
+          if (
+            decoded &&
+            (step === clipStartStep || (shouldStartMidClip && step >= clipStartStep && step < clipEndStep))
+          ) {
+            const offsetSec = Math.max(0, ((step - clipStartStep) / 16) * secPerBar);
+            const remainingSec = Math.max(0.05, ((clipEndStep - step) / 16) * secPerBar);
+            yartAudio.playAudioBufferClip(
+              decoded,
+              effVol,
+              track.pan,
+              track.fxChain,
+              offsetSec,
+              remainingSec,
+              track.autoPitch,
+            );
           } else if (!decoded && stepInBar % 4 === 0) {
             yartAudio.triggerInstrumentNote(
               60 + ((stepInBar + i * 2) % 7),
@@ -915,12 +938,17 @@ export function StudioDaw() {
         }
       }
 
+      justStartedPlayback = false;
+      resyncAudioOnNextTickRef.current = false;
       stepRef.current = (step + 1) % maxSteps;
     };
 
     tick();
     const timer = window.setInterval(tick, stepMs);
-    return () => window.clearInterval(timer);
+    return () => {
+      window.clearInterval(timer);
+      yartAudio.stopAllAudioClips();
+    };
   }, [isPlaying, bpm, getTrackVoice]);
 
   // Smooth 60fps playhead interpolation (yields to exact wall-clock recording sync while recording)
@@ -948,6 +976,7 @@ export function StudioDaw() {
       if (localRecTimerRef.current) window.clearInterval(localRecTimerRef.current);
       if (remoteSimTimerRef.current) window.clearInterval(remoteSimTimerRef.current);
       localRecStreamRef.current?.getTracks().forEach((t) => t.stop());
+      yartAudio.stopAllAudioClips();
     };
   }, []);
 
@@ -955,6 +984,7 @@ export function StudioDaw() {
     if (isRecording) {
       stopActiveLocalRecording();
     }
+    yartAudio.stopAllAudioClips();
     setIsPlaying(false);
     stepRef.current = 0;
     setPlayheadStep(0);
@@ -971,6 +1001,8 @@ export function StudioDaw() {
       snapToGrid && !forceFree
         ? Math.round(rawStep)
         : Math.max(0, Math.min(TOTAL_BARS * 16, rawStep));
+    yartAudio.stopAllAudioClips();
+    resyncAudioOnNextTickRef.current = true;
     stepRef.current = Math.floor(exactStep);
     setPlayheadStep(Math.floor(exactStep));
     setSmoothStep(exactStep);
@@ -1871,11 +1903,15 @@ export function StudioDaw() {
   const handlePlayPause = () => {
     if (isRecording) {
       stopActiveLocalRecording();
+      yartAudio.stopAllAudioClips();
       setIsPlaying(false);
       return;
     }
     yartAudio.ensureContext();
-    setIsPlaying((p) => !p);
+    setIsPlaying((p) => {
+      if (p) yartAudio.stopAllAudioClips();
+      return !p;
+    });
   };
 
   useEffect(() => {
@@ -3292,8 +3328,32 @@ export function StudioDaw() {
                 settings={selectedTrack.autoPitch ?? DEFAULT_AUTOPITCH}
                 voiceCleaner={Boolean(selectedTrack.voiceCleaner)}
                 fxChain={selectedTrack.fxChain}
-                onChange={(nextAp) => updateTrack(selectedTrack.id, (t) => ({ ...t, autoPitch: nextAp }))}
+                onChange={(nextAp) => {
+                  updateTrack(selectedTrack.id, (t) => ({ ...t, autoPitch: nextAp }));
+                  if (isPlaying && selectedTrack.kind === "audio") {
+                    yartAudio.stopAllAudioClips();
+                    resyncAudioOnNextTickRef.current = true;
+                  }
+                }}
                 onToggleVoiceCleaner={(val) => updateTrack(selectedTrack.id, (t) => ({ ...t, voiceCleaner: val }))}
+                onAudition={() => {
+                  const decoded = audioBuffersRef.current[selectedTrack.id];
+                  const activeSettings = selectedTrack.autoPitch ?? DEFAULT_AUTOPITCH;
+                  if (decoded) {
+                    yartAudio.stopAllAudioClips();
+                    yartAudio.playAudioBufferClip(
+                      decoded,
+                      selectedTrack.volume,
+                      selectedTrack.pan,
+                      selectedTrack.fxChain,
+                      0,
+                      Math.min(4.5, decoded.duration),
+                      { ...activeSettings, enabled: true },
+                    );
+                  } else {
+                    yartAudio.triggerAutoPitchDemo(activeSettings, selectedTrack.fxChain);
+                  }
+                }}
               />
             )}
 

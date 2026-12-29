@@ -710,129 +710,133 @@ class YartAudioEngine {
       const def = getPluginById(mod.pluginId);
       if (!def) continue;
 
-      if (def.dspKind === "eq3" || def.dspKind === "graphicEq") {
-        const low = ctx.createBiquadFilter();
-        low.type = "lowshelf";
-        low.frequency.value = 140;
-        low.gain.value = mod.params.low ?? mod.params.b100 ?? 0;
+      try {
+        if (def.dspKind === "eq3" || def.dspKind === "graphicEq") {
+          const low = ctx.createBiquadFilter();
+          low.type = "lowshelf";
+          low.frequency.value = 140;
+          low.gain.value = Math.max(-24, Math.min(24, Number(mod.params.low ?? mod.params.b100 ?? 0) || 0));
 
-        const mid = ctx.createBiquadFilter();
-        mid.type = "peaking";
-        mid.frequency.value = 1400;
-        mid.Q.value = 1.0;
-        mid.gain.value = mod.params.mid ?? mod.params.b1600 ?? 0;
+          const mid = ctx.createBiquadFilter();
+          mid.type = "peaking";
+          mid.frequency.value = 1400;
+          mid.Q.value = 1.0;
+          mid.gain.value = Math.max(-24, Math.min(24, Number(mod.params.mid ?? mod.params.b1600 ?? 0) || 0));
 
-        const high = ctx.createBiquadFilter();
-        high.type = "highshelf";
-        high.frequency.value = 6400;
-        high.gain.value = mod.params.high ?? mod.params.b6400 ?? 0;
+          const high = ctx.createBiquadFilter();
+          high.type = "highshelf";
+          high.frequency.value = 6400;
+          high.gain.value = Math.max(-24, Math.min(24, Number(mod.params.high ?? mod.params.b6400 ?? 0) || 0));
 
-        current.connect(low);
-        low.connect(mid);
-        mid.connect(high);
-        current = high;
-      } else if (def.dspKind === "compressor" || def.dspKind === "limiter") {
-        const comp = ctx.createDynamicsCompressor();
-        comp.threshold.value = mod.params.threshold ?? mod.params.ceiling ?? -18;
-        comp.ratio.value = def.dspKind === "limiter" ? 18 : (mod.params.ratio ?? 4);
-        comp.attack.value = ((mod.params.attack ?? 8) / 1000);
-        comp.release.value = 0.12;
-        const makeup = ctx.createGain();
-        const boostDb = mod.params.makeup ?? mod.params.drive ?? 0;
-        makeup.gain.value = Math.min(2.2, Math.pow(10, boostDb / 20));
-        current.connect(comp);
-        comp.connect(makeup);
-        current = makeup;
-      } else if (def.dspKind === "deesser") {
-        const notch = ctx.createBiquadFilter();
-        notch.type = "peaking";
-        notch.frequency.value = mod.params.freq ?? 6800;
-        notch.Q.value = 2.4;
-        notch.gain.value = -(mod.params.reduction ?? 4);
-        current.connect(notch);
-        current = notch;
-      } else if (def.dspKind === "filter") {
-        const f = ctx.createBiquadFilter();
-        f.type = "lowpass";
-        f.frequency.value = mod.params.freq ?? 2800;
-        f.Q.value = mod.params.q ?? 1.4;
-        current.connect(f);
-        current = f;
-      } else if (def.dspKind === "overdrive" || def.dspKind === "bitcrusher" || def.dspKind === "customJs") {
-        const shaper = ctx.createWaveShaper();
-        const driveVal = mod.params.drive ?? mod.params.param1 ?? (18 - (mod.params.bits ?? 8)) * 6;
-        shaper.curve = this.makeDriveCurve(driveVal);
-        shaper.oversample = "2x";
-        const tone = ctx.createBiquadFilter();
-        tone.type = "lowpass";
-        tone.frequency.value = mod.params.tone ?? mod.params.param2 ?? 4800;
-        const mix = Math.min(1, Math.max(0, (mod.params.mix ?? 60) / 100));
-        const wet = ctx.createGain();
-        const dry = ctx.createGain();
-        const sum = ctx.createGain();
-        wet.gain.value = mix;
-        dry.gain.value = 1 - mix * 0.65;
-        current.connect(dry);
-        dry.connect(sum);
-        current.connect(shaper);
-        shaper.connect(tone);
-        tone.connect(wet);
-        wet.connect(sum);
-        current = sum;
-      } else if (def.dspKind === "delay") {
-        const delay = ctx.createDelay(1.0);
-        delay.delayTime.value = Math.min(0.85, Math.max(0.04, (mod.params.time ?? 260) / 1000));
-        const tone = ctx.createBiquadFilter();
-        tone.type = "lowpass";
-        tone.frequency.value = mod.params.tone ?? 3800;
-        const wet = ctx.createGain();
-        wet.gain.value = Math.min(0.85, (mod.params.mix ?? 24) / 100);
-        const sum = ctx.createGain();
-        current.connect(sum);
-        current.connect(delay);
-        delay.connect(tone);
-        tone.connect(wet);
-        wet.connect(sum);
-        current = sum;
-      } else if (def.dspKind === "reverb") {
-        const conv = ctx.createConvolver();
-        conv.buffer = this.getReverbImpulse(ctx, mod.params.size ?? 1.6);
-        const tone = ctx.createBiquadFilter();
-        tone.type = "lowpass";
-        tone.frequency.value = mod.params.tone ?? 5800;
-        const mix = Math.min(0.85, (mod.params.mix ?? 24) / 100);
-        const wet = ctx.createGain();
-        wet.gain.value = mix;
-        const sum = ctx.createGain();
-        current.connect(sum);
-        current.connect(conv);
-        conv.connect(tone);
-        tone.connect(wet);
-        wet.connect(sum);
-        current = sum;
-      } else if (def.dspKind === "exciter") {
-        const shelf = ctx.createBiquadFilter();
-        shelf.type = "highshelf";
-        shelf.frequency.value = mod.params.freq ?? 5500;
-        shelf.gain.value = ((mod.params.amount ?? 35) / 100) * 6;
-        current.connect(shelf);
-        current = shelf;
-      } else if (def.dspKind === "gain") {
-        const g = ctx.createGain();
-        g.gain.value = Math.min(2.5, Math.pow(10, (mod.params.gainDb ?? 0) / 20));
-        current.connect(g);
-        current = g;
-      } else if (def.dspKind === "chorus" || def.dspKind === "phaser" || def.dspKind === "widener") {
-        const delay = ctx.createDelay(0.1);
-        delay.delayTime.value = def.dspKind === "widener" ? 0.016 : 0.022;
-        const wet = ctx.createGain();
-        wet.gain.value = Math.min(0.65, ((mod.params.mix ?? mod.params.width ?? 35) / 100) * 0.65);
-        const sum = ctx.createGain();
-        current.connect(sum);
-        current.connect(delay);
-        delay.connect(wet);
-        wet.connect(sum);
-        current = sum;
+          current.connect(low);
+          low.connect(mid);
+          mid.connect(high);
+          current = high;
+        } else if (def.dspKind === "compressor" || def.dspKind === "limiter") {
+          const comp = ctx.createDynamicsCompressor();
+          comp.threshold.value = Math.max(-100, Math.min(0, Number(mod.params.threshold ?? mod.params.ceiling ?? -18) || -18));
+          comp.ratio.value = Math.max(1, Math.min(20, def.dspKind === "limiter" ? 18 : Number(mod.params.ratio ?? 4) || 4));
+          comp.attack.value = Math.max(0.001, Math.min(1, (Number(mod.params.attack ?? 8) || 8) / 1000));
+          comp.release.value = 0.12;
+          const makeup = ctx.createGain();
+          const boostDb = Math.max(-12, Math.min(18, Number(mod.params.makeup ?? mod.params.drive ?? 0) || 0));
+          makeup.gain.value = Math.min(2.2, Math.pow(10, boostDb / 20));
+          current.connect(comp);
+          comp.connect(makeup);
+          current = makeup;
+        } else if (def.dspKind === "deesser") {
+          const notch = ctx.createBiquadFilter();
+          notch.type = "peaking";
+          notch.frequency.value = Math.max(1000, Math.min(16000, Number(mod.params.freq ?? 6800) || 6800));
+          notch.Q.value = 2.4;
+          notch.gain.value = -Math.max(0, Math.min(18, Number(mod.params.reduction ?? 4) || 4));
+          current.connect(notch);
+          current = notch;
+        } else if (def.dspKind === "filter") {
+          const f = ctx.createBiquadFilter();
+          f.type = "lowpass";
+          f.frequency.value = Math.max(80, Math.min(18000, Number(mod.params.freq ?? 2800) || 2800));
+          f.Q.value = Math.max(0.1, Math.min(18, Number(mod.params.q ?? 1.4) || 1.4));
+          current.connect(f);
+          current = f;
+        } else if (def.dspKind === "overdrive" || def.dspKind === "bitcrusher" || def.dspKind === "customJs") {
+          const shaper = ctx.createWaveShaper();
+          const driveVal = Math.max(0, Math.min(100, Number(mod.params.drive ?? mod.params.param1 ?? (18 - (mod.params.bits ?? 8)) * 6) || 20));
+          shaper.curve = this.makeDriveCurve(driveVal);
+          shaper.oversample = "2x";
+          const tone = ctx.createBiquadFilter();
+          tone.type = "lowpass";
+          tone.frequency.value = Math.max(200, Math.min(18000, Number(mod.params.tone ?? mod.params.param2 ?? 4800) || 4800));
+          const mix = Math.min(1, Math.max(0, (Number(mod.params.mix ?? 60) || 60) / 100));
+          const wet = ctx.createGain();
+          const dry = ctx.createGain();
+          const sum = ctx.createGain();
+          wet.gain.value = mix;
+          dry.gain.value = 1 - mix * 0.65;
+          current.connect(dry);
+          dry.connect(sum);
+          current.connect(shaper);
+          shaper.connect(tone);
+          tone.connect(wet);
+          wet.connect(sum);
+          current = sum;
+        } else if (def.dspKind === "delay") {
+          const delay = ctx.createDelay(1.0);
+          delay.delayTime.value = Math.min(0.85, Math.max(0.04, (Number(mod.params.time ?? 260) || 260) / 1000));
+          const tone = ctx.createBiquadFilter();
+          tone.type = "lowpass";
+          tone.frequency.value = Math.max(200, Math.min(18000, Number(mod.params.tone ?? 3800) || 3800));
+          const wet = ctx.createGain();
+          wet.gain.value = Math.min(0.85, Math.max(0, (Number(mod.params.mix ?? 24) || 24) / 100));
+          const sum = ctx.createGain();
+          current.connect(sum);
+          current.connect(delay);
+          delay.connect(tone);
+          tone.connect(wet);
+          wet.connect(sum);
+          current = sum;
+        } else if (def.dspKind === "reverb") {
+          const conv = ctx.createConvolver();
+          conv.buffer = this.getReverbImpulse(ctx, Math.max(0.2, Math.min(6, Number(mod.params.size ?? 1.6) || 1.6)));
+          const tone = ctx.createBiquadFilter();
+          tone.type = "lowpass";
+          tone.frequency.value = Math.max(300, Math.min(18000, Number(mod.params.tone ?? 5800) || 5800));
+          const mix = Math.min(0.85, Math.max(0, (Number(mod.params.mix ?? 24) || 24) / 100));
+          const wet = ctx.createGain();
+          wet.gain.value = mix;
+          const sum = ctx.createGain();
+          current.connect(sum);
+          current.connect(conv);
+          conv.connect(tone);
+          tone.connect(wet);
+          wet.connect(sum);
+          current = sum;
+        } else if (def.dspKind === "exciter") {
+          const shelf = ctx.createBiquadFilter();
+          shelf.type = "highshelf";
+          shelf.frequency.value = Math.max(1000, Math.min(16000, Number(mod.params.freq ?? 5500) || 5500));
+          shelf.gain.value = Math.max(0, Math.min(12, ((Number(mod.params.amount ?? 35) || 35) / 100) * 6));
+          current.connect(shelf);
+          current = shelf;
+        } else if (def.dspKind === "gain") {
+          const g = ctx.createGain();
+          g.gain.value = Math.max(0.05, Math.min(2.5, Math.pow(10, (Number(mod.params.gainDb ?? 0) || 0) / 20)));
+          current.connect(g);
+          current = g;
+        } else if (def.dspKind === "chorus" || def.dspKind === "phaser" || def.dspKind === "widener") {
+          const delay = ctx.createDelay(0.1);
+          delay.delayTime.value = def.dspKind === "widener" ? 0.016 : 0.022;
+          const wet = ctx.createGain();
+          wet.gain.value = Math.min(0.65, Math.max(0, ((Number(mod.params.mix ?? mod.params.width ?? 35) || 35) / 100) * 0.65));
+          const sum = ctx.createGain();
+          current.connect(sum);
+          current.connect(delay);
+          delay.connect(wet);
+          wet.connect(sum);
+          current = sum;
+        }
+      } catch {
+        // Never allow a single FX parameter error to silence audio playback
       }
     }
 
@@ -1079,6 +1083,19 @@ class YartAudioEngine {
     osc.stop(now + durationSec + 0.04);
   }
 
+  private activeClipSources: Set<AudioScheduledSourceNode> = new Set();
+
+  public stopAllAudioClips(): void {
+    this.activeClipSources.forEach((src) => {
+      try {
+        src.stop();
+      } catch {
+        // already stopped
+      }
+    });
+    this.activeClipSources.clear();
+  }
+
   public playAudioBufferClip(
     buffer: AudioBuffer,
     volume = 0.8,
@@ -1086,19 +1103,136 @@ class YartAudioEngine {
     fxChain?: FxModuleInstance[],
     offsetSec = 0,
     durationSec?: number,
+    autoPitch?: AutoPitchSettings,
   ): AudioBufferSourceNode | null {
     const ctx = this.ensureContext();
     if (!ctx || !this.lowShelf) return null;
-    const src = ctx.createBufferSource();
-    src.buffer = buffer;
-    const gain = ctx.createGain();
-    gain.gain.value = Math.max(0, Math.min(1.2, volume));
+    if (ctx.state === "suspended") {
+      void ctx.resume();
+    }
+
+    const safeOffset = Math.max(0, Math.min(buffer.duration - 0.02, offsetSec));
+    if (safeOffset >= buffer.duration - 0.01) return null;
+    const safeDur = durationSec !== undefined ? Math.max(0.05, Math.min(buffer.duration - safeOffset, durationSec)) : undefined;
+
+    const masterSum = ctx.createGain();
+    masterSum.gain.value = Math.max(0, Math.min(1.25, volume));
     const panner = ctx.createStereoPanner();
     panner.pan.value = Math.max(-1, Math.min(1, pan));
-    src.connect(gain);
-    gain.connect(panner);
+
+    // Primary dry/lead vocal source (always audible!)
+    const src = ctx.createBufferSource();
+    src.buffer = buffer;
+
+    const apActive = Boolean(autoPitch?.enabled && (autoPitch.strength ?? 0) > 0);
+    const apStrength = apActive ? Math.max(0, Math.min(1, (autoPitch?.strength ?? 65) / 100)) : 0;
+
+    let routed = false;
+    if (apActive && autoPitch) {
+      try {
+        // Vocal presence & tight auto-leveling polish
+        const presence = ctx.createBiquadFilter();
+        presence.type = "peaking";
+        presence.frequency.value = 3200;
+        presence.Q.value = 1.2;
+        presence.gain.value = 2.5 + apStrength * 3.5;
+
+        const tightComp = ctx.createDynamicsCompressor();
+        tightComp.threshold.value = -24;
+        tightComp.ratio.value = Math.min(20, 4 + apStrength * 8);
+        tightComp.attack.value = 0.004;
+        tightComp.release.value = 0.08;
+
+        src.connect(presence);
+        presence.connect(tightComp);
+
+        if (autoPitch.mode === "Robot") {
+          // Audible ring-modulator vocoder effect mixed with lead vocal
+          const keyMap: Record<string, number> = {
+            C: 130.81, "C#": 138.59, D: 146.83, "D#": 155.56, E: 164.81, F: 174.61,
+            "F#": 185.0, G: 196.0, "G#": 207.65, A: 220.0, "A#": 233.08, B: 246.94,
+          };
+          const carrierHz = keyMap[autoPitch.key] ?? 130.81;
+          const ringGain = ctx.createGain();
+          ringGain.gain.value = 0;
+          const osc = ctx.createOscillator();
+          osc.type = "sawtooth";
+          osc.frequency.value = carrierHz;
+          const oscDepth = ctx.createGain();
+          oscDepth.gain.value = 0.85;
+          osc.connect(oscDepth);
+          oscDepth.connect(ringGain.gain);
+
+          const dryMix = ctx.createGain();
+          dryMix.gain.value = Math.max(0.28, 1 - apStrength * 0.62);
+          const wetMix = ctx.createGain();
+          wetMix.gain.value = 0.35 + apStrength * 0.65;
+
+          tightComp.connect(dryMix);
+          dryMix.connect(masterSum);
+          tightComp.connect(ringGain);
+          ringGain.connect(wetMix);
+          wetMix.connect(masterSum);
+
+          this.activeClipSources.add(osc);
+          osc.onended = () => this.activeClipSources.delete(osc);
+          osc.start(ctx.currentTime);
+          osc.stop(ctx.currentTime + (safeDur ?? buffer.duration - safeOffset) + 0.05);
+        } else {
+          tightComp.connect(masterSum);
+
+          // Real harmony / doubler voices for Classic, Modern Rap, Duet, and Big Harmony
+          const harmonySpecs: Array<{ detuneCents: number; gain: number; panVal: number }> =
+            autoPitch.mode === "Big Harmony"
+              ? [
+                  { detuneCents: -1200, gain: 0.28 * apStrength, panVal: -0.55 },
+                  { detuneCents: 700, gain: 0.26 * apStrength, panVal: 0.55 },
+                  { detuneCents: 1200, gain: 0.18 * apStrength, panVal: 0.0 },
+                ]
+              : autoPitch.mode === "Duet"
+                ? [{ detuneCents: 1200, gain: 0.34 * apStrength, panVal: 0.35 }]
+                : autoPitch.mode === "Modern Rap"
+                  ? [
+                      { detuneCents: -1200, gain: 0.24 * apStrength, panVal: -0.2 },
+                      { detuneCents: 14, gain: 0.24 * apStrength, panVal: 0.25 },
+                    ]
+                  : [
+                      { detuneCents: 12, gain: 0.2 * apStrength, panVal: 0.28 },
+                      { detuneCents: -12, gain: 0.18 * apStrength, panVal: -0.28 },
+                    ];
+
+          for (const h of harmonySpecs) {
+            const hSrc = ctx.createBufferSource();
+            hSrc.buffer = buffer;
+            hSrc.detune.value = h.detuneCents;
+            const hGain = ctx.createGain();
+            hGain.gain.value = h.gain;
+            const hPan = ctx.createStereoPanner();
+            hPan.pan.value = h.panVal;
+            hSrc.connect(hGain);
+            hGain.connect(hPan);
+            hPan.connect(masterSum);
+            this.activeClipSources.add(hSrc);
+            hSrc.onended = () => this.activeClipSources.delete(hSrc);
+            hSrc.start(ctx.currentTime, safeOffset, safeDur);
+          }
+        }
+        routed = true;
+      } catch {
+        routed = false;
+      }
+    }
+
+    if (!routed) {
+      src.connect(masterSum);
+    }
+
+    masterSum.connect(panner);
     this.connectThroughFxChain(ctx, panner, this.lowShelf, fxChain);
-    src.start(ctx.currentTime, Math.max(0, offsetSec), durationSec);
+
+    this.activeClipSources.add(src);
+    src.onended = () => this.activeClipSources.delete(src);
+    src.start(ctx.currentTime, safeOffset, safeDur);
     return src;
   }
 }

@@ -69,6 +69,7 @@ interface AutoPitchPanelProps {
   fxChain?: FxModuleInstance[];
   onChange: (next: AutoPitchSettings) => void;
   onToggleVoiceCleaner: (val: boolean) => void;
+  onAudition?: () => void;
 }
 
 export function AutoPitchPanel({
@@ -77,6 +78,7 @@ export function AutoPitchPanel({
   fxChain,
   onChange,
   onToggleVoiceCleaner,
+  onAudition,
 }: AutoPitchPanelProps) {
   const [category, setCategory] = React.useState<AutoPitchCategory>("Essentials");
   const [selectedEffect, setSelectedEffect] = React.useState<string>(settings.mode);
@@ -155,7 +157,13 @@ export function AutoPitchPanel({
             </button>
             <button
               type="button"
-              onClick={() => yartAudio.triggerAutoPitchDemo(settings, fxChain)}
+              onClick={() => {
+                if (onAudition) {
+                  onAudition();
+                } else {
+                  yartAudio.triggerAutoPitchDemo(settings, fxChain);
+                }
+              }}
               className="inline-flex items-center gap-1 rounded-lg bg-white px-2.5 py-1 text-[11px] font-semibold text-black hover:bg-white/90 cursor-pointer"
             >
               <Play className="h-3 w-3 fill-current" /> Audition
