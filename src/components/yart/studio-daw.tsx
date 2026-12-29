@@ -269,6 +269,22 @@ export function StudioDaw() {
   const [rightDrawer, setRightDrawer] = useState<RightDrawer>("none");
   const [inviteModalOpen, setInviteModalOpen] = useState(false);
   const [bandLabImportOpen, setBandLabImportOpen] = useState(false);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  const [countInBars, setCountInBars] = useState<0 | 1 | 2>(0);
+  const [followPlayhead, setFollowPlayhead] = useState(true);
+  const [midiOverdub, setMidiOverdub] = useState(true);
+  const [quantizeMidi, setQuantizeMidi] = useState(false);
+  const undoStackRef = useRef<DawTrack[][]>([]);
+  const redoStackRef = useRef<DawTrack[][]>([]);
+  const clipDragRef = useRef<{
+    mode: "move" | "resize";
+    trackId: string;
+    clipId: string;
+    startX: number;
+    origStartBar: number;
+    origLengthBars: number;
+  } | null>(null);
   const [addTrackOpen, setAddTrackOpen] = useState(false);
   const [showAutomation, setShowAutomation] = useState(false);
   const [automationParam, setAutomationParam] = useState<"Volume" | "Pan" | "FX Mix">("Volume");
@@ -687,17 +703,117 @@ export function StudioDaw() {
   }, []);
 
   // Live QWERTY keyboard piano playback
+  const dawActionsRef = useRef<{
+    togglePlay: () => void;
+    rewind: () => void;
+    toggleRecord: () => void;
+    splitAtPlayhead: () => void;
+    deleteClip: () => void;
+    duplicateClip: () => void;
+    undo: () => void;
+    redo: () => void;
+    save: () => void;
+  } | null>(null);
+
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.repeat) return;
-      if (editorTab === "sampler") return;
       const tag = (e.target as HTMLElement | null)?.tagName;
       if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
-      if (e.key.toLowerCase() === "a" && !e.metaKey && !e.ctrlKey && !e.altKey) {
+      const key = e.key.toLowerCase();
+      const mod = e.metaKey || e.ctrlKey;
+
+      // Cmd/Ctrl shortcuts (always active)
+      if (mod) {
+        if (key === "z" && !e.shiftKey) {
+          e.preventDefault();
+          dawActionsRef.current?.undo();
+          return;
+        }
+        if ((key === "z" && e.shiftKey) || key === "y") {
+          e.preventDefault();
+          dawActionsRef.current?.redo();
+          return;
+        }
+        if (key === "d") {
+          e.preventDefault();
+          dawActionsRef.current?.duplicateClip();
+          return;
+        }
+        if (key === "s") {
+          e.preventDefault();
+          dawActionsRef.current?.save();
+          return;
+        }
+        return;
+      }
+
+      if (e.repeat) return;
+
+      // Single-key BandLab DAW shortcuts
+      if (e.code === "Space") {
+        e.preventDefault();
+        dawActionsRef.current?.togglePlay();
+        return;
+      }
+      if (e.key === "Enter") {
+        e.preventDefault();
+        dawActionsRef.current?.rewind();
+        return;
+      }
+      if (e.key === "Delete" || e.key === "Backspace") {
+        e.preventDefault();
+        dawActionsRef.current?.deleteClip();
+        return;
+      }
+      if (key === "s") {
+        e.preventDefault();
+        dawActionsRef.current?.splitAtPlayhead();
+        return;
+      }
+      if (key === "r") {
+        e.preventDefault();
+        dawActionsRef.current?.toggleRecord();
+        return;
+      }
+      if (key === "l") {
+        e.preventDefault();
+        setLoopEnabled((prev) => !prev);
+        return;
+      }
+      if (key === "m") {
+        e.preventDefault();
+        setMetronomeOn((prev) => !prev);
+        return;
+      }
+      if (key === "g") {
+        e.preventDefault();
+        setSnapToGrid((prev) => !prev);
+        return;
+      }
+      if (key === "a") {
+        e.preventDefault();
         setShowAutomation((prev) => !prev);
         return;
       }
-      const midi = KEYBOARD_MAP[e.key.toLowerCase()];
+      if (e.key === "=" || e.key === "+") {
+        e.preventDefault();
+        setZoomLevel((z) => Math.min(6, Number((z + 0.25).toFixed(2))));
+        return;
+      }
+      if (e.key === "-") {
+        e.preventDefault();
+        setZoomLevel((z) => Math.max(0.25, Number((z - 0.25).toFixed(2))));
+        return;
+      }
+      if (e.key === "?") {
+        e.preventDefault();
+        setShortcutsOpen((prev) => !prev);
+        return;
+      }
+
+      // MIDI typing keyboard only when MIDI Editor tab is open
+      if (editorTab !== "editor") return;
+      const midi = KEYBOARD_MAP[key];
       if (!midi) return;
       const cur = tracksRef.current.find((t) => t.id === selectedTrackId);
       if (!cur) return;
@@ -1616,13 +1732,48 @@ export function StudioDaw() {
     setSelectedClipRef({ trackId, clipId });
   };
 
+  const pushUndo = () => {
+    undoStackRef.current = [...undoStackRef.current.slice(-29), JSON.parse(JSON.stringify(tracksRef.current)) as DawTrack[]];
+    redoStackRef.current = [];
+  };
+
+  const handleUndo = () => {
+    const prev = undoStackRef.current.pop();
+    if (!prev) return;
+    redoStackRef.current.push(JSON.parse(JSON.stringify(tracksRef.current)) as DawTrack[]);
+    setTracks(prev);
+    flashBanner("Undid last edit");
+  };
+
+  const handleRedo = () => {
+    const next = redoStackRef.current.pop();
+    if (!next) return;
+    undoStackRef.current.push(JSON.parse(JSON.stringify(tracksRef.current)) as DawTrack[]);
+    setTracks(next);
+    flashBanner("Redid edit");
+  };
+
+  const moveTrack = (trackId: string, dir: -1 | 1) => {
+    pushUndo();
+    setTracks((prev) => {
+      const idx = prev.findIndex((t) => t.id === trackId);
+      const target = idx + dir;
+      if (idx < 0 || target < 0 || target >= prev.length) return prev;
+      const copy = [...prev];
+      const [item] = copy.splice(idx, 1);
+      copy.splice(target, 0, item);
+      return copy;
+    });
+  };
+
   const duplicateSelectedClip = () => {
     if (!selectedClipRef) return;
+    pushUndo();
     const dupId = nextId("clip-dup");
     updateTrack(selectedClipRef.trackId, (t) => {
       const clip = t.clips.find((c) => c.id === selectedClipRef.clipId);
       if (!clip) return t;
-      const nextStart = clip.startBar + clip.lengthBars;
+      const nextStart = Number((clip.startBar + clip.lengthBars).toFixed(3));
       if (nextStart >= TOTAL_BARS) return t;
       return {
         ...t,
@@ -1632,37 +1783,77 @@ export function StudioDaw() {
         ],
       };
     });
+    setSelectedClipRef({ trackId: selectedClipRef.trackId, clipId: dupId });
+    flashBanner("Duplicated clip");
   };
 
   const splitSelectedClip = () => {
-    if (!selectedClipRef) return;
+    const playheadBar = smoothStep / 16;
+    const targetTrackId = selectedClipRef?.trackId ?? selectedTrack?.id;
+    if (!targetTrackId) return;
+    const targetTrack = tracks.find((t) => t.id === targetTrackId);
+    if (!targetTrack) return;
+
+    // Prefer selected clip, or auto-pick clip under the playhead on the selected track
+    const clip =
+      (selectedClipRef ? targetTrack.clips.find((c) => c.id === selectedClipRef.clipId) : undefined) ??
+      targetTrack.clips.find((c) => playheadBar > c.startBar + 0.05 && playheadBar < c.startBar + c.lengthBars - 0.05);
+
+    if (!clip || clip.lengthBars < 0.25) {
+      flashBanner("Place the playhead over a clip and press S to split");
+      return;
+    }
+
+    const insideClip = playheadBar > clip.startBar + 0.06 && playheadBar < clip.startBar + clip.lengthBars - 0.06;
+    const splitBar = insideClip ? Number(playheadBar.toFixed(3)) : Number((clip.startBar + clip.lengthBars / 2).toFixed(3));
+    const leftLen = Number((splitBar - clip.startBar).toFixed(3));
+    const rightLen = Number((clip.lengthBars - leftLen).toFixed(3));
+    if (leftLen < 0.06 || rightLen < 0.06) return;
+
+    pushUndo();
     const splitId = nextId("clip-split");
-    updateTrack(selectedClipRef.trackId, (t) => {
-      const clip = t.clips.find((c) => c.id === selectedClipRef.clipId);
-      if (!clip || clip.lengthBars < 2) return t;
-      const leftLen = Math.floor(clip.lengthBars / 2);
-      return {
-        ...t,
-        clips: t.clips.flatMap((c) =>
-          c.id === clip.id
-            ? [
-                { ...c, lengthBars: leftLen },
-                { ...c, id: splitId, startBar: c.startBar + leftLen, lengthBars: clip.lengthBars - leftLen },
-              ]
-            : [c],
-        ),
-      };
-    });
+    updateTrack(targetTrackId, (t) => ({
+      ...t,
+      clips: t.clips.flatMap((c) =>
+        c.id === clip.id
+          ? [
+              { ...c, lengthBars: leftLen },
+              { ...c, id: splitId, startBar: splitBar, lengthBars: rightLen },
+            ]
+          : [c],
+      ),
+    }));
+    setSelectedClipRef({ trackId: targetTrackId, clipId: splitId });
+    flashBanner(`Split "${clip.name}" at Bar ${(splitBar + 1).toFixed(2)}`);
   };
 
   const deleteSelectedClip = () => {
     if (!selectedClipRef) return;
+    pushUndo();
     updateTrack(selectedClipRef.trackId, (t) => ({
       ...t,
       clips: t.clips.filter((c) => c.id !== selectedClipRef.clipId),
     }));
     setSelectedClipRef(null);
+    flashBanner("Deleted clip");
   };
+
+  useEffect(() => {
+    dawActionsRef.current = {
+      togglePlay: () => {
+        yartAudio.ensureContext();
+        setIsPlaying((p) => !p);
+      },
+      rewind: handleStop,
+      toggleRecord: handleToggleRecord,
+      splitAtPlayhead: splitSelectedClip,
+      deleteClip: deleteSelectedClip,
+      duplicateClip: duplicateSelectedClip,
+      undo: handleUndo,
+      redo: handleRedo,
+      save: () => handleSaveRevision(),
+    };
+  });
 
   const elapsedSec = smoothStep * (60 / bpm / 4);
   const mins = Math.floor(elapsedSec / 60);
@@ -1687,15 +1878,139 @@ export function StudioDaw() {
           background: "linear-gradient(90deg, #090611 0%, #190d31 50%, #0b0616 100%)",
         }}
       >
-        <div className="flex items-center gap-2.5">
-          <Link
-            href="/library"
-            className="inline-flex h-7 w-7 items-center justify-center rounded text-[#b6a6d9] hover:bg-purple-500/15 hover:text-white"
-            title="My Library"
-            aria-label="My Library"
+        <div className="relative flex items-center gap-2.5">
+          <button
+            type="button"
+            onClick={() => setMenuOpen((o) => !o)}
+            className="inline-flex h-7 w-7 items-center justify-center rounded text-[#b6a6d9] hover:bg-purple-500/15 hover:text-white cursor-pointer"
+            title="Project, Edit & Settings Menu"
+            aria-label="Studio Menu"
           >
             <Menu className="h-4 w-4" />
-          </Link>
+          </button>
+
+          {menuOpen && (
+            <div
+              className="fixed inset-0 z-[120]"
+              onClick={() => setMenuOpen(false)}
+            >
+              <div
+                className="absolute left-3 top-[46px] w-64 rounded-xl border border-[#322059] bg-[#120b22] p-1.5 text-xs text-white shadow-2xl space-y-1"
+                onClick={(e) => e.stopPropagation()}
+              >
+                <div className="px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wider text-[#9b89c4]">
+                  Project
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMenuOpen(false);
+                    handleSaveRevision();
+                  }}
+                  className="flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 hover:bg-white/10 cursor-pointer"
+                >
+                  <span>Save Project</span>
+                  <span className="font-mono text-[10px] text-[#9b89c4]">⌘S</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMenuOpen(false);
+                    setBandLabImportOpen(true);
+                  }}
+                  className="flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 hover:bg-white/10 cursor-pointer"
+                >
+                  <span>Import from BandLab</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMenuOpen(false);
+                    void handleExportWav();
+                  }}
+                  className="flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 hover:bg-white/10 cursor-pointer"
+                >
+                  <span>Download Mixdown (WAV)</span>
+                </button>
+
+                <div className="border-t border-white/10 my-1" />
+                <div className="px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wider text-[#9b89c4]">
+                  Settings
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setSnapToGrid((s) => !s)}
+                  className="flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 hover:bg-white/10 cursor-pointer"
+                >
+                  <span>Snap to Grid</span>
+                  <span className="font-mono text-[10px] text-[#c084fc]">{snapToGrid ? "ON · G" : "OFF · G"}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setMetronomeOn((m) => !m)}
+                  className="flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 hover:bg-white/10 cursor-pointer"
+                >
+                  <span>Enable Metronome</span>
+                  <span className="font-mono text-[10px] text-[#c084fc]">{metronomeOn ? "ON · M" : "OFF · M"}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setCountInBars((c) => (c === 0 ? 1 : c === 1 ? 2 : 0))}
+                  className="flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 hover:bg-white/10 cursor-pointer"
+                >
+                  <span>Count In</span>
+                  <span className="font-mono text-[10px] text-[#c084fc]">
+                    {countInBars === 0 ? "Off" : `${countInBars} Bar${countInBars > 1 ? "s" : ""}`}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setFollowPlayhead((f) => !f)}
+                  className="flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 hover:bg-white/10 cursor-pointer"
+                >
+                  <span>Follow Playhead</span>
+                  <span className="font-mono text-[10px] text-[#c084fc]">{followPlayhead ? "ON" : "OFF"}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setMidiOverdub((v) => !v)}
+                  className="flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 hover:bg-white/10 cursor-pointer"
+                >
+                  <span>MIDI Overdub</span>
+                  <span className="font-mono text-[10px] text-[#c084fc]">{midiOverdub ? "ON" : "OFF"}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setQuantizeMidi((v) => !v)}
+                  className="flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 hover:bg-white/10 cursor-pointer"
+                >
+                  <span>Quantize MIDI Recordings</span>
+                  <span className="font-mono text-[10px] text-[#c084fc]">{quantizeMidi ? "ON" : "OFF"}</span>
+                </button>
+
+                <div className="border-t border-white/10 my-1" />
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMenuOpen(false);
+                    setShortcutsOpen(true);
+                  }}
+                  className="flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 hover:bg-white/10 cursor-pointer"
+                >
+                  <span>Keyboard Shortcuts</span>
+                  <span className="font-mono text-[10px] text-[#9b89c4]">?</span>
+                </button>
+                <Link
+                  href="/library"
+                  onClick={() => setMenuOpen(false)}
+                  className="flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-rose-300 hover:bg-rose-500/15"
+                >
+                  <span>Exit to Library</span>
+                </Link>
+              </div>
+            </div>
+          )}
+
           <Link href="/" className="flex items-center" aria-label="YartLab Home">
             <BrandLogo inverted />
           </Link>
@@ -2262,26 +2577,55 @@ export function StudioDaw() {
                             S
                           </button>
                           {!track.isLiveRecording && (
-                            <button
-                              type="button"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                setTracks((prev) => {
-                                  const next = prev.filter((t) => t.id !== track.id);
-                                  if (selectedTrackId === track.id) {
-                                    setSelectedTrackId(next[0]?.id ?? "");
-                                  }
-                                  return next;
-                                });
-                                broadcastTrackDelete(track.id);
-                                flashBanner(`Deleted track "${track.name}"`);
-                              }}
-                              title={`Delete ${track.name}`}
-                              aria-label={`Delete ${track.name}`}
-                              className="flex h-5 w-5 items-center justify-center rounded text-[#9b89c4] hover:bg-rose-500/20 hover:text-rose-400 cursor-pointer ml-0.5"
-                            >
-                              <Trash2 className="h-3.5 w-3.5" />
-                            </button>
+                            <>
+                              <button
+                                type="button"
+                                disabled={trackIdx === 0}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  moveTrack(track.id, -1);
+                                }}
+                                title="Move track up"
+                                aria-label="Move track up"
+                                className="flex h-5 w-4 items-center justify-center rounded text-[#9b89c4] hover:text-white disabled:opacity-25 cursor-pointer"
+                              >
+                                <ChevronUp className="h-3 w-3" />
+                              </button>
+                              <button
+                                type="button"
+                                disabled={trackIdx === tracks.length - 1}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  moveTrack(track.id, 1);
+                                }}
+                                title="Move track down"
+                                aria-label="Move track down"
+                                className="flex h-5 w-4 items-center justify-center rounded text-[#9b89c4] hover:text-white disabled:opacity-25 cursor-pointer"
+                              >
+                                <ChevronDown className="h-3 w-3" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  pushUndo();
+                                  setTracks((prev) => {
+                                    const next = prev.filter((t) => t.id !== track.id);
+                                    if (selectedTrackId === track.id) {
+                                      setSelectedTrackId(next[0]?.id ?? "");
+                                    }
+                                    return next;
+                                  });
+                                  broadcastTrackDelete(track.id);
+                                  flashBanner(`Deleted track "${track.name}"`);
+                                }}
+                                title={`Delete ${track.name}`}
+                                aria-label={`Delete ${track.name}`}
+                                className="flex h-5 w-5 items-center justify-center rounded text-[#9b89c4] hover:bg-rose-500/20 hover:text-rose-400 cursor-pointer"
+                              >
+                                <Trash2 className="h-3.5 w-3.5" />
+                              </button>
+                            </>
                           )}
                         </div>
                       </div>
@@ -2390,6 +2734,58 @@ export function StudioDaw() {
                         return (
                           <div
                             key={clip.id}
+                            onPointerDown={(e) => {
+                              e.stopPropagation();
+                              setSelectedTrackId(track.id);
+                              setSelectedClipRef({ trackId: track.id, clipId: clip.id });
+                              if (track.isLiveRecording) return;
+                              pushUndo();
+                              (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+                              clipDragRef.current = {
+                                mode: "move",
+                                trackId: track.id,
+                                clipId: clip.id,
+                                startX: e.clientX,
+                                origStartBar: clip.startBar,
+                                origLengthBars: clip.lengthBars,
+                              };
+                            }}
+                            onPointerMove={(e) => {
+                              const drag = clipDragRef.current;
+                              if (!drag || drag.clipId !== clip.id) return;
+                              e.stopPropagation();
+                              const deltaBars = (e.clientX - drag.startX) / barWidth;
+                              const stepSnap = snapToGrid ? 0.25 : 0.0625;
+                              if (drag.mode === "move") {
+                                const rawStart = drag.origStartBar + deltaBars;
+                                const snapped = Math.round(rawStart / stepSnap) * stepSnap;
+                                const nextStart = Math.max(
+                                  0,
+                                  Math.min(TOTAL_BARS - drag.origLengthBars, Number(snapped.toFixed(3))),
+                                );
+                                updateTrack(drag.trackId, (t) => ({
+                                  ...t,
+                                  clips: t.clips.map((c) => (c.id === drag.clipId ? { ...c, startBar: nextStart } : c)),
+                                }));
+                              } else {
+                                const rawLen = drag.origLengthBars + deltaBars;
+                                const snapped = Math.round(rawLen / stepSnap) * stepSnap;
+                                const nextLen = Math.max(
+                                  0.25,
+                                  Math.min(TOTAL_BARS - drag.origStartBar, Number(snapped.toFixed(3))),
+                                );
+                                updateTrack(drag.trackId, (t) => ({
+                                  ...t,
+                                  clips: t.clips.map((c) => (c.id === drag.clipId ? { ...c, lengthBars: nextLen } : c)),
+                                }));
+                              }
+                            }}
+                            onPointerUp={(e) => {
+                              if (clipDragRef.current?.clipId === clip.id) {
+                                e.stopPropagation();
+                                clipDragRef.current = null;
+                              }
+                            }}
                             onClick={(e) => {
                               e.stopPropagation();
                               setSelectedTrackId(track.id);
@@ -2403,7 +2799,7 @@ export function StudioDaw() {
                             }}
                             style={{
                               left: clip.startBar * barWidth + 1,
-                              width: Math.max(44, clip.lengthBars * barWidth - 2),
+                              width: Math.max(24, clip.lengthBars * barWidth - 2),
                               backgroundColor: track.isLiveRecording ? "rgba(244,63,94,0.22)" : `${track.color}26`,
                               borderColor: track.isLiveRecording
                                 ? "#f43f5e"
@@ -2411,17 +2807,17 @@ export function StudioDaw() {
                                   ? "#ffffff"
                                   : `${track.color}cc`,
                             }}
-                            className={`absolute top-[3px] bottom-[3px] rounded-[4px] border overflow-hidden flex flex-col cursor-pointer transition-[width] duration-75 ${
+                            className={`group/clip absolute top-[3px] bottom-[3px] rounded-[4px] border overflow-hidden flex flex-col cursor-grab active:cursor-grabbing touch-none ${
                               track.isLiveRecording
                                 ? "ring-2 ring-rose-500/60 shadow-[0_0_16px_rgba(244,63,94,0.35)]"
                                 : isClipSelected
-                                  ? "ring-1 ring-white/80"
+                                  ? "ring-1 ring-white/80 z-10"
                                   : ""
                             }`}
                           >
                             <div
                               style={{ backgroundColor: track.isLiveRecording ? "#e11d48" : `${track.color}cc` }}
-                              className="flex items-center justify-between gap-1 px-1.5 py-[2px] text-[10px] font-medium text-white truncate leading-tight"
+                              className="flex items-center justify-between gap-1 px-1.5 py-[2px] text-[10px] font-medium text-white truncate leading-tight pointer-events-none"
                             >
                               <span className="truncate">
                                 {track.isLiveRecording
@@ -2435,7 +2831,7 @@ export function StudioDaw() {
                               )}
                             </div>
 
-                            <div className="flex-1 flex items-center px-0.5 overflow-hidden">
+                            <div className="flex-1 flex items-center px-0.5 overflow-hidden pointer-events-none">
                               {(track.kind === "synth" || track.kind === "bass" || track.kind === "guitar") && track.midiNotes ? (
                                 <MidiClipCanvas
                                   notes={track.midiNotes}
@@ -2453,6 +2849,27 @@ export function StudioDaw() {
                                 />
                               )}
                             </div>
+
+                            {/* RIGHT-EDGE CLIP RESIZE HANDLE */}
+                            {!track.isLiveRecording && (
+                              <div
+                                title="Drag to trim or extend clip"
+                                onPointerDown={(e) => {
+                                  e.stopPropagation();
+                                  pushUndo();
+                                  (e.currentTarget.parentElement as HTMLElement)?.setPointerCapture(e.pointerId);
+                                  clipDragRef.current = {
+                                    mode: "resize",
+                                    trackId: track.id,
+                                    clipId: clip.id,
+                                    startX: e.clientX,
+                                    origStartBar: clip.startBar,
+                                    origLengthBars: clip.lengthBars,
+                                  };
+                                }}
+                                className="absolute top-0 right-0 bottom-0 w-2 cursor-ew-resize bg-white/0 hover:bg-white/40 transition"
+                              />
+                            )}
                           </div>
                         );
                       })}
@@ -2632,6 +3049,15 @@ export function StudioDaw() {
               className="inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-medium text-[#a493c9] hover:bg-[#1e1238] hover:text-white cursor-pointer"
             >
               <Cpu className="h-3.5 w-3.5" /> Plugins &amp; VST
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setShortcutsOpen(true)}
+              className="inline-flex items-center gap-1 rounded-full px-3 py-1 text-xs font-medium text-[#a493c9] hover:bg-[#1e1238] hover:text-white cursor-pointer"
+              title="Keyboard Shortcuts (?)"
+            >
+              ⌘ Shortcuts
             </button>
 
             <button
@@ -2989,6 +3415,57 @@ export function StudioDaw() {
           flashBanner(`Imported ${importedTracks.length} track${importedTracks.length === 1 ? "" : "s"} from BandLab`);
         }}
       />
+
+      {/* BANDLAB KEYBOARD SHORTCUTS MODAL */}
+      {shortcutsOpen && (
+        <div
+          className="fixed inset-0 z-[130] flex items-center justify-center bg-black/75 p-4 backdrop-blur-xs"
+          onClick={() => setShortcutsOpen(false)}
+        >
+          <div
+            className="w-full max-w-md rounded-2xl border border-[#322059] bg-[#120b22] p-5 text-white shadow-2xl space-y-4"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between">
+              <span className="text-sm font-bold text-white">Keyboard Shortcuts</span>
+              <button
+                type="button"
+                onClick={() => setShortcutsOpen(false)}
+                aria-label="Close shortcuts"
+                className="rounded-lg p-1 text-[#9b89c4] hover:bg-[#241645] hover:text-white cursor-pointer"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <div className="grid grid-cols-1 gap-1.5 text-xs">
+              {[
+                ["Space", "Play / Pause"],
+                ["Enter", "Return Playhead to Start"],
+                ["S", "Split Clip at Playhead"],
+                ["R", "Record / Stop Recording"],
+                ["L", "Toggle Loop"],
+                ["M", "Toggle Metronome"],
+                ["G", "Toggle Snap to Grid"],
+                ["A", "Toggle Automation Lane"],
+                ["⌘ / Ctrl + D", "Duplicate Selected Clip"],
+                ["Delete / Backspace", "Delete Selected Clip"],
+                ["⌘ / Ctrl + Z", "Undo"],
+                ["⌘ / Ctrl + Shift + Z", "Redo"],
+                ["⌘ / Ctrl + S", "Save Project"],
+                ["+ / - (or Pinch)", "Zoom Timeline In / Out"],
+                ["Drag Clip / Right Edge", "Move Clip / Resize Clip"],
+              ].map(([k, desc]) => (
+                <div key={k} className="flex items-center justify-between rounded-lg bg-[#1a1033] px-3 py-1.5">
+                  <span className="text-[#d8c7ff]">{desc}</span>
+                  <kbd className="rounded border border-[#3a2566] bg-[#0e081c] px-2 py-0.5 font-mono text-[10px] font-semibold text-white">
+                    {k}
+                  </kbd>
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
