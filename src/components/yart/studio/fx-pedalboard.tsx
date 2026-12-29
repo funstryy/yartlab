@@ -201,7 +201,7 @@ export function FxPedalboard({
                       onClick={() => setPresetCategory(cat)}
                       className={`rounded-full px-2.5 py-0.5 text-[10px] font-medium cursor-pointer ${
                         presetCategory === cat
-                          ? "bg-[#3b5bff] text-white"
+                          ? "bg-[#a855f7] text-white"
                           : "bg-[#22252f] text-[#9aa0ab] hover:text-white"
                       }`}
                     >
@@ -215,13 +215,13 @@ export function FxPedalboard({
                       key={preset.id}
                       type="button"
                       onClick={() => handleApplyPreset(preset)}
-                      className="flex items-center justify-between rounded-lg border border-[#262a35] bg-[#111319] px-3 py-2 text-left hover:border-[#3b5bff] cursor-pointer"
+                      className="flex items-center justify-between rounded-lg border border-[#262a35] bg-[#111319] px-3 py-2 text-left hover:border-[#a855f7] cursor-pointer"
                     >
                       <div className="min-w-0 pr-2">
                         <div className="flex items-center gap-1.5">
                           <span className="text-xs font-semibold text-white truncate">{preset.name}</span>
                           {preset.source === "bandlab-import" && (
-                            <span className="rounded bg-[#3b5bff]/20 px-1.5 py-0.5 text-[9px] font-semibold text-[#8ca2ff]">
+                            <span className="rounded bg-[#a855f7]/20 px-1.5 py-0.5 text-[9px] font-semibold text-[#8ca2ff]">
                               Transferred
                             </span>
                           )}
@@ -401,7 +401,7 @@ export function FxPedalboard({
         <button
           type="button"
           onClick={() => setAddModalOpen(true)}
-          className="w-[172px] shrink-0 rounded-lg border border-dashed border-[#2d323e] bg-[#12141a] flex flex-col items-center justify-center gap-1.5 text-[#8e95a3] hover:border-[#3b5bff] hover:text-white cursor-pointer"
+          className="w-[172px] shrink-0 rounded-lg border border-dashed border-[#2d323e] bg-[#12141a] flex flex-col items-center justify-center gap-1.5 text-[#8e95a3] hover:border-[#a855f7] hover:text-white cursor-pointer"
         >
           <Plus className="h-5 w-5" />
           <span className="text-[11px] font-medium">Add Effect</span>
@@ -426,7 +426,7 @@ export function FxPedalboard({
                     setAddModalOpen(false);
                     onOpenImporter("vst");
                   }}
-                  className="inline-flex h-7 items-center gap-1.5 rounded-full bg-[#3b5bff]/20 px-3 text-xs font-semibold text-[#9bb0ff] hover:bg-[#3b5bff]/30 cursor-pointer"
+                  className="inline-flex h-7 items-center gap-1.5 rounded-full bg-[#a855f7]/20 px-3 text-xs font-semibold text-[#9bb0ff] hover:bg-[#a855f7]/30 cursor-pointer"
                 >
                   <Upload className="h-3.5 w-3.5" /> Upload VST / Plugin
                 </button>
@@ -448,7 +448,7 @@ export function FxPedalboard({
                   value={pluginSearch}
                   onChange={(e) => setPluginSearch(e.target.value)}
                   placeholder="Search 1176, Reverb, EQ3-M, DeEsser, OTT, Valhalla, Bitcrusher..."
-                  className="w-full rounded-lg border border-[#2c303d] bg-[#0e1015] pl-8 pr-3 py-1.5 text-xs text-white focus:border-[#3b5bff] focus:outline-none"
+                  className="w-full rounded-lg border border-[#2c303d] bg-[#0e1015] pl-8 pr-3 py-1.5 text-xs text-white focus:border-[#a855f7] focus:outline-none"
                 />
               </div>
               <div className="flex flex-wrap gap-1.5">
@@ -459,7 +459,7 @@ export function FxPedalboard({
                     onClick={() => setPluginCategory(cat)}
                     className={`rounded-full px-3 py-1 text-[11px] font-medium cursor-pointer ${
                       pluginCategory === cat
-                        ? "bg-[#3b5bff] text-white"
+                        ? "bg-[#a855f7] text-white"
                         : "bg-[#20232d] text-[#9aa0ab] hover:text-white"
                     }`}
                   >
@@ -475,7 +475,7 @@ export function FxPedalboard({
                   key={plugin.id}
                   type="button"
                   onClick={() => handleAddPlugin(plugin)}
-                  className="flex flex-col justify-between rounded-xl border border-[#272b36] bg-[#101218] p-3 text-left hover:border-[#3b5bff] transition cursor-pointer"
+                  className="flex flex-col justify-between rounded-xl border border-[#272b36] bg-[#101218] p-3 text-left hover:border-[#a855f7] transition cursor-pointer"
                   style={{ borderLeftWidth: 3, borderLeftColor: plugin.accent }}
                 >
                   <div>
@@ -515,12 +515,12 @@ export function FxPedalboard({
               value={newPresetName}
               onChange={(e) => setNewPresetName(e.target.value)}
               placeholder="e.g. My Crisp Vocal Chain"
-              className="w-full rounded-lg border border-[#2c303d] bg-[#0e1015] px-3 py-2 text-xs text-white focus:border-[#3b5bff] focus:outline-none"
+              className="w-full rounded-lg border border-[#2c303d] bg-[#0e1015] px-3 py-2 text-xs text-white focus:border-[#a855f7] focus:outline-none"
               autoFocus
             />
             <button
               type="submit"
-              className="w-full rounded-full bg-[#3b5bff] py-2 text-xs font-semibold text-white hover:bg-[#2947e6] cursor-pointer"
+              className="w-full rounded-full bg-[#a855f7] py-2 text-xs font-semibold text-white hover:bg-[#7c3aed] cursor-pointer"
             >
               Save to My Presets
             </button>

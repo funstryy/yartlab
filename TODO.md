@@ -21,7 +21,7 @@
 ## Polish
 - Replace `<img>` with `next/image` (15 lint warnings).
 - Add tests and legal/privacy pages.
-- Optionally shift remaining cobalt accents to the logo purple.
+- ~~Optionally shift remaining cobalt accents to the logo purple.~~ (Done in `globals.css` and Studio components.)
 
 ## Next up: BandLab migration
 - **Project import:** a guided "Bring your projects to YartLab" flow. Accepts BandLab project exports (stems, multitrack ZIP, MIDI) with drag-and-drop. Rebuilds tracks, tempo, key and clip positions, then opens the result in the Studio. Shows a per-project report of what imported and what didn't.
@@ -37,17 +37,20 @@
 ## BandLab fidelity reference (from BandLab's public help/blog)
 - **Studio layout:** the Mix Editor has the track list on the left with volume, pan, M and S, the timeline in the center, a MIDI editor (piano roll) as a bottom panel, and an effects panel for the selected track.
 - **FX presets by track type:** BandLab ships 50+ vocal, 40+ guitar and 20+ bass presets. Each preset is a chain, e.g. Noise Gate, EQ, Compressor, DeEsser, Reverb, Delay.
-- **Named effects to match:** Visual EQ, One Knob effects, Vocal Verb, Shimmer, Bit Bandit, Clean Limiter, Gater, Shaper, Multi-Band Comp, Voice Cleaner. Our current 44-plugin list is generic and must be replaced with BandLab's names and categories.
-- **AutoPitch:** 24 effects in 4 categories (Essentials, Hip Hop, Hyperpop, Sci-Fi). The free ones are Classic, Modern Rap, Big Harmony, Duet, Robot and Simulacrum.
-- **Automation:** an automation lane toggled with the A key, volume/pan/FX breakpoints, and MIDI mapping.
+- **Named effects to match:** ~~Visual EQ, One Knob effects (8), Vocal Verb, Shimmer, Bit Bandit, Clean Limiter, Gater, Shaper, Multi-Band Comp, Voice Cleaner.~~ (Done in `src/lib/plugins-and-presets.ts`.)
+- **AutoPitch:** ~~24 effects in 4 categories (Essentials, Hip Hop, Hyperpop, Sci-Fi). The free ones are Classic, Modern Rap, Big Harmony, Duet, Robot and Simulacrum.~~ (Done in `src/components/yart/studio/autopitch-panel.tsx`.)
+- **Automation:** ~~an automation lane toggled with the A key, volume/pan/FX breakpoints~~ (interactive SVG breakpoint lane + `A` key + `Auto` button done in `studio-daw.tsx`). MIDI mapping still to do.
 - **Removed from our Studio:** the Sounds drawer (not in BandLab). The remaining side drawers (Collab, Plugins) need review.
 - **Needed:** real BandLab screenshots, to match spacing, colors and iconography exactly.
 
 ## Research notes (BandLab Studio, from their public docs and blog)
 - **Layout:** track list on the left (name, volume, pan, M/S). Timeline in the center. Per-track Effects/Instrument panel on the right. MIDI piano roll in the bottom panel, opened by double-clicking a region. There are Mix View and Track View modes, plus an Automation toggle on the timeline (volume, pan, FX params).
 - **FX UI:** you click an effect slot, pick from a browser by category, and each effect has its own preset list and knob controls. Presets are per effect type, and effects have a bypass toggle.
-- **AutoPitch:** the default view in the instrument panel for vocal tracks. It has 24 vocal effects in 4 categories (Essentials, Hip Hop, Hyperpop, Sci-Fi). Examples: Classic, Modern Rap, Big Harmony, Duet, Robot, Simulacrum. YartLab should use original names and presets.
-- **Other effects:** One Knobs (Brighter, Echo, Punchy, Room, Toasty, Bassy, Leveller, Dirty), Visual EQ, Vocal Verb, Gater.
+- **AutoPitch:** ~~the default view in the instrument panel for vocal tracks. It has 24 vocal effects in 4 categories (Essentials, Hip Hop, Hyperpop, Sci-Fi). Examples: Classic, Modern Rap, Big Harmony, Duet, Robot, Simulacrum.~~ (Done in `autopitch-panel.tsx`. Correction rate dial is 1–100%.)
+- **Top transport bar:** undo/redo, rewind/play/stop/record (purple ombre circle instead of red)/loop, bars:beats + mm:ss clock, clickable BPM, time signature (4/4), metronome toggle, Save/Publish.
+- **Automation toggle:** button located directly above the track headers and toggled with the `A` key; draws breakpoints for volume, pan, and FX parameters.
+- **Bottom-left Fx Effects tab:** opens the FX chain panel with `+ Create New Preset`, `My Presets`, `+ Add Effect`, bypass toggle, reorder, and rotary knobs.
+- **9 flagship BandLab effects:** Visual EQ, One Knobs (8: Brighter, Echo, Punchy, Room, Toasty, Bassy, Leveller, Dirty), Vocal Verb, Shimmer, Bit Bandit, Clean Limiter, Gater, Shaper, Multi-Band Comp.
 - **Import:** drag-and-drop or an Import Audio/MIDI button. Supported types are WAV/MP3/MIDI/video. Cakewalk can download BandLab projects as track regions, track mixdowns or a project mixdown.
 - **Import plan:** accept those stems and MIDI downloads as the YartLab import path. That is the legal and reliable route.
 

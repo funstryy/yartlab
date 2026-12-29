@@ -79,7 +79,7 @@ export function PluginImporterPanel({
   // Tab 3: Custom Plugin Builder
   const [customName, setCustomName] = useState("My Tape Saturation VST");
   const [customDsp, setCustomDsp] = useState<FxPluginDef["dspKind"]>("overdrive");
-  const [customAccent, setCustomAccent] = useState("#3b5bff");
+  const [customAccent, setCustomAccent] = useState("#a855f7");
   const [customDesc, setCustomDesc] = useState("Custom warm analog drive & tone shaper built in YartStudio.");
   const [customCode, setCustomCode] = useState(
     `// Custom Web Audio DSP Script\n// Params: drive (0-100), tone (Hz), mix (%)\nexport function process(ctx, input, output, params) {\n  // Routed through YartStudio WaveShaper + BiquadFilter graph\n}`,
@@ -268,7 +268,7 @@ export function PluginImporterPanel({
               onClick={() => setTab(t.id)}
               className={`inline-flex items-center gap-1.5 border-b-2 px-4 py-2.5 text-xs font-semibold transition cursor-pointer ${
                 active
-                  ? "border-[#3b5bff] text-[#3b5bff]"
+                  ? "border-[#a855f7] text-[#a855f7]"
                   : isModal
                     ? "border-transparent text-[#8e95a3] hover:text-white"
                     : "border-transparent text-[#5d646e] hover:text-[#222529]"
@@ -293,7 +293,7 @@ export function PluginImporterPanel({
                   value={presetName}
                   onChange={(e) => setPresetName(e.target.value)}
                   placeholder="e.g. My Main BandLab Vocal Preset"
-                  className={`w-full rounded-lg border px-3 py-2 text-xs focus:border-[#3b5bff] focus:outline-none ${
+                  className={`w-full rounded-lg border px-3 py-2 text-xs focus:border-[#a855f7] focus:outline-none ${
                     isModal
                       ? "border-[#2c303d] bg-[#0e1015] text-white"
                       : "border-[#d5dce3] bg-white text-[#222529]"
@@ -310,7 +310,7 @@ export function PluginImporterPanel({
                   value={bandlabInput}
                   onChange={(e) => setBandlabInput(e.target.value)}
                   placeholder="Paste https://www.bandlab.com/effect-presets/... OR a chain like: Noise Gate -45dB -> BL 1176 -> EQ3-M -> DeEsser -> Studio Reverb 25%"
-                  className={`w-full rounded-lg border p-3 font-mono text-xs focus:border-[#3b5bff] focus:outline-none ${
+                  className={`w-full rounded-lg border p-3 font-mono text-xs focus:border-[#a855f7] focus:outline-none ${
                     isModal
                       ? "border-[#2c303d] bg-[#0e1015] text-white"
                       : "border-[#d5dce3] bg-[#f8f9fb] text-[#222529]"
@@ -322,7 +322,7 @@ export function PluginImporterPanel({
                 <button
                   type="button"
                   onClick={() => handleTransferBandLab(true)}
-                  className="inline-flex h-9 items-center gap-1.5 rounded-full bg-[#3b5bff] px-5 text-xs font-semibold text-white hover:bg-[#2947e6] cursor-pointer"
+                  className="inline-flex h-9 items-center gap-1.5 rounded-full bg-[#a855f7] px-5 text-xs font-semibold text-white hover:bg-[#7c3aed] cursor-pointer"
                 >
                   Transfer &amp; Apply Now <ArrowRight className="h-3.5 w-3.5" />
                 </button>
@@ -331,7 +331,7 @@ export function PluginImporterPanel({
                   onClick={() => handleTransferBandLab(false)}
                   className={`inline-flex h-9 items-center gap-1.5 rounded-full border px-4 text-xs font-semibold cursor-pointer ${
                     isModal
-                      ? "border-[#313646] bg-[#1a1d26] text-white hover:border-[#3b5bff]"
+                      ? "border-[#313646] bg-[#1a1d26] text-white hover:border-[#a855f7]"
                       : "border-[#d5dce3] bg-white text-[#222529] hover:bg-[#f0f3f5]"
                   }`}
                 >
@@ -340,8 +340,8 @@ export function PluginImporterPanel({
                 <label
                   className={`inline-flex h-9 items-center gap-1.5 rounded-full border border-dashed px-4 text-xs font-semibold cursor-pointer ${
                     isModal
-                      ? "border-[#3b5bff]/50 text-[#9bb0ff] hover:bg-[#3b5bff]/10"
-                      : "border-[#3b5bff] text-[#3b5bff] hover:bg-[#3b5bff]/5"
+                      ? "border-[#a855f7]/50 text-[#9bb0ff] hover:bg-[#a855f7]/10"
+                      : "border-[#a855f7] text-[#a855f7] hover:bg-[#a855f7]/5"
                   }`}
                 >
                   <FileJson className="h-3.5 w-3.5" /> Upload .json / .blpreset
@@ -408,7 +408,7 @@ export function PluginImporterPanel({
                           <button
                             type="button"
                             onClick={() => onPresetImported(preset, true)}
-                            className="rounded-full bg-[#3b5bff] px-2.5 py-0.5 text-[10px] font-semibold text-white hover:bg-[#2947e6] cursor-pointer"
+                            className="rounded-full bg-[#a855f7] px-2.5 py-0.5 text-[10px] font-semibold text-white hover:bg-[#7c3aed] cursor-pointer"
                           >
                             Apply
                           </button>
@@ -454,18 +454,18 @@ export function PluginImporterPanel({
               <label
                 className={`flex flex-col items-center justify-center rounded-2xl border-2 border-dashed p-7 text-center transition cursor-pointer ${
                   isModal
-                    ? "border-[#3b5bff]/50 bg-[#101219] hover:border-[#3b5bff]"
-                    : "border-[#3b5bff]/40 bg-[#f5f7ff] hover:border-[#3b5bff]"
+                    ? "border-[#a855f7]/50 bg-[#101219] hover:border-[#a855f7]"
+                    : "border-[#a855f7]/40 bg-[#f5f7ff] hover:border-[#a855f7]"
                 }`}
               >
-                <Upload className="h-8 w-8 text-[#3b5bff] mb-2" />
+                <Upload className="h-8 w-8 text-[#a855f7] mb-2" />
                 <div className="text-sm font-semibold">
                   {vstBusy ? "Inspecting plugin binary..." : "Drop VST3, AU, DLL, CLAP, FXP, FXB, WASM, or JS Plugin"}
                 </div>
                 <p className="text-xs opacity-70 mt-1 max-w-md">
                   Parses binary <code>.fxp</code> / <code>.fxb</code> presets &amp; native VST headers, executes Web Audio <code>.js</code> / <code>.wasm</code> modules natively, and mounts desktop VSTs via live Web Audio DSP wrappers.
                 </p>
-                <span className="mt-3 rounded-full bg-[#3b5bff] px-4 py-1.5 text-xs font-semibold text-white">
+                <span className="mt-3 rounded-full bg-[#a855f7] px-4 py-1.5 text-xs font-semibold text-white">
                   Choose Plugin File
                 </span>
                 <input
@@ -500,8 +500,8 @@ export function PluginImporterPanel({
                       onClick={() => handleCreateQuickVst(item.name, item.format, item.dsp)}
                       className={`rounded-xl border p-2.5 text-left transition cursor-pointer ${
                         isModal
-                          ? "border-[#272b38] bg-[#101218] hover:border-[#3b5bff]"
-                          : "border-[#e2e7ec] bg-white hover:border-[#3b5bff]"
+                          ? "border-[#272b38] bg-[#101218] hover:border-[#a855f7]"
+                          : "border-[#e2e7ec] bg-white hover:border-[#a855f7]"
                       }`}
                     >
                       <div className="text-xs font-semibold">{item.name}</div>
@@ -554,7 +554,7 @@ export function PluginImporterPanel({
                                 },
                               ])
                             }
-                            className="rounded-full bg-[#3b5bff] p-1.5 text-white hover:bg-[#2947e6] cursor-pointer"
+                            className="rounded-full bg-[#a855f7] p-1.5 text-white hover:bg-[#7c3aed] cursor-pointer"
                             title="Audition plugin"
                           >
                             <Play className="h-3 w-3 fill-current" />
@@ -589,7 +589,7 @@ export function PluginImporterPanel({
                   type="text"
                   value={customName}
                   onChange={(e) => setCustomName(e.target.value)}
-                  className={`w-full rounded-lg border px-3 py-2 text-xs focus:border-[#3b5bff] focus:outline-none ${
+                  className={`w-full rounded-lg border px-3 py-2 text-xs focus:border-[#a855f7] focus:outline-none ${
                     isModal ? "border-[#2c303d] bg-[#0e1015] text-white" : "border-[#d5dce3] bg-white text-[#222529]"
                   }`}
                 />
@@ -629,14 +629,14 @@ export function PluginImporterPanel({
                   type="text"
                   value={customDesc}
                   onChange={(e) => setCustomDesc(e.target.value)}
-                  className={`w-full rounded-lg border px-3 py-2 text-xs focus:border-[#3b5bff] focus:outline-none ${
+                  className={`w-full rounded-lg border px-3 py-2 text-xs focus:border-[#a855f7] focus:outline-none ${
                     isModal ? "border-[#2c303d] bg-[#0e1015] text-white" : "border-[#d5dce3] bg-white text-[#222529]"
                   }`}
                 />
               </div>
               <button
                 type="submit"
-                className="inline-flex h-9 items-center gap-1.5 rounded-full bg-[#3b5bff] px-5 text-xs font-semibold text-white hover:bg-[#2947e6] cursor-pointer"
+                className="inline-flex h-9 items-center gap-1.5 rounded-full bg-[#a855f7] px-5 text-xs font-semibold text-white hover:bg-[#7c3aed] cursor-pointer"
               >
                 Build &amp; Install Plugin
               </button>
@@ -653,7 +653,7 @@ export function PluginImporterPanel({
                 rows={10}
                 value={customCode}
                 onChange={(e) => setCustomCode(e.target.value)}
-                className={`w-full rounded-xl border p-3 font-mono text-[11px] leading-relaxed focus:border-[#3b5bff] focus:outline-none ${
+                className={`w-full rounded-xl border p-3 font-mono text-[11px] leading-relaxed focus:border-[#a855f7] focus:outline-none ${
                   isModal ? "border-[#2c303d] bg-[#0d0f14] text-[#9bb0ff]" : "border-[#d5dce3] bg-[#0f1117] text-[#9bb0ff]"
                 }`}
               />

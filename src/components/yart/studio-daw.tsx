@@ -204,6 +204,11 @@ export function StudioDaw() {
   const [rightDrawer, setRightDrawer] = useState<RightDrawer>("sounds");
   const [collabSubTab, setCollabSubTab] = useState<CollabSubTab>("room");
   const [addTrackOpen, setAddTrackOpen] = useState(false);
+  const [showAutomation, setShowAutomation] = useState(false);
+  const [automationParam, setAutomationParam] = useState<"Volume" | "Pan" | "FX Mix">("Volume");
+  const [automationPoints, setAutomationPoints] = useState<
+    Record<string, Array<{ bar: number; value: number }>>
+  >({});
   const [lyricsText, setLyricsText] = useState(
     "[Verse 1]\nLate night lights across the glass\nKick hits low, the shadows pass\n\n[Hook]\nKeep the signal running clean\nEvery frequency in between",
   );
@@ -612,6 +617,10 @@ export function StudioDaw() {
       if (editorTab === "sampler") return;
       const tag = (e.target as HTMLElement | null)?.tagName;
       if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
+      if (e.key.toLowerCase() === "a" && !e.metaKey && !e.ctrlKey && !e.altKey) {
+        setShowAutomation((prev) => !prev);
+        return;
+      }
       const midi = KEYBOARD_MAP[e.key.toLowerCase()];
       if (!midi) return;
       const cur = tracksRef.current.find((t) => t.id === selectedTrackId);
@@ -1867,13 +1876,27 @@ export function StudioDaw() {
             {/* RULER ROW */}
             <div className="sticky top-0 z-20 flex h-8 border-b border-[#2e1f4d] bg-[#110923]/95 backdrop-blur-sm">
               <div className="sticky left-0 z-30 flex w-[248px] shrink-0 items-center justify-between border-r border-[#2e1f4d] bg-[#110923] px-2.5">
-                <button
-                  type="button"
-                  onClick={() => setAddTrackOpen(true)}
-                  className="inline-flex h-6 items-center gap-1 rounded bg-[#241645] px-2.5 text-[11px] font-medium text-white hover:bg-[#321e60] cursor-pointer"
-                >
-                  <Plus className="h-3 w-3 text-[#c084fc]" /> Add Track
-                </button>
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setAddTrackOpen(true)}
+                    className="inline-flex h-6 items-center gap-1 rounded bg-[#241645] px-2 text-[11px] font-medium text-white hover:bg-[#321e60] cursor-pointer"
+                  >
+                    <Plus className="h-3 w-3 text-[#c084fc]" /> Add
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setShowAutomation((prev) => !prev)}
+                    title="Toggle Automation (A)"
+                    className={`inline-flex h-6 items-center rounded px-2 text-[10px] font-semibold uppercase tracking-wide transition cursor-pointer ${
+                      showAutomation
+                        ? "bg-gradient-to-r from-[#7c3aed] to-[#a855f7] text-white shadow-[0_0_10px_rgba(168,85,247,0.4)]"
+                        : "bg-[#1a1033] text-[#9b89c4] hover:text-white"
+                    }`}
+                  >
+                    Auto
+                  </button>
+                </div>
                 <div className="flex items-center gap-1 font-mono text-[10px] text-[#9b89c4]">
                   {[4, 8].map((b) => (
                     <button
@@ -1924,6 +1947,99 @@ export function StudioDaw() {
                 className="pointer-events-none absolute top-0 bottom-0 z-10 w-[1.5px] bg-[#e9d5ff] shadow-[0_0_8px_rgba(192,132,252,0.85)]"
                 style={{ left: 248 + (smoothStep / 16) * BAR_WIDTH }}
               />
+
+              {showAutomation && selectedTrack && (() => {
+                const laneKey = `${selectedTrack.id}:${automationParam}`;
+                const pts = (automationPoints[laneKey] ?? [
+                  { bar: 0, value: 0.72 },
+                  { bar: 4, value: 0.85 },
+                  { bar: 8, value: 0.6 },
+                ]).sort((a, b) => a.bar - b.bar);
+                const laneW = TOTAL_BARS * BAR_WIDTH;
+                const laneH = 44;
+                const poly = pts
+                  .map((p) => `${(p.bar / TOTAL_BARS) * laneW},${(1 - p.value) * laneH}`)
+                  .join(" ");
+                return (
+                  <div className="flex h-[56px] border-b border-[#3a2566] bg-[linear-gradient(90deg,#1b0f38_0%,#0f0820_100%)]">
+                    <div className="sticky left-0 z-20 flex w-[248px] shrink-0 items-center justify-between border-r border-[#2e1f4d] bg-[#140a2b] px-2.5">
+                      <div className="min-w-0">
+                        <div className="truncate text-[10px] font-semibold uppercase tracking-wider text-[#c084fc]">
+                          {selectedTrack.name} · Auto
+                        </div>
+                        <select
+                          value={automationParam}
+                          onChange={(e) =>
+                            setAutomationParam(e.target.value as "Volume" | "Pan" | "FX Mix")
+                          }
+                          aria-label="Automation parameter"
+                          className="mt-0.5 rounded border border-[#322059] bg-[#0e081c] px-1.5 py-0.5 text-[10px] text-white"
+                        >
+                          <option value="Volume">Volume</option>
+                          <option value="Pan">Pan</option>
+                          <option value="FX Mix">FX Mix</option>
+                        </select>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setAutomationPoints((prev) => {
+                            const next = { ...prev };
+                            delete next[laneKey];
+                            return next;
+                          })
+                        }
+                        className="rounded px-1.5 py-0.5 text-[10px] text-[#9b89c4] hover:bg-[#241645] hover:text-white cursor-pointer"
+                      >
+                        Reset
+                      </button>
+                    </div>
+                    <div
+                      className="relative flex-1 cursor-crosshair py-1.5"
+                      title="Click to add an automation breakpoint"
+                      onClick={(e) => {
+                        const rect = e.currentTarget.getBoundingClientRect();
+                        const bar = Math.max(
+                          0,
+                          Math.min(TOTAL_BARS, ((e.clientX - rect.left) / rect.width) * TOTAL_BARS),
+                        );
+                        const value = Math.max(
+                          0,
+                          Math.min(1, 1 - (e.clientY - rect.top) / rect.height),
+                        );
+                        setAutomationPoints((prev) => ({
+                          ...prev,
+                          [laneKey]: [...pts, { bar: Number(bar.toFixed(2)), value: Number(value.toFixed(2)) }],
+                        }));
+                      }}
+                    >
+                      <svg
+                        viewBox={`0 0 ${laneW} ${laneH}`}
+                        preserveAspectRatio="none"
+                        className="h-full w-full overflow-visible"
+                      >
+                        <polyline
+                          fill="none"
+                          stroke="#a855f7"
+                          strokeWidth="2"
+                          points={poly}
+                        />
+                        {pts.map((p, idx) => (
+                          <circle
+                            key={`${p.bar}-${idx}`}
+                            cx={(p.bar / TOTAL_BARS) * laneW}
+                            cy={(1 - p.value) * laneH}
+                            r="4"
+                            fill="#ffffff"
+                            stroke="#a855f7"
+                            strokeWidth="2"
+                          />
+                        ))}
+                      </svg>
+                    </div>
+                  </div>
+                );
+              })()}
 
               {tracks.map((track) => {
                 const isSelected = track.id === selectedTrack?.id;
@@ -2299,7 +2415,7 @@ export function StudioDaw() {
                       value={inviteHandle}
                       onChange={(e) => setInviteHandle(e.target.value)}
                       placeholder="Invite @handle"
-                      className="flex-1 min-w-0 rounded border border-[#2a2d36] bg-[#0e0f12] px-2.5 py-1.5 text-xs text-white focus:border-[#3b5bff] focus:outline-none"
+                      className="flex-1 min-w-0 rounded border border-[#2a2d36] bg-[#0e0f12] px-2.5 py-1.5 text-xs text-white focus:border-[#a855f7] focus:outline-none"
                     />
                     <select
                       value={inviteRole}
@@ -2314,7 +2430,7 @@ export function StudioDaw() {
                   </div>
                   <button
                     type="submit"
-                    className="w-full inline-flex items-center justify-center gap-1.5 rounded bg-[#3b5bff] py-1.5 text-xs font-semibold text-white hover:bg-[#2947e6] cursor-pointer"
+                    className="w-full inline-flex items-center justify-center gap-1.5 rounded bg-[#a855f7] py-1.5 text-xs font-semibold text-white hover:bg-[#7c3aed] cursor-pointer"
                   >
                     <UserPlus className="h-3.5 w-3.5" /> Add Collaborator
                   </button>
@@ -2347,9 +2463,9 @@ export function StudioDaw() {
                       value={commentText}
                       onChange={(e) => setCommentText(e.target.value)}
                       placeholder={`Note at Bar ${Math.floor(playheadStep / 16) + 1}...`}
-                      className="flex-1 min-w-0 rounded border border-[#2a2d36] bg-[#0e0f12] px-2.5 py-1.5 text-xs text-white focus:border-[#3b5bff] focus:outline-none"
+                      className="flex-1 min-w-0 rounded border border-[#2a2d36] bg-[#0e0f12] px-2.5 py-1.5 text-xs text-white focus:border-[#a855f7] focus:outline-none"
                     />
-                    <button type="submit" className="rounded bg-[#242730] px-2.5 text-white hover:bg-[#3b5bff] cursor-pointer">
+                    <button type="submit" className="rounded bg-[#242730] px-2.5 text-white hover:bg-[#a855f7] cursor-pointer">
                       <Send className="h-3.5 w-3.5" />
                     </button>
                   </form>
@@ -2369,7 +2485,7 @@ export function StudioDaw() {
                     value={revisionNote}
                     onChange={(e) => setRevisionNote(e.target.value)}
                     placeholder="Revision note..."
-                    className="w-full rounded border border-[#2a2d36] bg-[#16181e] px-2.5 py-1.5 text-xs text-white focus:border-[#3b5bff] focus:outline-none"
+                    className="w-full rounded border border-[#2a2d36] bg-[#16181e] px-2.5 py-1.5 text-xs text-white focus:border-[#a855f7] focus:outline-none"
                   />
                   <button
                     type="submit"
@@ -2687,7 +2803,7 @@ export function StudioDaw() {
                             yartAudio.triggerInstrumentNote(60, patch.engineVoice, selectedTrack.volume, selectedTrack.pan, selectedTrack.fxChain);
                           }
                         }}
-                        className="rounded-md border border-[#2c303d] bg-[#181a22] px-2.5 py-1 text-xs font-medium text-white focus:border-[#3b5bff] focus:outline-none"
+                        className="rounded-md border border-[#2c303d] bg-[#181a22] px-2.5 py-1 text-xs font-medium text-white focus:border-[#a855f7] focus:outline-none"
                       >
                         {VIRTUAL_INSTRUMENTS.map((inst) => (
                           <option key={inst.id} value={inst.id}>
@@ -2719,7 +2835,7 @@ export function StudioDaw() {
                         }
                         className={`h-[11px] px-1.5 text-left font-mono text-[9px] leading-none rounded-l-[2px] cursor-pointer ${
                           activeKbdMidi === key.midi
-                            ? "bg-[#3b5bff] text-white"
+                            ? "bg-[#a855f7] text-white"
                             : key.black
                               ? "bg-[#1e2027] text-[#8e95a3]"
                               : "bg-[#e4e7ec] text-[#111214] font-semibold"
@@ -2762,7 +2878,7 @@ export function StudioDaw() {
 
             {editorTab === "editor" && selectedTrack.kind === "audio" && (
               <div className="flex h-full flex-col items-center justify-center text-center space-y-3">
-                <Mic className="h-6 w-6 text-[#3b5bff]" />
+                <Mic className="h-6 w-6 text-[#a855f7]" />
                 <div className="text-sm font-medium text-white">{selectedTrack.name} · Vocal / Audio Source</div>
                 <p className="max-w-lg text-xs text-[#8e95a3]">
                   Decoded PCM audio waveform renders directly on the timeline. Open FX for 42+ stompbox plugins &amp; BandLab Preset Transfer, or AutoPitch for real-time vocal tuning.
@@ -2771,14 +2887,14 @@ export function StudioDaw() {
                   <button
                     type="button"
                     onClick={() => setEditorTab("fx")}
-                    className="rounded-full bg-[#3b5bff] px-4 py-1.5 text-xs font-semibold text-white hover:bg-[#2947e6] cursor-pointer"
+                    className="rounded-full bg-[#a855f7] px-4 py-1.5 text-xs font-semibold text-white hover:bg-[#7c3aed] cursor-pointer"
                   >
                     Open FX Pedalboard ({selectedTrack.fxChain?.length ?? 0})
                   </button>
                   <button
                     type="button"
                     onClick={() => setEditorTab("autopitch")}
-                    className="rounded-full border border-[#2f3442] bg-[#1a1c24] px-4 py-1.5 text-xs font-semibold text-white hover:border-[#3b5bff] cursor-pointer"
+                    className="rounded-full border border-[#2f3442] bg-[#1a1c24] px-4 py-1.5 text-xs font-semibold text-white hover:border-[#a855f7] cursor-pointer"
                   >
                     Open AutoPitch
                   </button>
@@ -2830,7 +2946,7 @@ export function StudioDaw() {
                 value={lyricsText}
                 onChange={(e) => setLyricsText(e.target.value)}
                 aria-label="Song lyrics and notes"
-                className="h-full w-full resize-none rounded-lg border border-[#242730] bg-[#141519] p-3 font-sans text-sm leading-relaxed text-[#e4e6eb] focus:border-[#3b5bff] focus:outline-none"
+                className="h-full w-full resize-none rounded-lg border border-[#242730] bg-[#141519] p-3 font-sans text-sm leading-relaxed text-[#e4e6eb] focus:border-[#a855f7] focus:outline-none"
               />
             )}
           </div>
@@ -2859,7 +2975,7 @@ export function StudioDaw() {
               {[
                 { kind: "audio" as const, title: "Voice / Audio", desc: "Mic recording, AutoPitch & FX", icon: Mic, accent: "#ef4444" },
                 { kind: "synth" as const, title: "Virtual Instruments", desc: "17+ keys, synths, strings & MIDI", icon: Music, accent: "#a855f7" },
-                { kind: "drums" as const, title: "Drum Machine", desc: "6-lane 808 & kit step sequencer", icon: Drum, accent: "#3b5bff" },
+                { kind: "drums" as const, title: "Drum Machine", desc: "6-lane 808 & kit step sequencer", icon: Drum, accent: "#a855f7" },
                 { kind: "sampler" as const, title: "Sampler", desc: "16-pad custom audio chopper", icon: Grid, accent: "#f59e0b" },
                 { kind: "guitar" as const, title: "Guitar", desc: "Tube amps, cabs & pedals", icon: Guitar, accent: "#ec4899" },
                 { kind: "bass" as const, title: "Bass", desc: "808 subs, Reese & bass cabs", icon: Sliders, accent: "#10b981" },
@@ -2870,7 +2986,7 @@ export function StudioDaw() {
                     key={card.title}
                     type="button"
                     onClick={() => addNewTrack(card.kind)}
-                    className="flex flex-col items-start rounded-xl border border-[#2a2d36] bg-[#101115] p-3.5 text-left hover:border-[#3b5bff] transition cursor-pointer"
+                    className="flex flex-col items-start rounded-xl border border-[#2a2d36] bg-[#101115] p-3.5 text-left hover:border-[#a855f7] transition cursor-pointer"
                   >
                     <div
                       className="flex h-9 w-9 items-center justify-center rounded-lg mb-2.5"
@@ -2886,8 +3002,8 @@ export function StudioDaw() {
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-1">
-              <label className="flex items-center justify-center gap-2 rounded-xl border border-dashed border-[#343842] bg-[#101115] py-3 text-xs font-medium text-[#c7cdd8] hover:border-[#3b5bff] hover:text-white cursor-pointer">
-                <Upload className="h-4 w-4 text-[#3b5bff]" />
+              <label className="flex items-center justify-center gap-2 rounded-xl border border-dashed border-[#343842] bg-[#101115] py-3 text-xs font-medium text-[#c7cdd8] hover:border-[#a855f7] hover:text-white cursor-pointer">
+                <Upload className="h-4 w-4 text-[#a855f7]" />
                 Import Audio File (WAV / MP3)
                 <input type="file" accept="audio/*" onChange={handleImportAudioFile} className="sr-only" />
               </label>
@@ -2898,9 +3014,9 @@ export function StudioDaw() {
                   setAddTrackOpen(false);
                   setRightDrawer("sounds");
                 }}
-                className="flex items-center justify-center gap-2 rounded-xl border border-[#2d323e] bg-[#101115] py-3 text-xs font-medium text-[#c7cdd8] hover:border-[#3b5bff] hover:text-white cursor-pointer"
+                className="flex items-center justify-center gap-2 rounded-xl border border-[#2d323e] bg-[#101115] py-3 text-xs font-medium text-[#c7cdd8] hover:border-[#a855f7] hover:text-white cursor-pointer"
               >
-                <Disc3 className="h-4 w-4 text-[#3b5bff]" />
+                <Disc3 className="h-4 w-4 text-[#a855f7]" />
                 Browse YartLab Loops
               </button>
             </div>

@@ -107,7 +107,7 @@ export function TunerPanel() {
             <div className="absolute left-1/2 top-0 bottom-0 w-[2px] -translate-x-1/2 bg-emerald-400/70" />
             <div
               className={`absolute top-0 bottom-0 w-2.5 rounded-full transition-all ${
-                inTune ? "bg-emerald-400" : "bg-[#3b5bff]"
+                inTune ? "bg-emerald-400" : "bg-[#a855f7]"
               }`}
               style={{ left: `calc(${50 + clampedCents}% - 5px)` }}
             />
@@ -125,7 +125,7 @@ export function TunerPanel() {
             type="button"
             onClick={toggleMicTuner}
             className={`inline-flex items-center gap-2 rounded-full px-4 py-2 text-xs font-semibold cursor-pointer ${
-              listening ? "bg-red-600 text-white" : "bg-[#3b5bff] text-white hover:bg-[#2947e6]"
+              listening ? "bg-red-600 text-white" : "bg-[#a855f7] text-white hover:bg-[#7c3aed]"
             }`}
           >
             {listening ? <MicOff className="h-3.5 w-3.5" /> : <Mic className="h-3.5 w-3.5" />}
@@ -161,9 +161,9 @@ export function TunerPanel() {
                 yartAudio.playReferenceTone(s.hz);
                 setDetected({ note: s.note, hz: s.hz, cents: 0 });
               }}
-              className="flex items-center gap-2 rounded-lg border border-[#2a2e3b] bg-[#161822] px-3.5 py-2 text-xs font-semibold text-white hover:border-[#3b5bff] cursor-pointer"
+              className="flex items-center gap-2 rounded-lg border border-[#2a2e3b] bg-[#161822] px-3.5 py-2 text-xs font-semibold text-white hover:border-[#a855f7] cursor-pointer"
             >
-              <Volume2 className="h-3.5 w-3.5 text-[#3b5bff]" />
+              <Volume2 className="h-3.5 w-3.5 text-[#a855f7]" />
               <span>{s.note}</span>
               <span className="font-mono text-[10px] text-[#7c828f]">{s.hz}Hz</span>
             </button>

@@ -12,9 +12,13 @@
   --yart-muted: #5d646e;
   --yart-surface-grey: #f0f3f5;
   --yart-white: #ffffff;
-  --yart-accent: #3b5bff;
-  --yart-accent-hover: #2947e6;
+  --yart-accent: #7c3aed;
+  --yart-accent-hover: #6d28d9;
+  --yart-accent-glow: #a855f7;
   --yart-border: #e2e7ec;
+  --yart-studio-bg: #08050f;
+  --yart-studio-surface: #120b24;
+  --yart-studio-border: #2a1d47;
 }
 
 @layer base {
