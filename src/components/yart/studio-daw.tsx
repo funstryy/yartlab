@@ -40,6 +40,9 @@ import {
   Cpu,
   Activity,
   Guitar,
+  ZoomIn,
+  ZoomOut,
+  Magnet,
 } from "lucide-react";
 import { yartAudio, type InstrumentType } from "@/lib/audio-engine";
 import { generateSamples } from "@/lib/catalog-data";
@@ -101,8 +104,7 @@ import {
 type EditorTab = "editor" | "fx" | "autopitch" | "sampler" | "tuner" | "lyrics";
 type RightDrawer = "none" | "lyrics";
 
-const TOTAL_BARS = 8;
-const BAR_WIDTH = 160;
+const TOTAL_BARS = 24;
 
 const PIANO_KEYS = [
   { midi: 67, label: "G4", black: false, kbd: "u" },
@@ -201,6 +203,11 @@ export function StudioDaw() {
   const [playheadStep, setPlayheadStep] = useState(0);
   const [smoothStep, setSmoothStep] = useState(0);
   const [masterVol, setMasterVol] = useState(0.82);
+  const [zoomLevel, setZoomLevel] = useState(1);
+  const [snapToGrid, setSnapToGrid] = useState(false);
+  const barWidth = Math.round(140 * zoomLevel);
+  const rulerRef = useRef<HTMLDivElement | null>(null);
+  const isScrubbingRef = useRef(false);
 
   const [editorOpen, setEditorOpen] = useState(true);
   const [editorTab, setEditorTab] = useState<EditorTab>("fx");
@@ -768,11 +775,19 @@ export function StudioDaw() {
     setSmoothStep(0);
   };
 
-  const handleJumpToBar = (barIndex: number) => {
-    const step = barIndex * 16;
-    stepRef.current = step;
-    setPlayheadStep(step);
-    setSmoothStep(step);
+  const seekFromClientX = (clientX: number, forceFree = false) => {
+    const el = rulerRef.current;
+    if (!el) return;
+    const rect = el.getBoundingClientRect();
+    const x = Math.max(0, Math.min(rect.width, clientX - rect.left));
+    const rawStep = (x / barWidth) * 16;
+    const exactStep =
+      snapToGrid && !forceFree
+        ? Math.round(rawStep)
+        : Math.max(0, Math.min(TOTAL_BARS * 16, rawStep));
+    stepRef.current = Math.floor(exactStep);
+    setPlayheadStep(Math.floor(exactStep));
+    setSmoothStep(exactStep);
   };
 
   const handleSaveRevision = (customNote?: string, overrideTracks?: DawTrack[]) => {
@@ -1881,80 +1896,149 @@ export function StudioDaw() {
             background: "linear-gradient(180deg, #08050e 0%, #120926 52%, #1a0d36 100%)",
           }}
         >
-          <div style={{ minWidth: 248 + TOTAL_BARS * BAR_WIDTH }}>
-            {/* RULER ROW */}
-            <div className="sticky top-0 z-20 flex h-8 border-b border-[#2e1f4d] bg-[#110923]/95 backdrop-blur-sm">
+          <div style={{ minWidth: 248 + TOTAL_BARS * barWidth }}>
+            {/* BANDLAB RULER ROW WITH CONTINUOUS DRAGGABLE PLAYHEAD + SNAP + ZOOM */}
+            <div className="sticky top-0 z-20 flex h-9 border-b border-[#2e1f4d] bg-[#110923]/95 backdrop-blur-sm select-none">
               <div className="sticky left-0 z-30 flex w-[248px] shrink-0 items-center justify-between border-r border-[#2e1f4d] bg-[#110923] px-2.5">
-                <div className="flex items-center gap-1.5">
-                  <button
-                    type="button"
-                    onClick={() => setAddTrackOpen(true)}
-                    className="inline-flex h-6 items-center gap-1 rounded bg-[#241645] px-2 text-[11px] font-medium text-white hover:bg-[#321e60] cursor-pointer"
-                  >
-                    <Plus className="h-3 w-3 text-[#c084fc]" /> Add
-                  </button>
+                <button
+                  type="button"
+                  onClick={() => setAddTrackOpen(true)}
+                  className="inline-flex h-7 items-center gap-1.5 rounded-full border border-[#3a2566] bg-[#1a1033] px-3 text-xs font-semibold text-white hover:border-[#a855f7] cursor-pointer"
+                >
+                  <Plus className="h-3.5 w-3.5 text-[#c084fc]" /> Add Track
+                </button>
+                <div className="flex items-center gap-1">
                   <button
                     type="button"
                     onClick={() => setShowAutomation((prev) => !prev)}
                     title="Toggle Automation (A)"
-                    className={`inline-flex h-6 items-center rounded px-2 text-[10px] font-semibold uppercase tracking-wide transition cursor-pointer ${
+                    className={`inline-flex h-7 items-center rounded-full px-2.5 text-[10px] font-semibold uppercase tracking-wide transition cursor-pointer ${
                       showAutomation
-                        ? "bg-gradient-to-r from-[#7c3aed] to-[#a855f7] text-white shadow-[0_0_10px_rgba(168,85,247,0.4)]"
+                        ? "bg-gradient-to-r from-[#7c3aed] to-[#a855f7] text-white"
                         : "bg-[#1a1033] text-[#9b89c4] hover:text-white"
                     }`}
                   >
                     Auto
                   </button>
-                </div>
-                <div className="flex items-center gap-1 font-mono text-[10px] text-[#9b89c4]">
-                  {[4, 8].map((b) => (
-                    <button
-                      key={b}
-                      type="button"
-                      onClick={() => setLoopBars(b)}
-                      className={`rounded px-1.5 py-0.5 cursor-pointer ${
-                        loopBars === b ? "bg-[#7c3aed]/50 text-white" : "hover:text-white"
-                      }`}
-                    >
-                      {b}B
-                    </button>
-                  ))}
+                  <div className="flex items-center gap-0.5 font-mono text-[10px] text-[#9b89c4]">
+                    {[4, 8].map((b) => (
+                      <button
+                        key={b}
+                        type="button"
+                        onClick={() => setLoopBars(b)}
+                        className={`rounded px-1.5 py-0.5 cursor-pointer ${
+                          loopBars === b ? "bg-[#7c3aed]/50 text-white" : "hover:text-white"
+                        }`}
+                      >
+                        {b}B
+                      </button>
+                    ))}
+                  </div>
                 </div>
               </div>
 
-              <div className="relative flex" style={{ width: TOTAL_BARS * BAR_WIDTH }}>
+              {/* INTERACTIVE DRAGGABLE RULER — CLICK OR DRAG ANYWHERE TO MOVE PLAYHEAD SMOOTHLY */}
+              <div
+                ref={rulerRef}
+                className="relative flex cursor-ew-resize touch-none"
+                style={{ width: TOTAL_BARS * barWidth }}
+                onPointerDown={(e) => {
+                  (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+                  isScrubbingRef.current = true;
+                  seekFromClientX(e.clientX, e.shiftKey);
+                }}
+                onPointerMove={(e) => {
+                  if (!isScrubbingRef.current) return;
+                  seekFromClientX(e.clientX, e.shiftKey);
+                }}
+                onPointerUp={() => {
+                  isScrubbingRef.current = false;
+                }}
+                onWheel={(e) => {
+                  if (e.ctrlKey || e.metaKey) {
+                    e.preventDefault();
+                    setZoomLevel((z) => Math.max(0.4, Math.min(4, Number((z + (e.deltaY < 0 ? 0.2 : -0.2)).toFixed(2)))));
+                  }
+                }}
+              >
                 {loopEnabled && (
                   <div
                     className="pointer-events-none absolute top-0 left-0 h-[3px] bg-gradient-to-r from-[#a855f7] via-[#ec4899] to-[#7c3aed]"
-                    style={{ width: loopBars * BAR_WIDTH }}
+                    style={{ width: loopBars * barWidth }}
                   />
                 )}
                 {Array.from({ length: TOTAL_BARS }, (_, bar) => {
                   const hasComment = comments.some((c) => c.bar === bar + 1);
                   return (
-                    <button
+                    <div
                       key={bar}
-                      type="button"
-                      onClick={() => handleJumpToBar(bar)}
-                      style={{ width: BAR_WIDTH }}
-                      className="relative flex items-end justify-between border-r border-[#2c1e4a] px-1.5 pb-1 text-left font-mono text-[10px] text-[#a493c9] hover:bg-purple-500/10 cursor-pointer"
+                      style={{ width: barWidth }}
+                      className="relative flex items-end justify-between border-r border-[#2c1e4a] px-1.5 pb-1 text-left font-mono text-[10px] text-[#a493c9] pointer-events-none"
                     >
                       <span className="inline-flex items-center gap-1 font-semibold text-[#efe8ff]">
                         {bar + 1}
                         {hasComment && <span className="h-1.5 w-1.5 rounded-full bg-amber-400" />}
                       </span>
-                      <span className="text-[9px] text-[#5e4b85]">.2 &nbsp; .3 &nbsp; .4</span>
-                    </button>
+                      {barWidth >= 100 && (
+                        <span className="text-[9px] text-[#6d5999]">
+                          {barWidth >= 220 ? `${bar + 1}.2   ${bar + 1}.3   ${bar + 1}.4` : ".2  .3  .4"}
+                        </span>
+                      )}
+                    </div>
                   );
                 })}
+
+                {/* BANDLAB WHITE PLAYHEAD TOP HANDLE IN RULER */}
+                <div
+                  className="pointer-events-none absolute top-0 bottom-0 z-30"
+                  style={{ left: (smoothStep / 16) * barWidth }}
+                >
+                  <div className=" -ml-[6px] h-3.5 w-3 rounded-b-sm bg-white shadow-[0_0_8px_rgba(255,255,255,0.85)]" />
+                  <div className="w-[1.5px] h-full bg-white" />
+                </div>
+              </div>
+
+              {/* STICKY TOP-RIGHT SNAP & ZOOM CONTROLS (BANDLAB s06.png / fx4.png) */}
+              <div className="sticky right-0 z-30 flex items-center gap-1 border-l border-[#2e1f4d] bg-[#110923]/95 px-2 backdrop-blur-sm">
+                <button
+                  type="button"
+                  onClick={() => setSnapToGrid((s) => !s)}
+                  title={snapToGrid ? "Snap to Grid: ON (click for free scrub)" : "Snap to Grid: OFF (free smooth scrub)"}
+                  className={`flex h-7 w-7 items-center justify-center rounded-md transition cursor-pointer ${
+                    snapToGrid ? "bg-[#7c3aed] text-white" : "text-[#9b89c4] hover:bg-[#1e1238] hover:text-white"
+                  }`}
+                >
+                  <Magnet className="h-3.5 w-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setZoomLevel((z) => Math.max(0.4, Number((z - 0.25).toFixed(2))))}
+                  title="Zoom Out"
+                  aria-label="Zoom Out"
+                  className="flex h-7 w-7 items-center justify-center rounded-md text-[#c9bce8] hover:bg-[#1e1238] hover:text-white cursor-pointer"
+                >
+                  <ZoomOut className="h-3.5 w-3.5" />
+                </button>
+                <span className="font-mono text-[10px] text-[#9b89c4] w-9 text-center">
+                  {Math.round(zoomLevel * 100)}%
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setZoomLevel((z) => Math.min(4, Number((z + 0.25).toFixed(2))))}
+                  title="Zoom In"
+                  aria-label="Zoom In"
+                  className="flex h-7 w-7 items-center justify-center rounded-md text-[#c9bce8] hover:bg-[#1e1238] hover:text-white cursor-pointer"
+                >
+                  <ZoomIn className="h-3.5 w-3.5" />
+                </button>
               </div>
             </div>
 
-            {/* TRACK ROWS + SMOOTH 60FPS PLAYHEAD */}
+            {/* TRACK ROWS + SMOOTH 60FPS FULL-HEIGHT WHITE PLAYHEAD */}
             <div className="relative">
               <div
-                className="pointer-events-none absolute top-0 bottom-0 z-10 w-[1.5px] bg-[#e9d5ff] shadow-[0_0_8px_rgba(192,132,252,0.85)]"
-                style={{ left: 248 + (smoothStep / 16) * BAR_WIDTH }}
+                className="pointer-events-none absolute top-0 bottom-0 z-10 w-[1.5px] bg-white shadow-[0_0_8px_rgba(255,255,255,0.75)]"
+                style={{ left: 248 + (smoothStep / 16) * barWidth }}
               />
 
               {showAutomation && selectedTrack && (() => {
@@ -1964,7 +2048,7 @@ export function StudioDaw() {
                   { bar: 4, value: 0.85 },
                   { bar: 8, value: 0.6 },
                 ]).sort((a, b) => a.bar - b.bar);
-                const laneW = TOTAL_BARS * BAR_WIDTH;
+                const laneW = TOTAL_BARS * barWidth;
                 const laneH = 44;
                 const poly = pts
                   .map((p) => `${(p.bar / TOTAL_BARS) * laneW},${(1 - p.value) * laneH}`)
@@ -2050,16 +2134,17 @@ export function StudioDaw() {
                 );
               })()}
 
-              {tracks.map((track) => {
+              {tracks.map((track, trackIdx) => {
                 const isSelected = track.id === selectedTrack?.id;
                 const drumPeaksCache =
                   track.kind === "drums" && track.drumPattern ? track.drumPattern : null;
                 const peerOnTrack = activeRemotePeers.find((p) => p.editingTrackId === track.id);
+                const panAngle = track.pan * 135;
 
                 return (
                   <div
                     key={track.id}
-                    className={`flex h-[80px] border-b border-[#23173d] ${
+                    className={`flex h-[84px] border-b border-[#23173d] ${
                       track.isLiveRecording
                         ? "bg-rose-950/25"
                         : isSelected
@@ -2067,52 +2152,48 @@ export function StudioDaw() {
                           : "bg-transparent hover:bg-purple-950/20"
                     }`}
                   >
-                    {/* BANDLAB-STYLE COMPACT TRACK HEADER — PURPLE-BLACK OMBRE */}
+                    {/* BANDLAB-EXACT TRACK HEADER (s06.png) */}
                     <div
                       onClick={() => setSelectedTrackId(track.id)}
-                      className={`sticky left-0 z-20 flex w-[248px] shrink-0 items-center gap-2 border-r border-[#2e1f4d] px-2 cursor-pointer ${
+                      className={`sticky left-0 z-20 flex w-[248px] shrink-0 flex-col justify-between border-r border-[#2e1f4d] px-3 py-2 cursor-pointer ${
                         isSelected
                           ? "bg-[linear-gradient(90deg,#25144a_0%,#180d31_100%)]"
                           : "bg-[#100820]/95 hover:bg-[#170c2e]"
                       }`}
                     >
-                      {/* Far-left stacked M / S buttons */}
-                      <div className="flex flex-col gap-1 shrink-0">
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            updateTrack(track.id, (t) => ({ ...t, muted: !t.muted }));
-                          }}
-                          className={`h-5 w-5 rounded-[3px] text-[10px] font-semibold cursor-pointer ${
-                            track.muted ? "bg-rose-600 text-white" : "bg-[#231542] text-[#a493c9] hover:text-white"
-                          }`}
-                        >
-                          M
-                        </button>
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            updateTrack(track.id, (t) => ({ ...t, solo: !t.solo }));
-                          }}
-                          className={`h-5 w-5 rounded-[3px] text-[10px] font-semibold cursor-pointer ${
-                            track.solo ? "bg-amber-400 text-black" : "bg-[#231542] text-[#a493c9] hover:text-white"
-                          }`}
-                        >
-                          S
-                        </button>
-                      </div>
-
-                      <div className="flex-1 min-w-0 space-y-1.5">
-                        <div className="flex items-center justify-between gap-1.5">
-                          <div className="flex items-center gap-1.5 min-w-0">
-                            <span
-                              className={`h-2.5 w-2.5 rounded-[2px] shrink-0 ${track.isLiveRecording ? "animate-ping" : ""}`}
-                              style={{ backgroundColor: track.isLiveRecording ? "#f43f5e" : track.color }}
-                            />
-                            <span className="truncate text-xs font-medium text-white">{track.name}</span>
-                          </div>
+                      {/* Row 1: 01 Track Name + M / S + remove */}
+                      <div className="flex items-center justify-between gap-1.5">
+                        <div className="flex items-center gap-1.5 min-w-0">
+                          <span className="font-mono text-[10px] font-semibold text-[#9b89c4] shrink-0">
+                            {String(trackIdx + 1).padStart(2, "0")}
+                          </span>
+                          <span className="truncate text-xs font-semibold text-white">{track.name}</span>
+                        </div>
+                        <div className="flex items-center gap-1 shrink-0">
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              updateTrack(track.id, (t) => ({ ...t, muted: !t.muted }));
+                            }}
+                            className={`h-5 w-5 rounded text-[10px] font-bold cursor-pointer ${
+                              track.muted ? "bg-rose-600 text-white" : "bg-[#231542] text-[#a493c9] hover:text-white"
+                            }`}
+                          >
+                            M
+                          </button>
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              updateTrack(track.id, (t) => ({ ...t, solo: !t.solo }));
+                            }}
+                            className={`h-5 w-5 rounded text-[10px] font-bold cursor-pointer ${
+                              track.solo ? "bg-amber-400 text-black" : "bg-[#231542] text-[#a493c9] hover:text-white"
+                            }`}
+                          >
+                            S
+                          </button>
                           {tracks.length > 1 && !track.isLiveRecording && (
                             <button
                               type="button"
@@ -2121,65 +2202,92 @@ export function StudioDaw() {
                                 setTracks((prev) => prev.filter((t) => t.id !== track.id));
                                 broadcastTrackDelete(track.id);
                               }}
-                              className="text-[#7865a3] hover:text-rose-400 cursor-pointer"
+                              aria-label={`Remove ${track.name}`}
+                              className="text-[#7865a3] hover:text-rose-400 cursor-pointer ml-0.5"
                             >
                               <X className="h-3 w-3" />
                             </button>
                           )}
                         </div>
+                      </div>
 
-                        <div className="flex items-center gap-2">
-                          <input
-                            type="range"
-                            min={0}
-                            max={1}
-                            step={0.02}
-                            value={track.volume}
-                            onClick={(e) => e.stopPropagation()}
-                            onChange={(e) =>
-                              updateTrack(track.id, (t) => ({ ...t, volume: Number(e.target.value) }))
-                            }
-                            className="flex-1 h-1 accent-[#c084fc]"
-                            aria-label={`${track.name} volume`}
-                          />
+                      {/* Row 2: BandLab Colored FX Pill Badge */}
+                      <div className="flex items-center justify-between gap-2">
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setSelectedTrackId(track.id);
+                            setEditorOpen(true);
+                            setEditorTab("fx");
+                          }}
+                          className="inline-flex max-w-[165px] items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-semibold text-white truncate cursor-pointer hover:brightness-110"
+                          style={{
+                            backgroundColor:
+                              (track.fxChain?.length ?? 0) > 0 ? track.color : "#251647",
+                          }}
+                        >
+                          <span className="italic font-bold">FX</span>
+                          <span className="truncate">
+                            {track.activePresetName ||
+                              ((track.fxChain?.length ?? 0) > 0 ? `${track.fxChain?.length} active` : "+FX")}
+                          </span>
+                        </button>
+                        {track.isLiveRecording ? (
+                          <span className="text-[10px] text-rose-400 font-semibold animate-pulse">● REC</span>
+                        ) : peerOnTrack ? (
+                          <span className="text-[10px] text-[#c084fc] truncate">{peerOnTrack.handle}</span>
+                        ) : null}
+                      </div>
+
+                      {/* Row 3: Horizontal Volume Slider + White Circular L/R Pan Knob */}
+                      <div className="flex items-center gap-2.5">
+                        <input
+                          type="range"
+                          min={0}
+                          max={1}
+                          step={0.02}
+                          value={track.volume}
+                          onClick={(e) => e.stopPropagation()}
+                          onChange={(e) =>
+                            updateTrack(track.id, (t) => ({ ...t, volume: Number(e.target.value) }))
+                          }
+                          className="flex-1 h-1 accent-[#a855f7]"
+                          aria-label={`${track.name} volume`}
+                        />
+                        <div
+                          className="flex items-center gap-0.5 shrink-0 select-none"
+                          title={`Pan: ${track.pan === 0 ? "Center" : track.pan < 0 ? `L${Math.round(-track.pan * 100)}` : `R${Math.round(track.pan * 100)}`} (double-click to center)`}
+                          onClick={(e) => e.stopPropagation()}
+                          onDoubleClick={() => updateTrack(track.id, (t) => ({ ...t, pan: 0 }))}
+                        >
+                          <span className="text-[8px] font-mono text-[#7c6ba3]">L</span>
                           <button
                             type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              setSelectedTrackId(track.id);
-                              setEditorOpen(true);
-                              setEditorTab("fx");
+                            onClick={() => {
+                              const nextPan = track.pan < -0.3 ? 0 : track.pan > 0.3 ? -0.6 : 0.6;
+                              updateTrack(track.id, (t) => ({ ...t, pan: nextPan }));
                             }}
-                            className="rounded-[3px] bg-[#251647] px-1.5 py-0.5 text-[10px] font-medium text-[#d8c7ff] hover:bg-[#7c3aed] hover:text-white cursor-pointer"
+                            aria-label={`${track.name} pan`}
+                            className="relative flex h-5 w-5 items-center justify-center rounded-full bg-white shadow cursor-pointer"
                           >
-                            FX
+                            <span
+                              className="block h-2 w-[2px] rounded-full bg-[#120b22] origin-bottom"
+                              style={{ transform: `translateY(-2px) rotate(${panAngle}deg)` }}
+                            />
                           </button>
-                        </div>
-
-                        <div className="flex items-center justify-between text-[10px] text-[#9480bf]">
-                          {track.isLiveRecording ? (
-                            <span className="inline-flex items-center gap-1 text-rose-400 font-semibold truncate">
-                              ● REC LIVE · {track.recordingBy ?? "collab"}
-                            </span>
-                          ) : peerOnTrack ? (
-                            <span className="truncate text-[#c084fc] font-medium">
-                              {peerOnTrack.handle} editing
-                            </span>
-                          ) : (
-                            <span className="truncate">{track.addedBy ?? "@you"}</span>
-                          )}
-                          <span className="font-mono">{Math.round(track.volume * 100)}%</span>
+                          <span className="text-[8px] font-mono text-[#7c6ba3]">R</span>
                         </div>
                       </div>
                     </div>
 
                     {/* TIMELINE LANE WITH SUB-BEAT GRIDLINES & LIVE VOCAL / WAVEFORM / MIDI CLIPS */}
-                    <div className="relative flex" style={{ width: TOTAL_BARS * BAR_WIDTH }}>
+                    <div className="relative flex" style={{ width: TOTAL_BARS * barWidth }}>
                       {Array.from({ length: TOTAL_BARS }, (_, bar) => (
                         <div
                           key={bar}
                           onClick={() => addClipAtBar(track.id, bar)}
-                          style={{ width: BAR_WIDTH }}
+                          style={{ width: barWidth }}
                           className="relative h-full border-r border-[#271b42] hover:bg-purple-500/[0.04] cursor-cell flex"
                         >
                           <div className="flex-1 border-r border-[#1a1130]" />
@@ -2219,8 +2327,8 @@ export function StudioDaw() {
                               setEditorTab("editor");
                             }}
                             style={{
-                              left: clip.startBar * BAR_WIDTH + 1,
-                              width: Math.max(44, clip.lengthBars * BAR_WIDTH - 2),
+                              left: clip.startBar * barWidth + 1,
+                              width: Math.max(44, clip.lengthBars * barWidth - 2),
                               backgroundColor: track.isLiveRecording ? "rgba(244,63,94,0.22)" : `${track.color}26`,
                               borderColor: track.isLiveRecording
                                 ? "#f43f5e"
@@ -2282,7 +2390,7 @@ export function StudioDaw() {
                             return (
                               <div
                                 key={bar}
-                                style={{ width: BAR_WIDTH }}
+                                style={{ width: barWidth }}
                                 className="relative flex items-end justify-center border-r border-purple-400/25 px-2 pb-1"
                                 onClick={(e) => {
                                   e.stopPropagation();
