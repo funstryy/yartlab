@@ -88,9 +88,67 @@ export function PluginImporterPanel({
 
   const allPlugins = getAllFxPlugins();
 
-  const handleTransferBandLab = (applyNow: boolean) => {
-    if (!bandlabInput.trim()) return;
-    const res = parseBandLabPresetInput(bandlabInput, presetName);
+  const [transferBusy, setTransferBusy] = useState(false);
+
+  const handleTransferBandLab = async (applyNow: boolean) => {
+    const raw = bandlabInput.trim();
+    if (!raw) return;
+
+    // If user pasted a BandLab preset URL, fetch its real metadata & effects server-side first!
+    if (/^https?:\/\//i.test(raw)) {
+      setTransferBusy(true);
+      setTransferReport("Fetching BandLab preset link...");
+      try {
+        const resp = await fetch("/api/bandlab-import", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ url: raw, mode: "preset" }),
+        });
+        const data = (await resp.json()) as {
+          ok?: boolean;
+          error?: string;
+          title?: string;
+          author?: string;
+          description?: string;
+          effects?: Array<{ slug: string; params?: Record<string, number>; bypass?: boolean }>;
+        };
+        if (!resp.ok || !data.ok) {
+          setTransferReport(data.error || "Could not read BandLab preset link. Paste the effect list or JSON instead.");
+          return;
+        }
+        const finalName = presetName.trim() || data.title || "BandLab Preset";
+        let parseSource = raw;
+        if (data.effects && data.effects.length > 0) {
+          parseSource = JSON.stringify({
+            name: finalName,
+            effects: data.effects.map((e) => ({
+              slug: e.slug,
+              enabled: !e.bypass,
+              params: e.params ?? {},
+            })),
+          });
+        } else {
+          // Combine real fetched BandLab title + description so our parser maps the exact style & effects
+          parseSource = `${finalName} ${data.description ?? ""}`.trim();
+        }
+        const res = parseBandLabPresetInput(parseSource, finalName);
+        res.preset.sourceUrl = raw;
+        res.preset.author = data.author || "BandLab Creator";
+        saveUserPreset(res.preset);
+        onPresetImported(res.preset, applyNow);
+        setTransferReport(`Imported "${res.preset.name}" from BandLab link (${res.preset.modules.length} effects)!`);
+      } catch {
+        const res = parseBandLabPresetInput(raw, presetName);
+        saveUserPreset(res.preset);
+        onPresetImported(res.preset, applyNow);
+        setTransferReport(`${res.summary} Saved "${res.preset.name}" to your Presets.`);
+      } finally {
+        setTransferBusy(false);
+      }
+      return;
+    }
+
+    const res = parseBandLabPresetInput(raw, presetName);
     saveUserPreset(res.preset);
     onPresetImported(res.preset, applyNow);
     setTransferReport(`${res.summary} Saved "${res.preset.name}" to your Presets.`);

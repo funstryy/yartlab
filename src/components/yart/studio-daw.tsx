@@ -283,6 +283,7 @@ export function StudioDaw() {
     trackId: string;
     clipId: string;
     startX: number;
+    startY: number;
     origStartBar: number;
     origLengthBars: number;
   } | null>(null);
@@ -317,6 +318,7 @@ export function StudioDaw() {
   const [previewLoopId, setPreviewLoopId] = useState<string | null>(null);
 
   const audioBuffersRef = useRef<Record<string, AudioBuffer>>({});
+  const clipBuffersRef = useRef<Record<string, AudioBuffer>>({});
   const tracksRef = useRef(tracks);
   const loopEnabledRef = useRef(loopEnabled);
   const loopBarsRef = useRef(loopBars);
@@ -325,6 +327,7 @@ export function StudioDaw() {
   const lastStepTimestampRef = useRef(0);
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const localRecordingTrackIdRef = useRef<string | null>(null);
+  const localRecordingClipIdRef = useRef<string | null>(null);
   const localRecTimerRef = useRef<number | null>(null);
   const localRecStreamRef = useRef<MediaStream | null>(null);
   const remoteSimTimerRef = useRef<number | null>(null);
@@ -932,7 +935,7 @@ export function StudioDaw() {
         } else if (track.kind === "sampler" && stepInBar % 4 === 0) {
           yartAudio.triggerSamplerPad((stepInBar / 4) % 8, { gain: effVol, fxChain: track.fxChain });
         } else if (track.kind === "audio") {
-          const decoded = audioBuffersRef.current[track.id];
+          const decoded = clipBuffersRef.current[activeClip.id] ?? audioBuffersRef.current[track.id];
           const clipStartStep = Math.round(activeClip.startBar * 16);
           const clipEndStep = Math.max(
             clipStartStep + 1,
@@ -952,16 +955,6 @@ export function StudioDaw() {
               offsetSec,
               remainingSec,
               track.autoPitch,
-            );
-          } else if (!decoded && stepInBar % 4 === 0) {
-            yartAudio.triggerInstrumentNote(
-              60 + ((stepInBar + i * 2) % 7),
-              "rhodes",
-              effVol * 0.55,
-              track.pan,
-              track.fxChain,
-              track.autoPitch,
-              0.24,
             );
           }
         }
@@ -1343,35 +1336,57 @@ export function StudioDaw() {
       return;
     }
 
-    const recId = nextId("trk-mic");
     const secPerBar = (60 / bpm) * 4;
     const msPerBar = secPerBar * 1000;
     const startBar = Number(Math.max(0, Math.min(TOTAL_BARS - 0.25, smoothStep / 16)).toFixed(3));
-    const liveTrack: DawTrack = {
-      id: recId,
-      name: `${activeDisplayName}'s Vocal Take`,
-      kind: "audio",
-      color: "#ec4899",
-      volume: 0.85,
-      pan: 0,
-      muted: false,
-      solo: false,
-      fx: { ...DEFAULT_FX },
-      autoPitch: { ...DEFAULT_AUTOPITCH, enabled: true, strength: 70, mode: "Modern Rap", key: "C", scale: "Minor" },
-      voiceCleaner: true,
-      addedBy: activeHandle,
-      lastEditedBy: activeHandle,
-      updatedAtMs: nowMs(),
-      isLiveRecording: true,
-      recordingBy: activeHandle,
-      livePeaks: [],
-      liveProgressBars: 0.05,
-      clips: [{ id: nextId("clip-rec"), name: `Vocal Take (${activeHandle})`, startBar, lengthBars: 0.05 }],
-    };
+    const currentSelected = tracksRef.current.find((t) => t.id === selectedTrackId);
+    const reuseSelectedAudio = Boolean(currentSelected && currentSelected.kind === "audio");
+    const recId = reuseSelectedAudio && currentSelected ? currentSelected.id : nextId("trk-mic");
+    const recClipId = nextId("clip-rec");
+    const newClip = { id: recClipId, name: "Voice/Audio", startBar, lengthBars: 0.05 };
+
+    let liveTrack: DawTrack;
+    if (reuseSelectedAudio && currentSelected) {
+      liveTrack = {
+        ...currentSelected,
+        lastEditedBy: activeHandle,
+        updatedAtMs: nowMs(),
+        isLiveRecording: true,
+        recordingBy: activeHandle,
+        livePeaks: [],
+        liveProgressBars: 0.05,
+        clips: [...currentSelected.clips, newClip],
+      };
+      setTracks((prev) => prev.map((t) => (t.id === recId ? liveTrack : t)));
+    } else {
+      liveTrack = {
+        id: recId,
+        name: "Voice/Audio",
+        kind: "audio",
+        color: "#3b82f6",
+        volume: 0.85,
+        pan: 0,
+        muted: false,
+        solo: false,
+        fx: { ...DEFAULT_FX },
+        autoPitch: { ...DEFAULT_AUTOPITCH },
+        voiceCleaner: false,
+        addedBy: activeHandle,
+        lastEditedBy: activeHandle,
+        updatedAtMs: nowMs(),
+        isLiveRecording: true,
+        recordingBy: activeHandle,
+        livePeaks: [],
+        liveProgressBars: 0.05,
+        clips: [newClip],
+      };
+      setTracks((prev) => [...prev, liveTrack]);
+      setSelectedTrackId(recId);
+    }
 
     localRecordingTrackIdRef.current = recId;
-    setTracks((prev) => [...prev, liveTrack]);
-    setSelectedTrackId(recId);
+    localRecordingClipIdRef.current = recClipId;
+    setSelectedClipRef({ trackId: recId, clipId: recClipId });
     transportRef.current?.send({
       type: "live-rec-start",
       senderId: clientTabIdRef.current,
@@ -1477,6 +1492,7 @@ export function StudioDaw() {
             const arrBuf = await blob.arrayBuffer();
             const decoded = await ctx.decodeAudioData(arrBuf);
             audioBuffersRef.current[recId] = decoded;
+            clipBuffersRef.current[recClipId] = decoded;
             // Exact clip length from real decoded audio duration so visual waveform matches playback 1-to-1!
             exactBars = decoded.duration / secPerBar;
             const peaks = extractAudioBufferPeaks(decoded, 1024);
@@ -1498,7 +1514,7 @@ export function StudioDaw() {
                   liveProgressBars: undefined,
                   audioUrl: url,
                   audioDataUrl,
-                  clips: t.clips.map((c, idx) => (idx === 0 ? { ...c, lengthBars: finalBars } : c)),
+                  clips: t.clips.map((c) => (c.id === recClipId ? { ...c, lengthBars: finalBars } : c)),
                 }
               : t,
           ),
@@ -1515,14 +1531,15 @@ export function StudioDaw() {
           sentAt: nowMs(),
         });
         localRecordingTrackIdRef.current = null;
-        flashBanner("Mic take auto-saved & synced to collaborators!");
+        localRecordingClipIdRef.current = null;
+        flashBanner("Mic take saved on current track!");
       };
 
       recStartWall = performance.now();
       recorder.start(200);
       setIsRecording(true);
       setIsPlaying(true);
-      flashBanner("Recording mic live — collaborators see your waveform in real time (silent to them)");
+      flashBanner("Recording mic live on selected track");
 
       localRecTimerRef.current = window.setInterval(() => {
         tickCount += 1;
@@ -1552,7 +1569,7 @@ export function StudioDaw() {
                   ...t,
                   livePeaks: [...livePeaksBuf],
                   liveProgressBars: progBars,
-                  clips: t.clips.map((c, idx) => (idx === 0 ? { ...c, lengthBars: progBars } : c)),
+                  clips: t.clips.map((c) => (c.id === recClipId ? { ...c, lengthBars: progBars } : c)),
                 }
               : t,
           ),
@@ -1721,7 +1738,7 @@ export function StudioDaw() {
       addedBy: activeHandle,
       lastEditedBy: activeHandle,
       updatedAtMs: nowMs(),
-      clips: [{ id: nextId("clip"), name: customName ?? "Region 1", startBar: 0, lengthBars: 4 }],
+      clips: kind === "audio" ? [] : [{ id: nextId("clip"), name: customName ?? "Region 1", startBar: 0, lengthBars: 4 }],
       drumPattern:
         kind === "drums"
           ? {
@@ -2852,6 +2869,7 @@ export function StudioDaw() {
                                 trackId: track.id,
                                 clipId: clip.id,
                                 startX: e.clientX,
+                                startY: e.clientY,
                                 origStartBar: clip.startBar,
                                 origLengthBars: clip.lengthBars,
                               };
@@ -2869,6 +2887,44 @@ export function StudioDaw() {
                                   0,
                                   Math.min(TOTAL_BARS - drag.origLengthBars, Number(snapped.toFixed(3))),
                                 );
+
+                                // Allow vertical drag to move clip onto another track lane!
+                                const deltaY = e.clientY - drag.startY;
+                                if (Math.abs(deltaY) >= 56) {
+                                  const dir = deltaY > 0 ? 1 : -1;
+                                  const curIdx = tracksRef.current.findIndex((t) => t.id === drag.trackId);
+                                  const targetTrack = tracksRef.current[curIdx + dir];
+                                  if (targetTrack && targetTrack.kind === track.kind && !targetTrack.isLiveRecording) {
+                                    const movingClip = tracksRef.current[curIdx]?.clips.find((c) => c.id === drag.clipId);
+                                    if (movingClip) {
+                                      // Preserve audio buffer & peaks on the target track
+                                      const buf = clipBuffersRef.current[drag.clipId] ?? audioBuffersRef.current[drag.trackId];
+                                      if (buf) {
+                                        clipBuffersRef.current[drag.clipId] = buf;
+                                        if (!audioBuffersRef.current[targetTrack.id]) {
+                                          audioBuffersRef.current[targetTrack.id] = buf;
+                                        }
+                                      }
+                                      setTracks((prev) =>
+                                        prev.map((t) => {
+                                          if (t.id === drag.trackId) {
+                                            return { ...t, clips: t.clips.filter((c) => c.id !== drag.clipId) };
+                                          }
+                                          if (t.id === targetTrack.id) {
+                                            return { ...t, clips: [...t.clips, { ...movingClip, startBar: nextStart }] };
+                                          }
+                                          return t;
+                                        }),
+                                      );
+                                      drag.trackId = targetTrack.id;
+                                      drag.startY = e.clientY;
+                                      setSelectedTrackId(targetTrack.id);
+                                      setSelectedClipRef({ trackId: targetTrack.id, clipId: drag.clipId });
+                                      return;
+                                    }
+                                  }
+                                }
+
                                 updateTrack(drag.trackId, (t) => ({
                                   ...t,
                                   clips: t.clips.map((c) => (c.id === drag.clipId ? { ...c, startBar: nextStart } : c)),
@@ -2969,6 +3025,7 @@ export function StudioDaw() {
                                     trackId: track.id,
                                     clipId: clip.id,
                                     startX: e.clientX,
+                                    startY: e.clientY,
                                     origStartBar: clip.startBar,
                                     origLengthBars: clip.lengthBars,
                                   };

@@ -49,6 +49,9 @@ function detectBpmFromName(name: string): number | undefined {
 export function BandLabImportModal({ open, onClose, onImportComplete }: BandLabImportModalProps) {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [dragging, setDragging] = useState(false);
+  const [projectUrl, setProjectUrl] = useState("");
+  const [linkBusy, setLinkBusy] = useState(false);
+  const [linkStatus, setLinkStatus] = useState<string | null>(null);
   const [projectTitle, setProjectTitle] = useState("");
   const [presetText, setPresetText] = useState("");
   const [report, setReport] = useState<ImportedReportItem[]>([]);
@@ -57,6 +60,102 @@ export function BandLabImportModal({ open, onClose, onImportComplete }: BandLabI
   const idCounter = useRef(1);
 
   if (!open) return null;
+
+  const handleImportProjectLink = async () => {
+    const raw = projectUrl.trim();
+    if (!raw) return;
+    setLinkBusy(true);
+    setLinkStatus("Fetching BandLab project link...");
+    try {
+      const resp = await fetch("/api/bandlab-import", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ url: raw, mode: "project" }),
+      });
+      const data = (await resp.json()) as {
+        ok?: boolean;
+        error?: string;
+        title?: string;
+        author?: string;
+        bpm?: number;
+        audioUrl?: string | null;
+        isPrivate?: boolean;
+      };
+      if (!resp.ok || !data.ok) {
+        setLinkStatus(data.error || "Could not read that BandLab link.");
+        return;
+      }
+
+      const importedTitle = data.title || "BandLab Project";
+      const importedBpm = data.bpm ?? 120;
+      const proxiedAudio = data.audioUrl ? `/api/bandlab-import?audio=${encodeURIComponent(data.audioUrl)}` : undefined;
+
+      const importedTrack: DawTrack = {
+        id: `imp-bl-${idCounter.current++}`,
+        name: importedTitle,
+        kind: "audio",
+        color: "#a855f7",
+        volume: 0.85,
+        pan: 0,
+        muted: false,
+        solo: false,
+        fx: { ...DEFAULT_FX },
+        fxChain: [],
+        autoPitch: { ...DEFAULT_AUTOPITCH },
+        audioDataUrl: proxiedAudio,
+        addedBy: data.author || "@bandlab",
+        clips: proxiedAudio
+          ? [{ id: `imp-clip-${idCounter.current++}`, name: importedTitle, startBar: 0, lengthBars: 8 }]
+          : [],
+      };
+
+      const vocalTrack: DawTrack = {
+        id: `imp-bl-vox-${idCounter.current++}`,
+        name: "Voice/Audio",
+        kind: "audio",
+        color: "#3b82f6",
+        volume: 0.85,
+        pan: 0,
+        muted: false,
+        solo: false,
+        fx: { ...DEFAULT_FX },
+        fxChain: [],
+        autoPitch: { ...DEFAULT_AUTOPITCH },
+        addedBy: "@you",
+        clips: [],
+      };
+
+      setProjectTitle(importedTitle);
+      setDetectedBpm(importedBpm);
+
+      if (data.isPrivate && !proxiedAudio) {
+        setPendingTracks((prev) => [...prev, importedTrack, vocalTrack]);
+        setReport((prev) => [
+          ...prev,
+          {
+            fileName: importedTitle,
+            trackName: importedTitle,
+            status: "imported",
+            detail: `Private BandLab link (${importedBpm} BPM) — project shell ready; drop stems below or click Import to open.`,
+          },
+        ]);
+        setLinkStatus(`Loaded "${importedTitle}" (${importedBpm} BPM). Private BandLab audio requires dropping exported stems below.`);
+      } else {
+        onImportComplete({
+          projectName: importedTitle,
+          bpm: importedBpm,
+          tracks: [importedTrack, vocalTrack],
+        });
+        setProjectUrl("");
+        setLinkStatus(null);
+        onClose();
+      }
+    } catch {
+      setLinkStatus("Network error while fetching BandLab link.");
+    } finally {
+      setLinkBusy(false);
+    }
+  };
 
   const processFiles = (fileList: FileList | File[]) => {
     const files = Array.from(fileList);
@@ -119,6 +218,7 @@ export function BandLabImportModal({ open, onClose, onImportComplete }: BandLabI
         activePresetName: isVocal && presetName ? presetName : undefined,
         autoPitch: isVocal ? { ...DEFAULT_AUTOPITCH, enabled: true } : undefined,
         audioUrl: objectUrl,
+        audioDataUrl: objectUrl,
         addedBy: "@import",
         clips: [
           {
@@ -162,17 +262,19 @@ export function BandLabImportModal({ open, onClose, onImportComplete }: BandLabI
     setReport([]);
     setProjectTitle("");
     setPresetText("");
+    setProjectUrl("");
+    setLinkStatus(null);
     onClose();
   };
 
   return (
     <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm">
-      <div className="w-full max-w-lg rounded-2xl border border-[#322059] bg-gradient-to-b from-[#170c30] to-[#0b0616] p-5 text-white shadow-2xl">
+      <div className="w-full max-w-lg rounded-2xl border border-[#322059] bg-gradient-to-b from-[#170c30] to-[#0b0616] p-5 text-white shadow-2xl max-h-[90vh] overflow-y-auto">
         <div className="flex items-start justify-between gap-3">
           <div>
-            <h2 className="text-base font-bold text-white">Bring your BandLab project to YartLab</h2>
+            <h2 className="text-base font-bold text-white">Import BandLab Project to YartLab</h2>
             <p className="mt-0.5 text-xs text-[#b6a6d9]">
-              In BandLab Studio, open <span className="text-white font-medium">Project &rarr; Download &rarr; Tracks</span> (WAV or M4A stems), then drop the downloaded stems here.
+              Paste any BandLab project/track link below, or drop exported WAV/M4A stems.
             </p>
           </div>
           <button
@@ -183,6 +285,31 @@ export function BandLabImportModal({ open, onClose, onImportComplete }: BandLabI
           >
             <X className="h-4 w-4" />
           </button>
+        </div>
+
+        {/* PASTE BANDLAB PROJECT LINK */}
+        <div className="mt-4 rounded-xl border border-[#3a2663] bg-[#120926] p-3.5 space-y-2">
+          <label className="block text-[11px] font-semibold text-[#e9d5ff]">
+            Paste BandLab Project / Track Link
+          </label>
+          <div className="flex items-center gap-2">
+            <input
+              type="url"
+              value={projectUrl}
+              onChange={(e) => setProjectUrl(e.target.value)}
+              placeholder="https://www.bandlab.com/track/... or /studio?id=..."
+              className="flex-1 h-9 rounded-lg border border-[#322059] bg-[#0a0614] px-3 text-xs text-white placeholder:text-[#7a68a6] focus:border-[#a855f7] focus:outline-none"
+            />
+            <button
+              type="button"
+              disabled={linkBusy || !projectUrl.trim()}
+              onClick={handleImportProjectLink}
+              className="h-9 rounded-lg bg-gradient-to-r from-[#7c3aed] to-[#a855f7] px-3.5 text-xs font-semibold text-white hover:brightness-110 disabled:opacity-45 cursor-pointer shrink-0"
+            >
+              {linkBusy ? "Importing..." : "Import Link"}
+            </button>
+          </div>
+          {linkStatus && <div className="text-[11px] text-[#c084fc]">{linkStatus}</div>}
         </div>
 
         <div className="mt-4 space-y-3">
