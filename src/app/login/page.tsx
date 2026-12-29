@@ -54,7 +54,7 @@ export default function LoginPage() {
             <BrandLogo inverted />
           </div>
           <h1 className="text-2xl font-semibold tracking-[-0.02em] text-white pt-2">
-            Log in to YartStudio
+            Log in to YartLab
           </h1>
           <p className="text-sm text-white/60">
             Pick up your tracks, collabs, and revisions — always free.

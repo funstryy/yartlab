@@ -64,12 +64,17 @@ export default function AuthCallbackPage() {
         }
       }
 
-      // 3) Brief wait for hash/implicit token or in-flight detectSessionInUrl
-      await new Promise((r) => setTimeout(r, 600));
-      const { data: finalCheck } = await sb.auth.getSession();
-      if (finalCheck.session) {
-        goVerified();
-      } else if (!done) {
+      // 3) Wait up to 3.5s for hash/implicit token or in-flight detectSessionInUrl to settle
+      for (let i = 0; i < 14; i++) {
+        if (done) return;
+        await new Promise((r) => setTimeout(r, 250));
+        const { data: check } = await sb.auth.getSession();
+        if (check.session) {
+          goVerified();
+          return;
+        }
+      }
+      if (!done) {
         router.replace("/login");
       }
     };
