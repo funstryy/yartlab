@@ -59,6 +59,9 @@ function extractAllUuids(str: string): string[] {
   return matches ? Array.from(new Set(matches)) : [];
 }
 
+const UA =
+  "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36";
+
 /**
  * Exchange a BandLab OAuth refreshToken (from bandlab.com cookies) for a 24h access JWT,
  * or return the token directly if the user pasted a Bearer JWT (eyJ...).
@@ -68,12 +71,10 @@ async function resolveBandLabBearer(rawToken?: string): Promise<string | null> {
   const cleaned = rawToken.trim().replace(/^Bearer\s+/i, "").trim();
   if (!cleaned) return null;
 
-  // Already a JWT access token (eyJ... with 3 dot-separated segments)
   if (cleaned.startsWith("eyJ") && cleaned.split(".").length === 3) {
     return cleaned;
   }
 
-  // Otherwise try exchanging as an OAuth refresh_token at BandLab's identity server
   try {
     const form = new URLSearchParams({
       grant_type: "refresh_token",
@@ -85,6 +86,7 @@ async function resolveBandLabBearer(rawToken?: string): Promise<string | null> {
       headers: {
         "Content-Type": "application/x-www-form-urlencoded",
         Accept: "application/json",
+        "User-Agent": UA,
       },
       body: form.toString(),
       signal: AbortSignal.timeout(6000),
@@ -94,16 +96,13 @@ async function resolveBandLabBearer(rawToken?: string): Promise<string | null> {
       if (json.access_token) return json.access_token;
     }
   } catch {
-    // fall through to legacy v1.3 token exchange
+    // fall through
   }
 
   try {
     const legacyRes = await fetch("https://www.bandlab.com/api/v1.3/authorizations", {
       method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Accept: "application/json",
-      },
+      headers: { "Content-Type": "application/json", Accept: "application/json", "User-Agent": UA },
       body: JSON.stringify({ provider: "Token", refreshToken: cleaned }),
       signal: AbortSignal.timeout(5500),
     });
@@ -112,10 +111,142 @@ async function resolveBandLabBearer(rawToken?: string): Promise<string | null> {
       if (json.accessToken || json.access_token) return (json.accessToken ?? json.access_token)!;
     }
   } catch {
-    // fall back to using raw token as bearer
+    // fall back
   }
 
   return cleaned;
+}
+
+async function loginToBandLab(
+  username: string,
+  password: string,
+): Promise<{ accessToken?: string; error?: string }> {
+  // Try BandLab v1.3 POST /authorizations with provider: "Password"
+  try {
+    const res = await fetch("https://www.bandlab.com/api/v1.3/authorizations", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Accept: "application/json",
+        "User-Agent": UA,
+        Origin: "https://www.bandlab.com",
+        Referer: "https://www.bandlab.com/login",
+      },
+      body: JSON.stringify({
+        provider: "Password",
+        username: username.trim(),
+        password,
+      }),
+      signal: AbortSignal.timeout(8000),
+    });
+    const text = await res.text();
+    let json: Record<string, unknown> = {};
+    try {
+      json = JSON.parse(text) as Record<string, unknown>;
+    } catch {
+      // non-json
+    }
+    const token =
+      (json.accessToken as string | undefined) ||
+      (json.access_token as string | undefined) ||
+      (json.token as string | undefined);
+    if (res.ok && token) {
+      return { accessToken: token };
+    }
+    const errMsg =
+      (json.error_description as string | undefined) ||
+      (json.message as string | undefined) ||
+      (json.error as string | undefined) ||
+      `BandLab login failed (${res.status})`;
+    return { error: errMsg };
+  } catch (err) {
+    return { error: err instanceof Error ? err.message : "Could not reach BandLab login server." };
+  }
+}
+
+interface BandLabSongSummary {
+  id: string;
+  name: string;
+  revisionId?: string;
+  picture?: string;
+  modifiedOn?: string;
+  isPublic?: boolean;
+}
+
+async function fetchBandLabLibrary(bearer: string): Promise<{
+  username?: string;
+  songs: BandLabSongSummary[];
+  error?: string;
+}> {
+  const headers = {
+    Authorization: `Bearer ${bearer}`,
+    Accept: "application/json",
+    "User-Agent": UA,
+  };
+
+  let userId: string | undefined;
+  let username: string | undefined;
+
+  try {
+    const meRes = await fetch("https://www.bandlab.com/api/v1.3/me", {
+      headers,
+      signal: AbortSignal.timeout(6000),
+    });
+    if (meRes.status === 401 || meRes.status === 403) {
+      return { songs: [], error: "BandLab session expired or invalid. Sign in again." };
+    }
+    if (meRes.ok) {
+      const me = (await meRes.json()) as { id?: string; username?: string; name?: string };
+      userId = me.id;
+      username = me.username || me.name;
+    }
+  } catch {
+    // continue
+  }
+
+  const songEndpoints = [
+    ...(userId ? [`https://www.bandlab.com/api/v1.3/users/${encodeURIComponent(userId)}/songs?limit=50`] : []),
+    "https://www.bandlab.com/api/v1.3/me/songs?limit=50",
+    "https://www.bandlab.com/api/v1.3/songs?limit=50",
+  ];
+
+  for (const ep of songEndpoints) {
+    try {
+      const res = await fetch(ep, { headers, signal: AbortSignal.timeout(7000) });
+      if (!res.ok) continue;
+      const json = (await res.json()) as {
+        data?: Array<{
+          id?: string;
+          name?: string;
+          picture?: { url?: string };
+          modifiedOn?: string;
+          isPublic?: boolean;
+          lastRevision?: { id?: string };
+          revision?: { id?: string };
+        }>;
+      };
+      const rows = Array.isArray(json.data) ? json.data : Array.isArray(json) ? (json as unknown as NonNullable<typeof json.data>) : [];
+      if (rows.length > 0) {
+        return {
+          username,
+          songs: rows
+            .filter((s) => s?.id)
+            .map((s) => ({
+              id: String(s.id),
+              name: s.name || "Untitled BandLab Song",
+              revisionId: s.lastRevision?.id || s.revision?.id,
+              picture: s.picture?.url,
+              modifiedOn: s.modifiedOn,
+              isPublic: s.isPublic,
+            })),
+        };
+      }
+    } catch {
+      // try next endpoint
+    }
+  }
+
+  return { username, songs: [] };
 }
 
 interface ExtractedBandLabTrack {
@@ -128,6 +259,9 @@ interface ExtractedBandLabTrack {
   audioUrl?: string;
   startBar: number;
   lengthBars: number;
+  gainDb?: number;
+  fadeInSec?: number;
+  fadeOutSec?: number;
   effects: Array<{ slug: string; params: Record<string, number>; bypass?: boolean }>;
 }
 
@@ -136,14 +270,15 @@ interface BandLabSample {
   audioUrl?: string;
   file?: string;
   url?: string;
-  waveformUrl?: string;
 }
 
 interface BandLabRegion {
   sampleId?: string;
   startPosition?: number;
   endPosition?: number;
-  sampleOffset?: number;
+  gain?: number;
+  fadeIn?: number;
+  fadeOut?: number;
 }
 
 interface BandLabTrackRaw {
@@ -183,10 +318,7 @@ function mapBandLabTrackKind(rawType?: string, name?: string): ExtractedBandLabT
   return "audio";
 }
 
-function parseRevisionTracks(
-  data: BandLabRevisionPayload,
-  bpm: number,
-): ExtractedBandLabTrack[] {
+function parseRevisionTracks(data: BandLabRevisionPayload, bpm: number): ExtractedBandLabTrack[] {
   const rev = data.revision ?? data;
   const rawTracks = Array.isArray(rev.tracks) ? rev.tracks : [];
   if (rawTracks.length === 0) return [];
@@ -204,16 +336,21 @@ function parseRevisionTracks(
   return rawTracks.map((tr, idx) => {
     const regions = Array.isArray(tr.regions) ? tr.regions : [];
     const firstRegionWithSample = regions.find((r) => r.sampleId && sampleMap.has(r.sampleId));
+    const activeRegion = firstRegionWithSample ?? regions[0];
     const audioUrl =
       (firstRegionWithSample?.sampleId ? sampleMap.get(firstRegionWithSample.sampleId) : undefined) ||
       tr.sample?.audioUrl ||
       tr.sample?.file ||
       tr.sample?.url;
 
-    const startSec = firstRegionWithSample?.startPosition ?? regions[0]?.startPosition ?? 0;
-    const endSec = firstRegionWithSample?.endPosition ?? regions[0]?.endPosition ?? startSec + secondsPerBar * 8;
+    const startSec = activeRegion?.startPosition ?? 0;
+    const endSec = activeRegion?.endPosition ?? startSec + secondsPerBar * 8;
     const startBar = Math.max(0, Math.round((startSec / secondsPerBar) * 4) / 4);
     const lengthBars = Math.max(1, Math.round(((endSec - startSec) / secondsPerBar) * 4) / 4);
+    const gainDb =
+      typeof activeRegion?.gain === "number" && activeRegion.gain > 0
+        ? Math.max(-18, Math.min(12, Number((20 * Math.log10(activeRegion.gain)).toFixed(1))))
+        : 0;
 
     const rawFx = Array.isArray(tr.effects)
       ? tr.effects
@@ -231,6 +368,9 @@ function parseRevisionTracks(
       audioUrl,
       startBar,
       lengthBars,
+      gainDb,
+      fadeInSec: typeof activeRegion?.fadeIn === "number" ? activeRegion.fadeIn : 0,
+      fadeOutSec: typeof activeRegion?.fadeOut === "number" ? activeRegion.fadeOut : 0,
       effects: rawFx
         .filter((e) => e && (e.slug || e.id))
         .map((e) => ({
@@ -253,9 +393,7 @@ export async function GET(req: NextRequest) {
   }
   try {
     const upstream = await fetch(safeUrl.toString(), {
-      headers: {
-        "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 Chrome/126.0 Safari/537.36",
-      },
+      headers: { "User-Agent": UA },
     });
     if (!upstream.ok) {
       return NextResponse.json({ error: `Upstream audio returned ${upstream.status}` }, { status: 502 });
@@ -275,27 +413,67 @@ export async function GET(req: NextRequest) {
 }
 
 export async function POST(req: NextRequest) {
-  let body: { url?: string; mode?: "preset" | "project"; bandlabToken?: string };
+  let body: {
+    action?: "login" | "list" | "import";
+    username?: string;
+    password?: string;
+    url?: string;
+    songId?: string;
+    revisionId?: string;
+    mode?: "preset" | "project";
+    bandlabToken?: string;
+  };
   try {
-    body = (await req.json()) as { url?: string; mode?: "preset" | "project"; bandlabToken?: string };
+    body = (await req.json()) as typeof body;
   } catch {
     return NextResponse.json({ ok: false, error: "Invalid JSON body" }, { status: 400 });
   }
 
-  const rawUrl = (body.url ?? "").trim();
-  const mode = body.mode === "preset" ? "preset" : "project";
-  let parsed = isAllowedBandLabUrl(rawUrl);
-  if (!parsed) {
-    return NextResponse.json(
-      { ok: false, error: "Please paste a valid BandLab URL (e.g. https://www.bandlab.com/track/...)" },
-      { status: 400 },
-    );
+  // ACTION 1: Automated BandLab Login -> returns accessToken + user's BandLab song library
+  if (body.action === "login") {
+    if (!body.username?.trim() || !body.password) {
+      return NextResponse.json({ ok: false, error: "Enter your BandLab email/username and password." }, { status: 400 });
+    }
+    const loginRes = await loginToBandLab(body.username, body.password);
+    if (!loginRes.accessToken) {
+      return NextResponse.json(
+        { ok: false, error: loginRes.error || "BandLab login failed. Check your email/password." },
+        { status: 401 },
+      );
+    }
+    const lib = await fetchBandLabLibrary(loginRes.accessToken);
+    return NextResponse.json({
+      ok: true,
+      accessToken: loginRes.accessToken,
+      username: lib.username || body.username.trim(),
+      songs: lib.songs,
+    });
   }
 
+  // ACTION 2: List user's BandLab library using existing session token
+  if (body.action === "list") {
+    const bearer = await resolveBandLabBearer(body.bandlabToken);
+    if (!bearer) {
+      return NextResponse.json({ ok: false, error: "Missing BandLab session token." }, { status: 401 });
+    }
+    const lib = await fetchBandLabLibrary(bearer);
+    if (lib.error) {
+      return NextResponse.json({ ok: false, error: lib.error }, { status: 401 });
+    }
+    return NextResponse.json({
+      ok: true,
+      accessToken: bearer,
+      username: lib.username,
+      songs: lib.songs,
+    });
+  }
+
+  // ACTION 3: Import / reconstruct a BandLab project (by songId, revisionId, or URL)
   const bearerToken = await resolveBandLabBearer(body.bandlabToken);
+  const mode = body.mode === "preset" ? "preset" : "project";
 
   const baseHeaders: Record<string, string> = {
-    "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 Chrome/126.0 Safari/537.36",
+    "User-Agent": UA,
     Accept: "application/json, text/html;q=0.9,*/*;q=0.8",
   };
   const apiHeaders: Record<string, string> = {
@@ -304,29 +482,64 @@ export async function POST(req: NextRequest) {
     ...(bearerToken ? { Authorization: `Bearer ${bearerToken}` } : {}),
   };
 
-  // Resolve short links (e.g. bnd.lc/...) first so we capture final revId & sharedKey params
-  if (parsed.hostname.toLowerCase() === "bnd.lc") {
+  let resolvedUrlStr = "";
+  let revIdParam = body.revisionId?.trim() || undefined;
+  const songIdParam = body.songId?.trim() || undefined;
+  let sharedKey: string | undefined;
+  let allUuids: string[] = [];
+  let lastSegment = "";
+
+  if (body.url?.trim()) {
+    let parsed = isAllowedBandLabUrl(body.url.trim());
+    if (!parsed) {
+      return NextResponse.json(
+        { ok: false, error: "Please paste a valid BandLab URL (e.g. https://www.bandlab.com/track/...)" },
+        { status: 400 },
+      );
+    }
+    if (parsed.hostname.toLowerCase() === "bnd.lc") {
+      try {
+        const redirRes = await fetch(parsed.toString(), {
+          headers: baseHeaders,
+          redirect: "follow",
+          signal: AbortSignal.timeout(5000),
+        });
+        const resolved = isAllowedBandLabUrl(redirRes.url);
+        if (resolved) parsed = resolved;
+      } catch {
+        // keep original
+      }
+    }
+    resolvedUrlStr = parsed.toString();
+    revIdParam = revIdParam || parsed.searchParams.get("revId") || parsed.searchParams.get("revisionId") || undefined;
+    sharedKey = parsed.searchParams.get("sharedKey") || parsed.searchParams.get("key") || undefined;
+    allUuids = extractAllUuids(resolvedUrlStr);
+    const pathParts = parsed.pathname.split("/").filter(Boolean);
+    lastSegment = pathParts[pathParts.length - 1] ?? "";
+  } else if (!revIdParam && !songIdParam) {
+    return NextResponse.json({ ok: false, error: "Provide a BandLab link, songId, or revisionId." }, { status: 400 });
+  }
+
+  // If we have a songId but no revId yet, look up the song's latest revision automatically!
+  if (songIdParam && !revIdParam && bearerToken) {
     try {
-      const redirRes = await fetch(parsed.toString(), {
-        headers: baseHeaders,
-        redirect: "follow",
-        signal: AbortSignal.timeout(5000),
-      });
-      const resolved = isAllowedBandLabUrl(redirRes.url);
-      if (resolved) parsed = resolved;
+      const revListRes = await fetch(
+        `https://www.bandlab.com/api/v1.3/songs/${encodeURIComponent(songIdParam)}/revisions?limit=1`,
+        { headers: apiHeaders, signal: AbortSignal.timeout(6000) },
+      );
+      if (revListRes.ok) {
+        const revJson = (await revListRes.json()) as { data?: Array<{ id?: string }> };
+        if (revJson.data?.[0]?.id) {
+          revIdParam = revJson.data[0].id;
+        }
+      }
     } catch {
-      // keep original parsed URL
+      // continue
     }
   }
 
-  const resolvedUrlStr = parsed.toString();
-  const revIdParam = parsed.searchParams.get("revId") || parsed.searchParams.get("revisionId") || undefined;
-  const sharedKey = parsed.searchParams.get("sharedKey") || parsed.searchParams.get("key") || undefined;
   const sharedQuery = sharedKey ? `?sharedKey=${encodeURIComponent(sharedKey)}` : "";
-  const allUuids = extractAllUuids(resolvedUrlStr);
-  const primaryUuid = allUuids[0];
-  const pathParts = parsed.pathname.split("/").filter(Boolean);
-  const lastSegment = pathParts[pathParts.length - 1] ?? "";
+  const primaryUuid = allUuids[0] || songIdParam || revIdParam;
 
   let title = "";
   let author = "BandLab Creator";
@@ -339,7 +552,6 @@ export async function POST(req: NextRequest) {
   let extractedEffects: Array<{ slug: string; params: Record<string, number>; bypass?: boolean }> = [];
   let extractedTracks: ExtractedBandLabTrack[] = [];
 
-  // 1. Query BandLab v1.3 JSON API (with optional Bearer token for full multi-track DAW tree!)
   if (mode === "preset" && (primaryUuid || lastSegment)) {
     const slugOrId = primaryUuid || lastSegment;
     try {
@@ -369,12 +581,15 @@ export async function POST(req: NextRequest) {
         }
       }
     } catch {
-      // fall through to HTML metadata scraping
+      // fall through
     }
   } else if (mode === "project") {
     const endpoints: string[] = [];
     if (revIdParam) {
       endpoints.push(`https://www.bandlab.com/api/v1.3/revisions/${encodeURIComponent(revIdParam)}${sharedQuery}`);
+    }
+    if (songIdParam && songIdParam !== revIdParam) {
+      endpoints.push(`https://www.bandlab.com/api/v1.3/songs/${encodeURIComponent(songIdParam)}${sharedQuery}`);
     }
     for (const u of allUuids) {
       if (u !== revIdParam) {
@@ -386,10 +601,7 @@ export async function POST(req: NextRequest) {
 
     for (const endpoint of endpoints) {
       try {
-        const apiRes = await fetch(endpoint, {
-          headers: apiHeaders,
-          signal: AbortSignal.timeout(6000),
-        });
+        const apiRes = await fetch(endpoint, { headers: apiHeaders, signal: AbortSignal.timeout(6500) });
         if (apiRes.status === 401 || apiRes.status === 403) {
           isPrivate = true;
           authRequired = true;
@@ -415,20 +627,19 @@ export async function POST(req: NextRequest) {
           extractedTracks = parsedTracks;
         }
 
-        // If we got the full multi-track DAW tree, we're done!
         if (extractedTracks.length > 0) {
           isPrivate = false;
           authRequired = false;
           break;
         }
       } catch {
-        // try next endpoint
+        // try next
       }
     }
   }
 
-  // 2. Fallback: fetch the BandLab web page HTML for OpenGraph / embedded audio / metadata
-  if (extractedTracks.length === 0 && !audioUrl) {
+  // Fallback HTML scraping when URL was provided and API didn't return tracks/audio
+  if (resolvedUrlStr && extractedTracks.length === 0 && !audioUrl) {
     try {
       const pageRes = await fetch(resolvedUrlStr, {
         headers: baseHeaders,
@@ -445,11 +656,8 @@ export async function POST(req: NextRequest) {
         const ogAudio = extractMeta(html, "og:audio") || extractMeta(html, "og:audio:secure_url");
         const htmlTitle = html.match(/<title[^>]*>([^<]+)<\/title>/i)?.[1];
 
-        if (!title && ogTitle) {
-          title = ogTitle.replace(/\s*\|\s*BandLab.*$/i, "").trim();
-        } else if (!title && htmlTitle) {
-          title = decodeEntities(htmlTitle).replace(/\s*\|\s*BandLab.*$/i, "").trim();
-        }
+        if (!title && ogTitle) title = ogTitle.replace(/\s*\|\s*BandLab.*$/i, "").trim();
+        else if (!title && htmlTitle) title = decodeEntities(htmlTitle).replace(/\s*\|\s*BandLab.*$/i, "").trim();
         if (!description && ogDesc) description = ogDesc;
         if (!audioUrl && ogAudio) audioUrl = ogAudio;
 
@@ -457,11 +665,8 @@ export async function POST(req: NextRequest) {
           const embeddedAudio = html.match(
             /"(?:file|audioUrl|mixdownUrl)"\s*:\s*"(https?:\/\/[^"]+\.(?:m4a|mp3|wav|ogg)[^"]*)"/i,
           );
-          if (embeddedAudio?.[1]) {
-            audioUrl = embeddedAudio[1].replace(/\\u002F/g, "/");
-          }
+          if (embeddedAudio?.[1]) audioUrl = embeddedAudio[1].replace(/\\u002F/g, "/");
         }
-
         if (!bpm) {
           const bpmMatch = html.match(/"bpm"\s*:\s*(\d{2,3})/i) ?? description.match(/\b(\d{2,3})\s*bpm\b/i);
           if (bpmMatch) {
@@ -473,22 +678,16 @@ export async function POST(req: NextRequest) {
           const keyMatch = html.match(/"key"\s*:\s*"([A-G][#b]?\s*(?:maj|min|major|minor)?)"/i);
           if (keyMatch?.[1]) musicalKey = keyMatch[1];
         }
-        if (
-          !audioUrl &&
-          extractedTracks.length === 0 &&
-          html.includes("Sign in to BandLab") &&
-          (!title || title.toLowerCase() === "bandlab")
-        ) {
+        if (!audioUrl && extractedTracks.length === 0 && html.includes("Sign in to BandLab")) {
           isPrivate = true;
           authRequired = true;
         }
       }
     } catch {
-      // Graceful fallback below
+      // ignore
     }
   }
 
-  // Clean fallback title from URL slug if BandLab gated the page
   if (!title || title.toLowerCase() === "bandlab" || title.toLowerCase().includes("make music online")) {
     const slugGuess = lastSegment
       .replace(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi, "")

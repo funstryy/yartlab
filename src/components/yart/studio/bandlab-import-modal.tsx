@@ -1,3 +1,4 @@
+/* eslint-disable @next/next/no-img-element */
 "use client";
 
 import React, { useEffect, useRef, useState } from "react";
@@ -6,11 +7,15 @@ import {
   Link2,
   Loader2,
   Sparkles,
-  KeyRound,
-  BookOpen,
+  LogIn,
+  Music2,
+  CheckCircle2,
+  LogOut,
   ChevronDown,
   ChevronRight,
-  ShieldCheck,
+  Lock,
+  Globe,
+  RefreshCw,
 } from "lucide-react";
 import { DEFAULT_FX, type DawTrack, type TrackKind } from "@/lib/projects-store";
 import {
@@ -20,6 +25,15 @@ import {
   createModuleInstance,
   type FxModuleInstance,
 } from "@/lib/plugins-and-presets";
+
+interface BandLabSongSummary {
+  id: string;
+  name: string;
+  revisionId?: string;
+  picture?: string;
+  modifiedOn?: string;
+  isPublic?: boolean;
+}
 
 interface ExtractedBandLabTrack {
   name: string;
@@ -31,6 +45,9 @@ interface ExtractedBandLabTrack {
   audioUrl?: string;
   startBar: number;
   lengthBars: number;
+  gainDb?: number;
+  fadeInSec?: number;
+  fadeOutSec?: number;
   effects: Array<{ slug: string; params: Record<string, number>; bypass?: boolean }>;
 }
 
@@ -46,8 +63,8 @@ interface BandLabImportModalProps {
 
 const TRACK_COLORS = ["#a855f7", "#3b82f6", "#14b8a6", "#f59e0b", "#ec4899", "#10b981"];
 const SESSION_TOKEN_KEY = "yartlab_bandlab_session_token";
+const SESSION_USER_KEY = "yartlab_bandlab_username";
 
-// Exact BandLab v1.3 API effect slugs -> YartLab plugin IDs
 const BANDLAB_SLUG_TO_YART: Record<string, string> = {
   expGate: "noise-gate",
   noiseGate: "noise-gate",
@@ -104,12 +121,56 @@ function mapBandLabEffectsToChain(
 }
 
 export function BandLabImportModal({ open, onClose, onImportComplete }: BandLabImportModalProps) {
+  const [blUsername, setBlUsername] = useState("");
+  const [blPassword, setBlPassword] = useState("");
+  const [connectedUser, setConnectedUser] = useState<string | null>(null);
+  const [accessToken, setAccessToken] = useState<string>("");
+  const [songs, setSongs] = useState<BandLabSongSummary[]>([]);
+  const [loadingSongs, setLoadingSongs] = useState(false);
+  const [loginBusy, setLoginBusy] = useState(false);
+  const [importingId, setImportingId] = useState<string | null>(null);
   const [projectUrl, setProjectUrl] = useState("");
-  const [bandlabToken, setBandlabToken] = useState("");
-  const [showTutorial, setShowTutorial] = useState(true);
-  const [linkBusy, setLinkBusy] = useState(false);
-  const [linkStatus, setLinkStatus] = useState<{ kind: "info" | "warn" | "error"; text: string } | null>(null);
+  const [showTokenFallback, setShowTokenFallback] = useState(false);
+  const [manualToken, setManualToken] = useState("");
+  const [status, setStatus] = useState<{ kind: "info" | "warn" | "error"; text: string } | null>(null);
   const idCounter = useRef(1);
+
+  const loadLibraryWithToken = async (token: string) => {
+    setLoadingSongs(true);
+    setStatus(null);
+    try {
+      const resp = await fetch("/api/bandlab-import", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "list", bandlabToken: token }),
+      });
+      const data = (await resp.json()) as {
+        ok?: boolean;
+        error?: string;
+        accessToken?: string;
+        username?: string;
+        songs?: BandLabSongSummary[];
+      };
+      if (!resp.ok || !data.ok) {
+        setStatus({ kind: "error", text: data.error || "BandLab session expired. Sign in again." });
+        return;
+      }
+      const nextTok = data.accessToken || token;
+      setAccessToken(nextTok);
+      setConnectedUser(data.username || "BandLab Account");
+      setSongs(data.songs ?? []);
+      try {
+        window.sessionStorage.setItem(SESSION_TOKEN_KEY, nextTok);
+        if (data.username) window.sessionStorage.setItem(SESSION_USER_KEY, data.username);
+      } catch {
+        // ignore
+      }
+    } catch {
+      setStatus({ kind: "error", text: "Could not load your BandLab library." });
+    } finally {
+      setLoadingSongs(false);
+    }
+  };
 
   useEffect(() => {
     if (!open || typeof window === "undefined") return;
@@ -117,10 +178,12 @@ export function BandLabImportModal({ open, onClose, onImportComplete }: BandLabI
     void Promise.resolve().then(() => {
       if (!active) return;
       try {
-        const cached = window.sessionStorage.getItem(SESSION_TOKEN_KEY);
-        if (cached) {
-          setBandlabToken(cached);
-          setShowTutorial(false);
+        const cachedTok = window.sessionStorage.getItem(SESSION_TOKEN_KEY);
+        const cachedUser = window.sessionStorage.getItem(SESSION_USER_KEY);
+        if (cachedTok) {
+          setAccessToken(cachedTok);
+          setConnectedUser(cachedUser || "BandLab Account");
+          void loadLibraryWithToken(cachedTok);
         }
       } catch {
         // ignore
@@ -133,40 +196,91 @@ export function BandLabImportModal({ open, onClose, onImportComplete }: BandLabI
 
   if (!open) return null;
 
-  const resetAndClose = () => {
-    setProjectUrl("");
-    setLinkStatus(null);
-    onClose();
-  };
-
-  const handleTokenChange = (val: string) => {
-    setBandlabToken(val);
-    try {
-      if (val.trim()) window.sessionStorage.setItem(SESSION_TOKEN_KEY, val.trim());
-      else window.sessionStorage.removeItem(SESSION_TOKEN_KEY);
-    } catch {
-      // ignore
-    }
-  };
-
-  const handleImportProjectLink = async (e: React.FormEvent) => {
+  const handleBandLabLogin = async (e: React.FormEvent) => {
     e.preventDefault();
-    const raw = projectUrl.trim();
-    if (!raw) return;
-    setLinkBusy(true);
-    setLinkStatus({
-      kind: "info",
-      text: "Connecting to BandLab & reconstructing your tracks, audio stems, FX, BPM & key…",
-    });
-
+    if (!blUsername.trim() || !blPassword) return;
+    setLoginBusy(true);
+    setStatus({ kind: "info", text: "Connecting to your BandLab account & loading your projects…" });
     try {
       const resp = await fetch("/api/bandlab-import", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          url: raw,
+          action: "login",
+          username: blUsername.trim(),
+          password: blPassword,
+        }),
+      });
+      const data = (await resp.json()) as {
+        ok?: boolean;
+        error?: string;
+        accessToken?: string;
+        username?: string;
+        songs?: BandLabSongSummary[];
+      };
+      if (!resp.ok || !data.ok || !data.accessToken) {
+        setStatus({
+          kind: "error",
+          text:
+            data.error ||
+            "Could not sign in to BandLab. If you use Google/Apple login on BandLab, use the Session Token option below.",
+        });
+        return;
+      }
+      setAccessToken(data.accessToken);
+      setConnectedUser(data.username || blUsername.trim());
+      setSongs(data.songs ?? []);
+      setBlPassword("");
+      setStatus(null);
+      try {
+        window.sessionStorage.setItem(SESSION_TOKEN_KEY, data.accessToken);
+        window.sessionStorage.setItem(SESSION_USER_KEY, data.username || blUsername.trim());
+      } catch {
+        // ignore
+      }
+    } catch {
+      setStatus({ kind: "error", text: "Network error while signing in to BandLab." });
+    } finally {
+      setLoginBusy(false);
+    }
+  };
+
+  const handleDisconnect = () => {
+    setAccessToken("");
+    setConnectedUser(null);
+    setSongs([]);
+    setStatus(null);
+    try {
+      window.sessionStorage.removeItem(SESSION_TOKEN_KEY);
+      window.sessionStorage.removeItem(SESSION_USER_KEY);
+    } catch {
+      // ignore
+    }
+  };
+
+  const reconstructAndFinish = async (params: {
+    url?: string;
+    songId?: string;
+    revisionId?: string;
+    fallbackName?: string;
+    keyId: string;
+  }) => {
+    setImportingId(params.keyId);
+    setStatus({
+      kind: "info",
+      text: `Reconstructing "${params.fallbackName || "BandLab Project"}" — pulling tracks, vocals, beat & FX…`,
+    });
+    try {
+      const resp = await fetch("/api/bandlab-import", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "import",
           mode: "project",
-          bandlabToken: bandlabToken.trim() || undefined,
+          url: params.url,
+          songId: params.songId,
+          revisionId: params.revisionId,
+          bandlabToken: accessToken || undefined,
         }),
       });
       const data = (await resp.json()) as {
@@ -178,22 +292,18 @@ export function BandLabImportModal({ open, onClose, onImportComplete }: BandLabI
         audioUrl?: string | null;
         tracks?: ExtractedBandLabTrack[];
         isPrivate?: boolean;
-        authRequired?: boolean;
-        usedToken?: boolean;
       };
-
       if (!resp.ok || !data.ok) {
-        setLinkStatus({ kind: "error", text: data.error || "Could not read that BandLab link." });
+        setStatus({ kind: "error", text: data.error || "Could not reconstruct that BandLab project." });
         return;
       }
 
-      const importedTitle = data.title || "BandLab Project";
+      const importedTitle = data.title || params.fallbackName || "BandLab Project";
       const importedBpm = data.bpm ?? 120;
       const proxiedMixdown = data.audioUrl
         ? `/api/bandlab-import?audio=${encodeURIComponent(data.audioUrl)}`
         : undefined;
 
-      // 1) Reconstruct every individual BandLab track + stem audio + FX chain when available
       let builtTracks: DawTrack[] = [];
       if (Array.isArray(data.tracks) && data.tracks.length > 0) {
         builtTracks = data.tracks.map((tr, idx) => {
@@ -225,6 +335,9 @@ export function BandLabImportModal({ open, onClose, onImportComplete }: BandLabI
                     name: tr.name || importedTitle,
                     startBar: tr.startBar ?? 0,
                     lengthBars: tr.lengthBars ?? 8,
+                    gainDb: tr.gainDb ?? 0,
+                    fadeInSec: tr.fadeInSec ?? 0,
+                    fadeOutSec: tr.fadeOutSec ?? 0,
                   },
                 ]
               : [],
@@ -232,7 +345,6 @@ export function BandLabImportModal({ open, onClose, onImportComplete }: BandLabI
         });
       }
 
-      // 2) Otherwise reconstruct from mixdown audio + ready vocal track
       if (builtTracks.length === 0 && proxiedMixdown) {
         builtTracks = [
           {
@@ -271,12 +383,11 @@ export function BandLabImportModal({ open, onClose, onImportComplete }: BandLabI
       }
 
       if (builtTracks.length === 0) {
-        setShowTutorial(true);
-        setLinkStatus({
+        setStatus({
           kind: "warn",
-          text: data.usedToken
-            ? "BandLab rejected that session token (it may have expired). Copy a fresh refreshToken or Bearer token using the 4-step guide below."
-            : "BandLab requires your BandLab Session Token to read multi-track revisions & private projects. Follow the 15-second guide below to paste it once — no stem uploads needed!",
+          text: accessToken
+            ? "BandLab returned no audio tracks for this revision. Try selecting the song directly from your connected BandLab Library above."
+            : "Connect your BandLab account above first so YartLab can automatically pull all private & multi-track projects!",
         });
         return;
       }
@@ -286,30 +397,32 @@ export function BandLabImportModal({ open, onClose, onImportComplete }: BandLabI
         bpm: importedBpm,
         tracks: builtTracks,
       });
-      resetAndClose();
+      setProjectUrl("");
+      setStatus(null);
+      onClose();
     } catch {
-      setLinkStatus({ kind: "error", text: "Network error while fetching BandLab link." });
+      setStatus({ kind: "error", text: "Network error while reconstructing project." });
     } finally {
-      setLinkBusy(false);
+      setImportingId(null);
     }
   };
 
   return (
     <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm">
-      <div className="w-full max-w-xl rounded-2xl border border-[#322059] bg-gradient-to-b from-[#170c30] to-[#0b0616] p-5 text-white shadow-2xl max-h-[90vh] overflow-y-auto">
+      <div className="w-full max-w-xl rounded-2xl border border-[#322059] bg-gradient-to-b from-[#170c30] to-[#0b0616] p-5 text-white shadow-2xl max-h-[90vh] overflow-y-auto space-y-4">
         <div className="flex items-start justify-between gap-3">
           <div>
             <h2 className="text-base font-bold text-white flex items-center gap-2">
               <Sparkles className="h-4 w-4 text-[#c084fc]" />
-              Copy BandLab Project to YartLab
+              Auto-Import from BandLab
             </h2>
             <p className="mt-0.5 text-xs text-[#b6a6d9]">
-              Reconstructs your real BandLab tracks, raw vocals, beat, FX chain, BPM &amp; key directly — zero stem uploads.
+              Link your BandLab account once — YartLab lists all your projects and reconstructs tracks, audio &amp; FX automatically in 1 click.
             </p>
           </div>
           <button
             type="button"
-            onClick={resetAndClose}
+            onClick={onClose}
             aria-label="Close import modal"
             className="rounded-lg p-1 text-[#9b89c4] hover:bg-[#241645] hover:text-white cursor-pointer"
           >
@@ -317,125 +430,207 @@ export function BandLabImportModal({ open, onClose, onImportComplete }: BandLabI
           </button>
         </div>
 
-        <form onSubmit={handleImportProjectLink} className="mt-4 space-y-3">
-          {/* 1. BandLab Project URL */}
-          <div className="rounded-xl border border-[#3a2663] bg-[#120926] p-3.5 space-y-2">
-            <label className="flex items-center gap-1.5 text-xs font-semibold text-[#e9d5ff]">
-              <Link2 className="h-3.5 w-3.5 text-[#a855f7]" />
-              1. BandLab Project / Track Link
-            </label>
+        {/* CONNECTED BANDLAB LIBRARY OR AUTO-CONNECT FORM */}
+        {connectedUser && accessToken ? (
+          <div className="rounded-xl border border-emerald-500/35 bg-[#110a24] p-4 space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 text-xs">
+                <CheckCircle2 className="h-4 w-4 text-emerald-400 shrink-0" />
+                <span className="font-semibold text-white">Connected to BandLab as @{connectedUser}</span>
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => void loadLibraryWithToken(accessToken)}
+                  className="inline-flex items-center gap-1 rounded-full border border-white/15 px-2.5 py-1 text-[11px] text-white/80 hover:text-white cursor-pointer"
+                >
+                  <RefreshCw className={`h-3 w-3 ${loadingSongs ? "animate-spin" : ""}`} /> Refresh
+                </button>
+                <button
+                  type="button"
+                  onClick={handleDisconnect}
+                  className="inline-flex items-center gap-1 rounded-full border border-rose-500/30 px-2.5 py-1 text-[11px] text-rose-300 hover:bg-rose-500/15 cursor-pointer"
+                >
+                  <LogOut className="h-3 w-3" /> Unlink
+                </button>
+              </div>
+            </div>
+
+            {loadingSongs ? (
+              <div className="py-8 flex items-center justify-center gap-2 text-xs text-white/60">
+                <Loader2 className="h-4 w-4 animate-spin text-[#a855f7]" /> Loading your BandLab projects…
+              </div>
+            ) : songs.length === 0 ? (
+              <div className="py-4 text-center text-xs text-white/55">
+                No songs returned automatically — paste any BandLab project link below to reconstruct it!
+              </div>
+            ) : (
+              <div className="max-h-60 overflow-y-auto divide-y divide-white/10 pr-1">
+                {songs.map((song) => {
+                  const busy = importingId === song.id;
+                  return (
+                    <div key={song.id} className="flex items-center justify-between gap-3 py-2.5">
+                      <div className="flex items-center gap-3 min-w-0">
+                        {song.picture ? (
+                          <img src={song.picture} alt={song.name} className="h-10 w-10 rounded-lg object-cover shrink-0 border border-white/10" />
+                        ) : (
+                          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-[#241645] text-[#c084fc]">
+                            <Music2 className="h-4 w-4" />
+                          </div>
+                        )}
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-1.5">
+                            <span className="truncate text-xs font-semibold text-white">{song.name}</span>
+                            {song.isPublic ? (
+                              <Globe className="h-3 w-3 text-emerald-400 shrink-0" />
+                            ) : (
+                              <Lock className="h-3 w-3 text-white/40 shrink-0" />
+                            )}
+                          </div>
+                          {song.modifiedOn && (
+                            <div className="text-[10px] text-white/45">
+                              Updated {new Date(song.modifiedOn).toLocaleDateString()}
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        disabled={Boolean(importingId)}
+                        onClick={() =>
+                          void reconstructAndFinish({
+                            songId: song.id,
+                            revisionId: song.revisionId,
+                            fallbackName: song.name,
+                            keyId: song.id,
+                          })
+                        }
+                        className="inline-flex h-8 items-center gap-1.5 rounded-full bg-gradient-to-r from-[#7c3aed] to-[#a855f7] px-3.5 text-[11px] font-semibold text-white hover:brightness-110 disabled:opacity-50 cursor-pointer shrink-0"
+                      >
+                        {busy ? <Loader2 className="h-3 w-3 animate-spin" /> : "Import"}
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        ) : (
+          <form onSubmit={handleBandLabLogin} className="rounded-xl border border-[#3a2663] bg-[#120926] p-4 space-y-3">
+            <div className="text-xs font-semibold text-[#e9d5ff] flex items-center gap-1.5">
+              <LogIn className="h-3.5 w-3.5 text-[#a855f7]" />
+              Link your BandLab account (auto-imports all your projects)
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              <input
+                type="text"
+                required
+                value={blUsername}
+                onChange={(e) => setBlUsername(e.target.value)}
+                placeholder="BandLab email or username"
+                className="h-9 rounded-lg border border-[#322059] bg-[#0a0614] px-3 text-xs text-white placeholder:text-[#7a68a6] focus:border-[#a855f7] focus:outline-none"
+              />
+              <input
+                type="password"
+                required
+                value={blPassword}
+                onChange={(e) => setBlPassword(e.target.value)}
+                placeholder="BandLab password"
+                className="h-9 rounded-lg border border-[#322059] bg-[#0a0614] px-3 text-xs text-white placeholder:text-[#7a68a6] focus:border-[#a855f7] focus:outline-none"
+              />
+            </div>
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[10px] text-white/45">
+                Password is never stored — used once to fetch your BandLab projects.
+              </span>
+              <button
+                type="submit"
+                disabled={loginBusy || !blUsername.trim() || !blPassword}
+                className="inline-flex h-9 items-center gap-1.5 rounded-full bg-gradient-to-r from-[#7c3aed] to-[#a855f7] px-4 text-xs font-semibold text-white hover:brightness-110 disabled:opacity-45 cursor-pointer shrink-0"
+              >
+                {loginBusy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : "Connect BandLab"}
+              </button>
+            </div>
+          </form>
+        )}
+
+        {/* PASTE ANY BANDLAB LINK DIRECTLY */}
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (!projectUrl.trim()) return;
+            void reconstructAndFinish({ url: projectUrl.trim(), keyId: "url" });
+          }}
+          className="rounded-xl border border-white/10 bg-[#100920] p-3.5 space-y-2"
+        >
+          <label className="flex items-center gap-1.5 text-xs font-semibold text-[#d8b4fe]">
+            <Link2 className="h-3.5 w-3.5 text-[#a855f7]" />
+            Or paste a BandLab Project / Track Link
+          </label>
+          <div className="flex items-center gap-2">
             <input
               type="url"
-              required
               value={projectUrl}
               onChange={(e) => setProjectUrl(e.target.value)}
               placeholder="https://www.bandlab.com/track/...?revId=..."
-              className="w-full h-10 rounded-lg border border-[#322059] bg-[#0a0614] px-3 text-xs text-white placeholder:text-[#7a68a6] focus:border-[#a855f7] focus:outline-none"
+              className="flex-1 h-9 rounded-lg border border-[#322059] bg-[#0a0614] px-3 text-xs text-white placeholder:text-[#7a68a6] focus:border-[#a855f7] focus:outline-none"
             />
-          </div>
-
-          {/* 2. BandLab Session Token (required by BandLab for full multi-track / private projects) */}
-          <div className="rounded-xl border border-[#3a2663] bg-[#120926] p-3.5 space-y-2">
-            <div className="flex items-center justify-between gap-2">
-              <label className="flex items-center gap-1.5 text-xs font-semibold text-[#e9d5ff]">
-                <KeyRound className="h-3.5 w-3.5 text-[#a855f7]" />
-                2. BandLab Session Token (unlocks all tracks &amp; private projects)
-              </label>
-              {bandlabToken.trim() && (
-                <button
-                  type="button"
-                  onClick={() => handleTokenChange("")}
-                  className="text-[11px] text-rose-300 hover:text-rose-200 cursor-pointer"
-                >
-                  Clear
-                </button>
-              )}
-            </div>
-            <input
-              type="password"
-              value={bandlabToken}
-              onChange={(e) => handleTokenChange(e.target.value)}
-              placeholder="Paste refreshToken or Bearer eyJ... (saved for this browser tab only)"
-              className="w-full h-10 rounded-lg border border-[#322059] bg-[#0a0614] px-3 text-xs text-white placeholder:text-[#7a68a6] focus:border-[#a855f7] focus:outline-none"
-            />
-            <div className="flex items-center gap-1.5 text-[11px] text-emerald-300/85">
-              <ShieldCheck className="h-3.5 w-3.5 shrink-0" />
-              <span>Never saved to our servers — kept only in your browser tab so you can copy all your songs in 1 click.</span>
-            </div>
-          </div>
-
-          {/* Built-in 4-Step Tutorial */}
-          <div className="rounded-xl border border-white/10 bg-[#0e081c] overflow-hidden">
-            <button
-              type="button"
-              onClick={() => setShowTutorial((v) => !v)}
-              className="flex w-full items-center justify-between px-3.5 py-2.5 text-xs font-semibold text-[#d8b4fe] hover:bg-white/5 transition cursor-pointer"
-            >
-              <span className="flex items-center gap-1.5">
-                <BookOpen className="h-3.5 w-3.5 text-[#a855f7]" />
-                How to get your BandLab Session Token (15-second tutorial)
-              </span>
-              {showTutorial ? <ChevronDown className="h-4 w-4" /> : <ChevronRight className="h-4 w-4" />}
-            </button>
-
-            {showTutorial && (
-              <ol className="border-t border-white/10 px-4 py-3 space-y-2 text-xs text-[#c9bce8] list-decimal list-inside leading-relaxed">
-                <li>
-                  Open your project on <strong className="text-white">bandlab.com</strong> while logged in, and copy its URL from the address bar (it has <code className="rounded bg-white/10 px-1 py-0.5 text-[11px] text-[#e9d5ff]">?revId=...</code>).
-                </li>
-                <li>
-                  Press <kbd className="rounded bg-white/10 px-1.5 py-0.5 text-[10px] font-mono text-white">F12</kbd> (Windows) or <kbd className="rounded bg-white/10 px-1.5 py-0.5 text-[10px] font-mono text-white">Cmd + Option + I</kbd> (Mac) to open DevTools.
-                </li>
-                <li>
-                  Click the <strong className="text-white">Application</strong> tab (Chrome/Edge) → <strong className="text-white">Cookies</strong> → <strong className="text-white">https://www.bandlab.com</strong> → click <code className="rounded bg-white/10 px-1 py-0.5 text-[11px] text-[#e9d5ff]">refreshToken</code> and copy its Value.
-                  <span className="block text-[11px] text-white/55 mt-0.5 ml-4">
-                    (Or open the <strong>Network</strong> tab → click any <code>api/v1.3</code> request → copy <code>Authorization: Bearer eyJ...</code>)
-                  </span>
-                </li>
-                <li>
-                  Paste both above and click <strong className="text-white">Reconstruct Project</strong> — YartLab pulls every track, vocal take, beat, and FX automatically!
-                </li>
-              </ol>
-            )}
-          </div>
-
-          {linkStatus && (
-            <div
-              className={`rounded-xl border px-3.5 py-2.5 text-xs leading-relaxed ${
-                linkStatus.kind === "error"
-                  ? "border-rose-500/40 bg-rose-950/40 text-rose-200"
-                  : linkStatus.kind === "warn"
-                    ? "border-amber-500/40 bg-amber-950/35 text-amber-200"
-                    : "border-purple-500/40 bg-purple-950/40 text-purple-200"
-              }`}
-            >
-              {linkStatus.text}
-            </div>
-          )}
-
-          <div className="flex items-center justify-end gap-2 pt-1">
-            <button
-              type="button"
-              onClick={resetAndClose}
-              className="h-9 rounded-full border border-[#322059] px-4 text-xs font-medium text-[#c9bce8] hover:text-white cursor-pointer"
-            >
-              Cancel
-            </button>
             <button
               type="submit"
-              disabled={linkBusy || !projectUrl.trim()}
-              className="inline-flex h-9 items-center gap-1.5 rounded-full bg-gradient-to-r from-[#7c3aed] to-[#a855f7] px-5 text-xs font-semibold text-white hover:brightness-110 disabled:opacity-45 cursor-pointer"
+              disabled={Boolean(importingId) || !projectUrl.trim()}
+              className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-white/10 border border-white/15 px-3.5 text-xs font-semibold text-white hover:bg-[#7c3aed] disabled:opacity-45 cursor-pointer shrink-0"
             >
-              {linkBusy ? (
-                <>
-                  <Loader2 className="h-3.5 w-3.5 animate-spin" /> Reconstructing…
-                </>
-              ) : (
-                "Reconstruct Project"
-              )}
+              {importingId === "url" ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : "Reconstruct"}
             </button>
           </div>
         </form>
+
+        {/* OPTIONAL GOOGLE-LOGIN BANDLAB TOKEN FALLBACK */}
+        {!connectedUser && (
+          <div className="border-t border-white/10 pt-2">
+            <button
+              type="button"
+              onClick={() => setShowTokenFallback((v) => !v)}
+              className="flex items-center gap-1.5 text-[11px] font-medium text-[#9b89c4] hover:text-white cursor-pointer"
+            >
+              {showTokenFallback ? <ChevronDown className="h-3.5 w-3.5" /> : <ChevronRight className="h-3.5 w-3.5" />}
+              Signed in to BandLab with Google/Apple? Connect with Session Token instead
+            </button>
+            {showTokenFallback && (
+              <div className="mt-2.5 flex items-center gap-2">
+                <input
+                  type="password"
+                  value={manualToken}
+                  onChange={(e) => setManualToken(e.target.value)}
+                  placeholder="Paste BandLab refreshToken or Bearer eyJ..."
+                  className="flex-1 h-9 rounded-lg border border-[#322059] bg-[#0a0614] px-3 text-xs text-white placeholder:text-[#7a68a6] focus:border-[#a855f7] focus:outline-none"
+                />
+                <button
+                  type="button"
+                  disabled={!manualToken.trim() || loadingSongs}
+                  onClick={() => void loadLibraryWithToken(manualToken.trim())}
+                  className="h-9 rounded-lg bg-[#7c3aed] px-3.5 text-xs font-semibold text-white hover:bg-[#6d28d9] disabled:opacity-45 cursor-pointer"
+                >
+                  Connect
+                </button>
+              </div>
+            )}
+          </div>
+        )}
+
+        {status && (
+          <div
+            className={`rounded-xl border px-3.5 py-2.5 text-xs leading-relaxed ${
+              status.kind === "error"
+                ? "border-rose-500/40 bg-rose-950/40 text-rose-200"
+                : status.kind === "warn"
+                  ? "border-amber-500/40 bg-amber-950/35 text-amber-200"
+                  : "border-purple-500/40 bg-purple-950/40 text-purple-200"
+            }`}
+          >
+            {status.text}
+          </div>
+        )}
       </div>
     </div>
   );
