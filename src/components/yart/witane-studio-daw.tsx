@@ -1,6 +1,7 @@
 /* eslint-disable @next/next/no-img-element */
 "use client";
 
+import { bandlabMix } from "@/lib/bandlab-mix";
 import { DAW_LOGO, DAW_NAME } from "@/config/brand";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { playSequenceStep, renderSequence, instrumentVoice } from "@/lib/sequence";
@@ -208,7 +209,7 @@ export function WitaneStudioDaw() {
   const [metronomeOn, setMetronomeOn] = useState(false);
   const [masterVol, setMasterVol] = useState(0.85);
   const [playheadBar, setPlayheadBar] = useState(0);
-  const [zoomBarWidth, setZoomBarWidth] = useState(112);
+  const [zoomBarWidth, setZoomBarWidth] = useState(97);
   const [snapDivision, setSnapDivision] = useState(4);
   const snapEnabled = snapDivision > 0;
 
@@ -291,7 +292,7 @@ export function WitaneStudioDaw() {
     void Promise.resolve().then(() => {
       if (!active) return;
       setPrefs(loadedPrefs);
-      if (window.innerWidth < 768) setZoomBarWidth(68);
+      if (!window.matchMedia("(min-width: 960px) and (min-height: 700px)").matches) setZoomBarWidth(window.innerWidth >= 960 ? 97 : 68);
       applyWitaneThemeToDom(loadedPrefs.theme);
     });
 
@@ -360,7 +361,7 @@ export function WitaneStudioDaw() {
     const missingClips: Array<{ trkId: string; clipId: string; audioKey?: string; url?: string }> = [];
     for (const trk of tracks) {
       for (const clip of trk.clips) {
-        if (!clipBuffersRef.current[clip.id]) {
+        if (trk.kind === "audio" && !clipBuffersRef.current[clip.id]) {
           missingClips.push({ trkId: trk.id, clipId: clip.id, audioKey: clip.audioKey, url: clip.audioUrl || trk.audioDataUrl || trk.audioUrl });
         }
       }
@@ -801,7 +802,7 @@ export function WitaneStudioDaw() {
       for (const t of tracks) {
         for (const c of t.clips) maxEndBar = Math.max(maxEndBar, c.startBar + c.lengthBars);
       }
-      const totalSec = Math.min(360, Math.max(2, maxEndBar * secPerBar));
+      const totalSec = Math.max(2, maxEndBar * secPerBar);
       const sr = 44100;
       const offline = new OfflineAudioContext(2, Math.ceil(totalSec * sr), sr);
       const anySolo = tracks.some((t) => t.solo);
@@ -877,6 +878,9 @@ export function WitaneStudioDaw() {
 
   // Import local audio files
   const bandDialog = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    if (searchParams.get("bandlab") === "1") bandDialog.current?.showModal();
+  }, [searchParams]);
   const [archive,setArchive] = useState<Awaited<ReturnType<typeof import("@/lib/bandlab").readSongs>>>();
   const [bandStatus,setBandStatus] = useState("");
   const [busy,setBusy] = useState(false);
@@ -944,9 +948,7 @@ export function WitaneStudioDaw() {
           const midi=/\.midi?$/i.test(path);
           const track=(!midi&&audio)||createTrack(midi?"synth":"audio",added.length+tracks.length,String(lane.name||"Track"));
           if(!midi) audio=track;
-          track.volume=Math.max(0,Math.min(1.5,Number(lane.volume??1)));
-          track.pan=Math.max(-1,Math.min(1,Number(lane.pan??0)));
-          track.muted=!!lane.muted; track.solo=!!lane.solo;
+          if(!added.includes(track)) Object.assign(track, bandlabMix(lane));
           const start=Math.max(0,Number(region.startPosition)||0);
           const offset=Math.max(0,Number(region.sampleOffset)||0);
           const id=crypto.randomUUID();
@@ -997,6 +999,23 @@ export function WitaneStudioDaw() {
 
     for (const file of Array.from(files)) {
       const cleanName = file.name.replace(/\.[^.]+$/, "");
+      if (/\.midi?$/i.test(file.name)) {
+        try {
+          const {midiNotes} = await import("@/lib/bandlab");
+          const notes = midiNotes(new Uint8Array(await file.arrayBuffer()), quarterNotes);
+          if (!notes.length) throw Error("No MIDI notes");
+          const lane = createTrack("synth",tracksRef.current.length,cleanName);
+          lane.linearMidi = true;
+          lane.midiNotes = notes;
+          const lengthBars = Math.ceil(notes.reduce((end,n)=> Math.max(end,n.step+(n.durationSteps??1)),1)/16);
+          lane.clips = [{id: crypto.randomUUID(), name:cleanName, startBar:0, lengthBars}];
+          mutateTracks(prev=>[...prev,lane]);
+          setSelectedTrackId(lane.id);
+          setSelectedClipId(lane.clips[0].id);
+          setDockTab("note");
+        } catch { flashBanner("Unable to read MIDI notes from this file."); return; }
+        continue;
+      }
       const clipId = `clip-up-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`;
       await saveAudioBlob(clipId, file);
       let lengthBars = 8;
@@ -1022,7 +1041,7 @@ export function WitaneStudioDaw() {
       setDockTab("intune");
       setSelectedClipId(clipId);
     }
-    flashBanner(`Imported ${files.length} audio file${files.length === 1 ? "" : "s"}`);
+    flashBanner(`Imported ${files.length} file${files.length === 1 ? "" : "s"}`);
   };
 
   // Global keyboard shortcuts
@@ -1121,7 +1140,7 @@ export function WitaneStudioDaw() {
     mutateTracks((prev) => [...prev, newTrk]);
     setDockOpen(true);
     setSelectedTrackId(newTrk.id);
-    if (window.innerWidth < 768) setMobileSection("editor");
+    if (!window.matchMedia("(min-width: 960px) and (min-height: 700px)").matches) setMobileSection("editor");
     if (kind === "audio") setArmedTrackId(newTrk.id);
     setAddTrackMenuOpen(false);
     if (kind === "drums") setDockTab("drums");
@@ -1185,7 +1204,7 @@ export function WitaneStudioDaw() {
         ref={audioUploadRef}
         type="file"
         multiple
-        accept="audio/*,.zip"
+        accept="audio/*,.zip,.mid,.midi"
         className="hidden"
         onChange={(e) => {
           void handleAudioFiles(e.target.files);
@@ -1194,7 +1213,7 @@ export function WitaneStudioDaw() {
       />
 
       {/* 1. TOP MENU BAR (Studio header) */}
-      <header className="wl-bar-grad relative z-40 flex h-8 shrink-0 items-center justify-between border-b border-[var(--wl-border)] px-2 text-[12px]">
+      <header className="wl-bar-grad relative z-[55] flex h-8 shrink-0 items-center justify-between border-b border-[var(--wl-border)] px-2 text-[12px]">
         <div className="flex items-center gap-1">
           <Link href="/library" aria-label={`${DAW_NAME} Library`} className="flex items-center gap-1.5 pr-2 font-bold">
             <img src={DAW_LOGO} alt="" className="h-6 w-6 rounded object-contain" />
@@ -1203,7 +1222,7 @@ export function WitaneStudioDaw() {
             </span>
           </Link>
 
-          <div className="hidden md:flex items-center gap-0.5">
+          <div className="hidden desk:flex items-center gap-0.5">
             {(["file", "edit", "track", "tools"] as const).map((m) => (
               <div key={m} className="relative">
                 <button
@@ -1226,7 +1245,7 @@ export function WitaneStudioDaw() {
                         <button type="button" onClick={() => { setOpenTopMenu(null); router.push("/library"); }} className="flex w-full justify-between px-3 py-1.5 text-left hover:bg-[var(--wl-panel-alt)] cursor-pointer"><span>Library...</span></button>
                         <button type="button" onClick={() => { setOpenTopMenu(null); handleSaveProject(); }} className="flex w-full justify-between px-3 py-1.5 text-left hover:bg-[var(--wl-panel-alt)] cursor-pointer"><span>Save</span><span className="text-[10px] text-[var(--wl-text-dim)]">Ctrl+S</span></button>
                         <div className="my-1 border-t border-[var(--wl-border)]/40" />
-                        <button type="button" onClick={showBand} className="block w-full px-3 py-1.5 text-left hover:bg-[var(--wl-panel-alt)]">Copy from BandLab…</button>
+                        <button type="button" onClick={showBand} className="block w-full px-3 py-1.5 text-left hover:bg-[var(--wl-panel-alt)]">Import from BandLab…</button>
                         <button type="button" onClick={() => { setOpenTopMenu(null); audioUploadRef.current?.click(); }} className="flex w-full justify-between px-3 py-1.5 text-left hover:bg-[var(--wl-panel-alt)] cursor-pointer"><span>Add audio files...</span></button>
                         <div className="my-1 border-t border-[var(--wl-border)]/40" />
                         <button type="button" className="block w-full px-3 py-1.5 text-left hover:bg-[var(--wl-panel-alt)]" onClick={() => { setOpenTopMenu(null); handleSaveProject(true); }}>Export project JSON…</button>
@@ -1291,7 +1310,7 @@ export function WitaneStudioDaw() {
         </div>
 
         {/* Center Project Name */}
-        <div className="hidden md:flex items-center gap-2">
+        <div className="hidden desk:flex items-center gap-2">
           <input
             type="text"
             value={projectName}
@@ -1306,7 +1325,7 @@ export function WitaneStudioDaw() {
         </div>
 
         {/* Mobile Segmented Pill */}
-        <div className="flex md:hidden items-center rounded-full border border-[var(--wl-border)] bg-[var(--wl-surface)] p-0.5 text-[11px]">
+        <div className="compact-tabs flex desk:hidden items-center rounded-full border border-[var(--wl-border)] bg-[var(--wl-surface)] p-0.5 text-[11px]">
           {(["tracks", "editor"] as const).map((sec) => (
             <button
               key={sec}
@@ -1316,9 +1335,10 @@ export function WitaneStudioDaw() {
                 mobileSection === sec ? "bg-[var(--wl-accent)] text-[var(--wl-accent-ink)]" : "text-[var(--wl-text-muted)]"
               }`}
             >
-              {sec}
+              <span className="sr-only">{sec}</span>{sec==="tracks"?<AudioLines size={18}/>:<Sliders size={18}/>}
             </button>
           ))}
+          <button type="button" aria-label="Settings" onClick={()=>setSettingsMenuOpen(true)}><Settings size={18}/></button>
         </div>
 
         {/* Right Save & Export */}
@@ -1346,7 +1366,7 @@ export function WitaneStudioDaw() {
       </header>
 
       {/* 2. TRANSPORT BAR (Desktop) */}
-      <div className="studio-transport hidden md:flex h-14 shrink-0 items-center justify-between gap-2 border-b border-[var(--wl-border)]/80 bg-[var(--wl-surface)] px-2.5">
+      <div className="studio-transport hidden desk:flex h-14 shrink-0 items-center justify-between gap-2 border-b border-[var(--wl-border)]/80 bg-[var(--wl-surface)] px-2.5">
         <div className="flex items-center gap-1.5">
           <button
             type="button"
@@ -1427,7 +1447,7 @@ export function WitaneStudioDaw() {
             <button
               type="button"
               onClick={togglePlayback}
-              title="Play / Pause (Space)"
+              aria-label={isPlaying ? "Pause" : "Play"} title="Play / Pause (Space)"
               className={`flex h-8 w-10 items-center justify-center transition cursor-pointer ${
                 isPlaying ? "bg-[var(--wl-accent)] text-[var(--wl-accent-ink)]" : "hover:bg-[var(--wl-panel-alt)]"
               }`}
@@ -1521,18 +1541,18 @@ export function WitaneStudioDaw() {
       </div>
 
       {/* 3. TRACKS & TIMELINE AREA */}
-      <div className={`flex flex-1 min-h-0 flex-col ${mobileSection !== "tracks" ? "hidden md:flex" : "flex"}`}>
+      <div className={`flex flex-1 min-h-0 flex-col ${mobileSection !== "tracks" ? "hidden desk:flex" : "flex"}`}>
         <div style={{ "--track-count": tracks.length } as React.CSSProperties} className="arrangement-tools flex h-8 shrink-0 items-center">
-          <div className="relative flex w-[82px] md:w-[272px] shrink-0 items-center gap-1.5 border-r border-[var(--wl-border)]/70 px-2">
+          <div className="relative flex w-[82px] desk:w-[272px] shrink-0 items-center gap-1.5 border-r border-[var(--wl-border)]/70 px-2">
             <button
               type="button"
               aria-label="Add track" onClick={() => setAddTrackMenuOpen((v) => !v)}
               className="wl-bevel inline-flex h-6 items-center gap-1 whitespace-nowrap rounded border border-[var(--wl-border)] bg-[var(--wl-panel)] px-2.5 text-[11px] font-bold hover:border-[var(--wl-accent)] cursor-pointer"
             >
-              <Plus className="h-3.5 w-3.5 text-[var(--wl-accent)]" /><span className="hidden md:inline">Add track</span>
+              <Plus className="h-3.5 w-3.5 text-[var(--wl-accent)]" /><span className="hidden desk:inline">Add track</span>
             </button>
-            <button type="button" className="wl-bevel hidden md:flex px-2 py-1" aria-label="Import audio" onClick={openAudioUploadPicker}><Music size={16} /></button>
-            <button type="button" className="wl-bevel ml-auto hidden md:flex px-2 py-1" aria-label="Mixer" onClick={() => { setDockOpen(true); setDockTab("mixer"); }}><Sliders size={16} /></button>
+            <button type="button" className="wl-bevel hidden desk:flex px-2 py-1" aria-label="Import audio" onClick={openAudioUploadPicker}><Music size={16} /></button>
+            <button type="button" className="wl-bevel ml-auto hidden desk:flex px-2 py-1" aria-label="Mixer" onClick={() => { setDockOpen(true); setDockTab("mixer"); }}><Sliders size={16} /></button>
             {addTrackMenuOpen && (
               <div className="absolute left-2 top-full mt-1 w-64 rounded-lg border border-[var(--wl-border)] bg-[var(--wl-panel)] p-1.5 shadow-2xl z-50 space-y-0.5">
                 {(
@@ -1543,7 +1563,7 @@ export function WitaneStudioDaw() {
                     { id: "sampler", label: "Sampler", sub: "Play your own sounds on pads", icon: Grid2x2, color: "#C084FC" },
                     { id: "guitar", label: "Guitar or bass", sub: "Plug in and play through an amp", icon: Music, color: "#84CC16" },
                     { id: "bandlab", label: "From BandLab", sub: "Project ZIP or stems", icon: Music, color: "#ff5055" },
-                    { id: "upload", label: "Import audio", sub: "WAV, MP3, M4A, FLAC", icon: FileAudio, color: "#22C55E" },
+                    { id: "upload", label: "Import audio or MIDI", sub: "WAV, MP3, M4A, FLAC, MID", icon: FileAudio, color: "#22C55E" },
                   ] as const
                 ).map((opt) => {
                   const Icon = opt.icon;
@@ -1592,7 +1612,7 @@ export function WitaneStudioDaw() {
             <input type="range" min={24} max={180} value={zoomBarWidth} onChange={(e) => setZoomBarWidth(Number(e.target.value))} className="wl-slider w-20" />
             <button type="button" onClick={() => setZoomBarWidth((w) => Math.min(180, w + 12))} className="px-1.5 font-bold hover:text-[var(--wl-accent)] cursor-pointer">+</button>
             <button type="button" onClick={() => setZoomBarWidth(Math.max(24, Math.min(180, Math.floor(
-              ((timeline.current?.clientWidth ?? 1024) - (window.innerWidth < 768 ? 82 : 272)) /
+              ((timeline.current?.clientWidth ?? 1024) - (!window.matchMedia("(min-width: 960px) and (min-height: 700px)").matches ? 82 : 272)) /
               Math.max(4, ...tracks.flatMap((t) => t.clips.map((c) => c.startBar + c.lengthBars)))
             ))))} className="text-[var(--wl-text-muted)] hover:text-white cursor-pointer">Fit</button>
           </div>
@@ -1608,11 +1628,11 @@ export function WitaneStudioDaw() {
             }
           }}
         >
-          <div className="flex flex-col" style={{ minWidth: "max-content" }}>
+          <div className="flex min-h-full flex-col" style={{ minWidth: "max-content" }}>
             {/* Bar Ruler */}
             <div className="sticky top-0 z-40 flex h-8 shrink-0 border-b border-[var(--wl-border)]/70 bg-[var(--wl-surface)]">
-              <div className="sticky left-0 z-30 w-[82px] md:w-[272px] shrink-0 border-r border-[var(--wl-border)]/70 bg-[var(--wl-surface)] px-2.5 flex items-center text-[10px] font-mono text-[var(--wl-text-dim)]">
-                <span className="md:hidden">{posDisplay.clock}</span>
+              <div className="sticky left-0 z-30 w-[82px] desk:w-[272px] shrink-0 border-r border-[var(--wl-border)]/70 bg-[var(--wl-surface)] px-2.5 flex items-center text-[10px] font-mono text-[var(--wl-text-dim)]">
+                <span className="desk:hidden">{posDisplay.clock}</span>
               </div>
               <div
                 className="relative flex items-end cursor-pointer"
@@ -1674,26 +1694,27 @@ export function WitaneStudioDaw() {
                       setSelectedTrackId(trk.id);
                       if (selectedTrackId !== trk.id) setDockTab(editorFor(trk.kind));
                     }}
-                    className={`flex h-[70px] md:h-[90px] border-b border-[var(--wl-border)]/50 ${
+                    className={`flex h-[70px] desk:h-[90px] border-b border-[var(--wl-border)]/50 ${
                       isSelected ? "bg-[var(--wl-panel)]/35" : "bg-transparent"
                     }`}
                   >
                     {/* Sticky Left Track Header (Exact WitAnE Strip: M/S, +Fx, Rec Arm, Pan Knob, Vol Slider) */}
                     <div
-                      className={`track-strip sticky left-0 z-30 flex w-[82px] md:w-[272px] shrink-0 flex-col justify-between border-r border-[var(--wl-border)]/70 p-2 ${
+                      className={`track-strip sticky left-0 z-30 flex w-[82px] desk:w-[272px] shrink-0 flex-col justify-between border-r border-[var(--wl-border)]/70 p-2 ${
                         isSelected ? "bg-[var(--wl-panel)]" : "bg-[var(--wl-surface)]"
                       }`}
                       style={{ borderLeft: `3px solid ${trk.color}` }}
                     >
-                      <button type="button" className="md:hidden flex flex-col gap-1 text-left text-xs" onClick={() => {
+                      <button type="button" className="desk:hidden flex flex-col gap-1 text-left text-xs" onClick={() => {
                         setDockOpen(true);
+                        setSelectedTrackId(trk.id);
                         setDockTab(editorFor(trk.kind));
                         setMobileSection("editor");
                       }}>
                         <AudioLines size={17} color={trk.color} />
                         <span className="max-w-16 truncate">{trk.name}</span>
                       </button>
-                      <div className="hidden md:flex items-center justify-between gap-1">
+                      <div className="hidden desk:flex items-center justify-between gap-1">
                         <div className="flex items-center gap-1 min-w-0">
                           <AudioLines size={16} color={trk.color} />
                           <span className="font-mono text-[10px] text-[var(--wl-text-dim)]">
@@ -1746,7 +1767,7 @@ export function WitaneStudioDaw() {
                         </div>
                       </div>
 
-                      <div className="hidden md:flex items-center justify-between gap-1.5">
+                      <div className="hidden desk:flex items-center justify-between gap-1.5">
                         <div className="flex flex-1 flex-col gap-1">
                           <div className="flex items-center gap-1">
                             <button
@@ -1755,7 +1776,7 @@ export function WitaneStudioDaw() {
                                 e.stopPropagation();
                                 setSelectedTrackId(trk.id);
                                 setDockOpen(true); setDockTab("fx");
-                                if (window.innerWidth < 768) setMobileSection("editor");
+                                if (!window.matchMedia("(min-width: 960px) and (min-height: 700px)").matches) setMobileSection("editor");
                               }}
                               className="flex-1 rounded border border-[var(--wl-border)] bg-[var(--wl-surface)] px-2 py-0.5 text-[10px] font-semibold text-[var(--wl-text-muted)] hover:border-[var(--wl-accent)] hover:text-[var(--wl-accent)] cursor-pointer"
                             >
@@ -1952,10 +1973,11 @@ export function WitaneStudioDaw() {
               {tracks.every((t) => t.clips.length === 0) && (
                 <div className="studio-dropzone">
                   <img src={DAW_LOGO} alt="" />
-                  <Music className="hidden md:block" size={19} />
-                  <strong className="hidden md:block">Press R to record, or drop audio files here</strong>
-                  <strong className="md:hidden">Tap the red button to record</strong>
-                  <span>Use + to add beats, sounds and files</span>
+                  <Music className="hidden desk:block" size={19} />
+                  <strong className="hidden desk:block">Press R to record, or drop audio files here</strong>
+                  <strong className="desk:hidden">Tap the red button to record</strong>
+                  <span className="desk:hidden">or + for beats, sounds and files</span>
+                  <span className="hidden desk:block">Coming from BandLab? <button className="pointer-events-auto hover:underline" onClick={showBand}>File &gt; Import from BandLab</button> brings your songs in.</span>
                 </div>
               )}
             </div>
@@ -1966,14 +1988,14 @@ export function WitaneStudioDaw() {
       {/* 4. BOTTOM DOCKED STUDIO WORKSPACE (Exact 1:1 WitAnE Panels) */}
       <div
         className={`flex shrink-0 flex-col border-t border-[var(--wl-border)] bg-[var(--wl-surface)] ${
-          mobileSection === "tracks" ? "hidden md:flex" : "flex flex-1 min-h-0 md:flex-none"
+          mobileSection === "tracks" ? "hidden desk:flex" : "flex flex-1 min-h-0 desk:flex-none"
         }`}
       >
         {dockOpen && <div className="wl-bar-grad flex h-9 shrink-0 items-center gap-2 border-b border-[var(--wl-border)] px-2 text-sm font-semibold">
           <button type="button" aria-label="Close editor" className="wl-bevel" onClick={() => {setDockOpen(false); setMobileSection("tracks");}}><X size={22} /></button>
           <AudioLines size={16} color={selectedTrack?.color} /> {selectedTrack?.name}
         </div>}
-        <div className={dockOpen ? "flex-1 min-h-0 overflow-auto p-2 md:flex-none md:h-[clamp(248px,33.5dvh,390px)]" : "hidden"}>
+        <div className={dockOpen ? "flex-1 min-h-0 overflow-auto p-2 desk:flex-none desk:h-[clamp(248px,33.5dvh,390px)]" : "hidden"}>
           {dockOpen && dockTab === "intune" && selectedTrack && (
             <InTunePanel input={input} onInputChange={setInput}
               track={selectedTrack}
@@ -1985,7 +2007,7 @@ export function WitaneStudioDaw() {
           )}
 
           {dockTab === "instrument" && (
-            <InstrumentPanel
+            <InstrumentPanel bpm={bpm}
               track={selectedTrack}
               octaveOffset={octaveOffset}
               onChangeOctave={setOctaveOffset}
@@ -1994,12 +2016,12 @@ export function WitaneStudioDaw() {
               onChangePatch={(patchId) => {
                 if (selectedTrack) updateTrack(selectedTrack.id, { instrumentPatchId: patchId });
               }}
-              onNotePlay={(midi, vel, chords, durationSec) => {
+              onNotePlay={(midi, vel, chords, durationSec, when) => {
                 const voice = instrumentVoice(selectedTrack?.instrumentPatchId);
-                yartAudio.triggerInstrumentNote(midi, voice, vel, selectedTrack?.pan ?? 0, selectedTrack?.fxChain, selectedTrack?.autoPitch, durationSec);
+                yartAudio.triggerInstrumentNote(midi, voice, vel, selectedTrack?.pan ?? 0, selectedTrack?.fxChain, selectedTrack?.autoPitch, durationSec, when);
                 if (chords) {
-                  yartAudio.triggerInstrumentNote(midi + 3, voice, vel * 0.85, selectedTrack?.pan ?? 0, selectedTrack?.fxChain, selectedTrack?.autoPitch, durationSec);
-                  yartAudio.triggerInstrumentNote(midi + 7, voice, vel * 0.85, selectedTrack?.pan ?? 0, selectedTrack?.fxChain, selectedTrack?.autoPitch, durationSec);
+                  yartAudio.triggerInstrumentNote(midi + 3, voice, vel * 0.85, selectedTrack?.pan ?? 0, selectedTrack?.fxChain, selectedTrack?.autoPitch, durationSec, when);
+                  yartAudio.triggerInstrumentNote(midi + 7, voice, vel * 0.85, selectedTrack?.pan ?? 0, selectedTrack?.fxChain, selectedTrack?.autoPitch, durationSec, when);
                 }
               }}
             />
@@ -2075,7 +2097,7 @@ export function WitaneStudioDaw() {
               onOpenFxForTrack={(id) => {
                 setSelectedTrackId(id);
                 setDockOpen(true); setDockTab("fx");
-                                if (window.innerWidth < 768) setMobileSection("editor");
+                                if (!window.matchMedia("(min-width: 960px) and (min-height: 700px)").matches) setMobileSection("editor");
               }}
             />
           )}
@@ -2148,7 +2170,7 @@ export function WitaneStudioDaw() {
       </div>
 
       {/* Mobile transport */}
-      <div className="phone-transport flex md:hidden items-center justify-around border-t border-[var(--wl-border)] bg-[var(--wl-bar)] px-4 py-2.5">
+      <div className="phone-transport flex desk:hidden items-center justify-around border-t border-[var(--wl-border)] bg-[var(--wl-bar)] px-4 py-2.5">
         <button type="button" aria-label="Open mixer" onClick={() => {setMobileSection("editor"); setDockTab("mixer"); setDockOpen(true);}}><Sliders size={19} /></button>
         <button type="button" aria-label="Undo" disabled={!undoStack.length} onClick={() => {
           setRedoStack((items) => [...items, tracks]);
@@ -2165,7 +2187,7 @@ export function WitaneStudioDaw() {
             isRecording ? "animate-pulse ring-4 ring-rose-400/50" : ""
           }`}
         >
-          {isRecording ? <Square className="h-5 w-5 fill-current" /> : <Mic className="h-5 w-5" />}
+          {isRecording && <Square className="h-5 w-5 fill-current" />}
         </button>
         <button type="button" aria-label="Play or pause" onClick={togglePlayback} className="p-2 text-[var(--wl-accent)]">
           {isPlaying ? <Pause className="h-6 w-6 fill-current" /> : <Play className="h-6 w-6 fill-current" />}
@@ -2173,8 +2195,12 @@ export function WitaneStudioDaw() {
         <button type="button" aria-label="Loop" onClick={() => setLoopEnabled((v) => !v)} className={`p-2 ${loopEnabled ? "text-[var(--wl-accent)]" : ""}`}>
           <Repeat className="h-5 w-5" />
         </button>
-        <button type="button" aria-label="Settings" onClick={() => setSettingsMenuOpen(true)} className="p-2">
-          <Settings className="h-5 w-5" />
+        <button type="button" aria-label="Redo" disabled={!redoStack.length} onClick={()=>{
+          setUndoStack(items=>[...items,tracks]);
+          setTracks(redoStack[redoStack.length-1]);
+          setRedoStack(items=>items.slice(0,-1));
+        }} className="p-2">
+          <Redo2 size={18}/>
         </button>
       </div>
 

@@ -628,16 +628,11 @@ export function InTunePanel({
 }
 
 // =========================================================================
-// 2. INSTRUMENT PANEL (Real Black & White 4-Octave Keyboard — step_30_shot_1.png)
+// 2. INSTRUMENT PANEL
 // =========================================================================
 export function InstrumentPanel({
-  track,
-  octaveOffset,
-  onChangeOctave,
-  typingOn,
-  onToggleTyping,
-  onChangePatch,
-  onNotePlay,
+  track, octaveOffset, onChangeOctave, typingOn, onToggleTyping,
+  onChangePatch, onNotePlay, bpm = 120,
 }: {
   track: DawTrack | null;
   octaveOffset: number;
@@ -645,144 +640,184 @@ export function InstrumentPanel({
   typingOn: boolean;
   onToggleTyping: () => void;
   onChangePatch: (patchId: string) => void;
-  onNotePlay: (midi: number, velocity: number, chords: boolean, durationSec?: number) => void;
+  onNotePlay: (midi: number, velocity: number, chords: boolean, durationSec?: number, when?: number) => void;
+  bpm?: number;
 }) {
   const [chords, setChords] = useState(false);
   const [sustain, setSustain] = useState(false);
   const [velocity, setVelocity] = useState(100);
-  const [pressedMidi, setPressedMidi] = useState<number | null>(null);
+  const [detune, setDetune] = useState(0);
+  const [smart, setSmart] = useState(false);
+  const [root, setRoot] = useState(0);
+  const [minor, setMinor] = useState(true);
+  const [arp, setArp] = useState(false);
+  const [rate, setRate] = useState(8);
+  const [fl, setFl] = useState(false);
+  const [active, setActive] = useState<number[]>([]);
+  const panel = useRef<HTMLDivElement>(null);
+  const timers = useRef(new Set<number>());
+  const releases = useRef(new Map<number, number>());
+  useEffect(() => {
+    const pending = timers.current;
+    return () => {
+      pending.forEach(id => window.clearTimeout(id));
+      pending.clear();
+    };
+  }, []);
 
   const patchId = track?.instrumentPatchId ?? "piano";
-  const octaves = [1 + octaveOffset, 2 + octaveOffset, 3 + octaveOffset, 4 + octaveOffset, 5 + octaveOffset];
-  const typingWhite: Record<string, string> = {
-    "3-C": "A", "3-D": "S", "3-E": "D", "3-F": "F", "3-G": "G", "3-A": "H", "3-B": "J",
-    "4-C": "K", "4-D": "L", "4-E": ";", "4-F": "'",
-  };
-  const typingBlack: Record<string, string> = {
-    "3-C#": "W", "3-D#": "E", "3-F#": "T", "3-G#": "Y", "3-A#": "U",
-    "4-C#": "O", "4-D#": "P",
-  };
+  const octave = 1 + octaveOffset;
+  const first = (octave + 1) * 12;
+  const keyboard = fl ? "ZSXDCVGBHNJMQ2W3ER5T6Y7UI9O0P" : "AWSEDFTGYHUJKOLP;'";
+  const scale = minor ? [0, 2, 3, 5, 7, 8, 10] : [0, 2, 4, 5, 7, 9, 11];
+  const inKey = (midi: number) => scale.includes((midi - root + 12) % 12);
+  function light(midi: number, ms: number) {
+    const previous = releases.current.get(midi);
+    if (previous !== undefined) {
+      window.clearTimeout(previous);
+      timers.current.delete(previous);
+    }
+    setActive(notes => notes.includes(midi) ? notes : [...notes, midi]);
+    const id = window.setTimeout(() => {
+      releases.current.delete(midi);
+      timers.current.delete(id);
+      setActive(notes => notes.filter(n => n !== midi));
+    }, ms);
+    releases.current.set(midi, id);
+    timers.current.add(id);
+  }
 
-  const trigger = (midi: number) => {
-    setPressedMidi(midi);
-    onNotePlay(midi, velocity / 127, chords, sustain ? 1.6 : undefined);
-    setTimeout(() => setPressedMidi((cur) => (cur === midi ? null : cur)), 180);
-  };
+  function trigger(key: number) {
+    if (track?.muted || !track) return;
+    let midi = key;
+    if (smart && !inKey(key)) midi += inKey(key + 1) ? 1 : -1;
+    const voices = [midi];
+    if (chords || arp) {
+      if (smart) {
+        let pitch = midi;
+        for (let degree = 1; degree <= 4; degree++) {
+          do { pitch++; } while (!inKey(pitch));
+          if (degree % 2 === 0) voices.push(pitch);
+        }
+      } else {
+        voices.push(midi + (minor ? 3 : 4), midi + 7);
+      }
+    }
+    if (arp) voices.push(midi + 12);
+    const step = 240 / Math.max(40, bpm) / rate;
+    const ctx = yartAudio.ensureContext();
+    if (!ctx) return;
+    if (ctx.state === "suspended") void ctx.resume();
+    const now = ctx.currentTime;
+    voices.forEach((note, i) => {
+      const delay = arp ? step * i : 0;
+      const duration = sustain ? 1.6 : arp ? step * .9 : undefined;
+      const gain = velocity / 127 * track.volume * (i && !arp ? 0.8 : 1);
+      const pitch = note + detune / 100;
+      if (delay && onNotePlay.length < 5) {
+        yartAudio.triggerInstrumentNote(pitch, instrumentVoice(patchId), gain, track.pan, track.fxChain, track.autoPitch, duration, now + delay);
+      } else {
+        onNotePlay(pitch, gain, false, duration, now + delay);
+      }
+      const show = () => light(note, sustain ? 900 : arp ? step * 900 : 220);
+      if (!delay) show();
+      else {
+        const id = window.setTimeout(() => { timers.current.delete(id); show(); }, delay * 1000);
+        timers.current.add(id);
+      }
+    });
+  }
+
+  useEffect(() => {
+    if (!typingOn) return;
+    function playKey(event: KeyboardEvent) {
+      if (!panel.current?.getClientRects().length || document.querySelector("dialog[open], [aria-modal=true]")) return;
+      if (event.ctrlKey || event.metaKey || event.altKey || event.isComposing) return;
+      if (event.target instanceof Element && event.target.closest('input:not([type=range]), textarea, select, [contenteditable=true]')) return;
+      const key = event.key.toUpperCase();
+      if (key.length !== 1) return;
+      const index = keyboard.indexOf(key);
+      if (index < 0 && !(fl && "AWSEDFTGYHUJKOLP;".includes(key))) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      if (!event.repeat && index >= 0) trigger(first + 24 + index);
+    }
+    window.addEventListener("keydown", playKey, true);
+    return () => window.removeEventListener("keydown", playKey, true);
+  });
+
+  function toggle(label: string, enabled: boolean, change: () => void) {
+    return <button type="button" aria-pressed={enabled} onClick={change}
+      className={`${enabled ? "wl-bevel-cyan" : "wl-bevel"} h-7 cursor-pointer whitespace-nowrap px-2 font-semibold`}>
+      {label}
+    </button>;
+  }
+
+  function pianoKey(midi: number, left?: number) {
+    const black = left !== undefined;
+    const name = KEYS[midi % 12] + (Math.floor(midi / 12) - 1);
+    const pressed = active.includes(midi);
+    const hint = typingOn && keyboard[midi - first - 24];
+    return (
+      <button key={midi} type="button" aria-label={name}
+        onPointerDown={e => { if (e.button === 0) trigger(midi); }}
+        onPointerEnter={e => { if (e.pointerType === "mouse" && e.buttons === 1) trigger(midi); }}
+        onClick={e => { if (!e.detail) trigger(midi); }}
+        style={black ? {left: left + "%"} : undefined}
+        className={`flex cursor-pointer flex-col items-center justify-end gap-1 pb-2 text-[10px] font-bold transition-colors
+          ${black ? "absolute top-0 z-10 h-[62%] w-[10.5%] rounded-b border border-[#020B1F] shadow-md" : "flex-1 border-r border-[#08205A] shadow-[inset_0_-4px_#0002]"}
+          ${pressed ? "bg-[var(--wl-accent)] text-[#02122B]" : black ? "bg-[#05102E] hover:bg-[#0B286D] text-[#CFE0FF]" : "bg-[#E6EEFF] hover:bg-[#CFF7FF] text-[#041232]"}`}>
+        {smart && inKey(midi) && <span className="size-1.5 rounded-full bg-cyan-500" />}
+        {hint && <span>{hint}</span>}
+        {!black && <span className="h-3 font-mono text-[9px]">{midi % 12 ? "" : name}</span>}
+      </button>
+    );
+  }
 
   return (
-    <div className="flex h-full flex-col gap-2">
-      <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
-        <div className="flex flex-wrap items-center gap-1.5">
-          <select
-            value={patchId}
-            onChange={(e) => onChangePatch(e.target.value)}
-            className="rounded border border-[var(--wl-border)] bg-[var(--wl-panel)] px-2.5 py-1 text-[11px] font-bold outline-none"
-          >
-            {INSTRUMENT_PATCHES.map((p) => (
-              <option key={p.id} value={p.id}>
-                {p.label}
-              </option>
-            ))}
-          </select>
-          <div className="flex items-center gap-1 rounded border border-[var(--wl-border)] bg-[var(--wl-panel)] px-2 py-0.5">
-            <span className="text-[var(--wl-text-muted)]">Octave</span>
-            <button type="button" onClick={() => onChangeOctave(Math.max(-2, octaveOffset - 1))} className="px-1 font-bold hover:text-[var(--wl-accent)] cursor-pointer">−</button>
-            <span className="font-mono font-bold">{3 + octaveOffset}</span>
-            <button type="button" onClick={() => onChangeOctave(Math.min(2, octaveOffset + 1))} className="px-1 font-bold hover:text-[var(--wl-accent)] cursor-pointer">+</button>
-          </div>
-          <button
-            type="button"
-            onClick={() => setSustain((v) => !v)}
-            className={`rounded border px-2.5 py-0.5 font-semibold cursor-pointer ${
-              sustain ? "border-[var(--wl-accent)] bg-[var(--wl-accent)] text-[var(--wl-accent-ink)]" : "border-[var(--wl-border)] bg-[var(--wl-panel)]"
-            }`}
-          >
-            Sustain
-          </button>
-          <button
-            type="button"
-            onClick={() => setChords((v) => !v)}
-            className={`rounded border px-2.5 py-0.5 font-semibold cursor-pointer ${
-              chords ? "border-[var(--wl-accent)] bg-[var(--wl-accent)] text-[var(--wl-accent-ink)]" : "border-[var(--wl-border)] bg-[var(--wl-panel)]"
-            }`}
-          >
-            Chords
-          </button>
-          <div className="hidden sm:flex items-center gap-1.5 pl-2">
-            <span className="text-[var(--wl-text-muted)]">Velocity</span>
-            <input type="range" min={20} max={127} value={velocity} onChange={(e) => setVelocity(Number(e.target.value))} className="wl-slider w-20" />
-            <span className="font-mono w-6">{velocity}</span>
-          </div>
+    <div ref={panel} className="flex h-full flex-col gap-2">
+      <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+        <select aria-label="Instrument voice" value={patchId} onChange={e => onChangePatch(e.target.value)} className="wl-bevel h-7 px-2 font-bold">
+          {INSTRUMENT_PATCHES.map(p => <option key={p.id} value={p.id}>{p.label}</option>)}
+        </select>
+        <div className="wl-bevel flex h-7 items-center gap-1 pl-2">
+          Octave
+          <button type="button" aria-label="Octave down" disabled={octaveOffset <= -2} onClick={() => onChangeOctave(octaveOffset - 1)} className="w-5 disabled:opacity-40">−</button>
+          <span className="font-mono font-bold">{3 + octaveOffset}</span>
+          <button type="button" aria-label="Octave up" disabled={octaveOffset >= 2} onClick={() => onChangeOctave(octaveOffset + 1)} className="w-5 disabled:opacity-40">+</button>
         </div>
-        <button
-          type="button"
-          onClick={onToggleTyping}
-          className={`rounded border px-2.5 py-0.5 font-semibold cursor-pointer ${
-            typingOn ? "border-[var(--wl-accent)] bg-[var(--wl-accent)] text-[var(--wl-accent-ink)]" : "border-[var(--wl-border)] bg-[var(--wl-panel)]"
-          }`}
-        >
-          Play by typing
-        </button>
+        {toggle("Sustain", sustain, () => setSustain(!sustain))}
+        {toggle("Smart keys", smart, () => setSmart(!smart))}
+        {smart && <select aria-label="Scale root" value={root} onChange={e => setRoot(Number(e.target.value))} className="wl-bevel h-7">
+          {KEYS.map((key, i) => <option key={key} value={i}>{key}</option>)}
+        </select>}
+        {(smart || chords || arp) && <select aria-label="Scale mode" value={minor ? "Minor" : "Major"} onChange={e => setMinor(e.target.value === "Minor")} className="wl-bevel h-7">
+          <option>Minor</option><option>Major</option>
+        </select>}
+        {toggle("Chords", chords, () => {setChords(!chords); setArp(false);})}
+        {toggle("Arpeggio", arp, () => {setArp(!arp); setChords(false);})}
+        {arp && <select aria-label="Arpeggio rate" value={rate} onChange={e => setRate(Number(e.target.value))} className="wl-bevel h-7">
+          {[4,8,16,32].map(n => <option key={n} value={n}>1/{n}</option>)}
+        </select>}
+        <label className="flex items-center gap-1 px-1">Detune
+          <input aria-label="Detune" type="range" min={-100} max={100} value={detune} onDoubleClick={() => setDetune(0)} onChange={e => setDetune(Number(e.target.value))} className="wl-slider w-16"/>
+          <span className="w-9 font-mono">{detune}¢</span>
+        </label>
+        <label className="flex items-center gap-1 px-1">Velocity
+          <input aria-label="Velocity" type="range" min={1} max={127} value={velocity} onDoubleClick={() => setVelocity(100)} onChange={e => setVelocity(Number(e.target.value))} className="wl-slider w-16" />
+          <span className="w-5 font-mono">{velocity}</span>
+        </label>
+        {toggle("FL-style", fl, () => {setFl(!fl); if (!typingOn) onToggleTyping();})}
+        {toggle("Play by typing", typingOn, onToggleTyping)}
       </div>
-
-      {/* Real 4-Octave White + Black Piano Keyboard */}
-      <div className="flex flex-1 min-h-[128px] overflow-x-auto rounded border border-[var(--wl-border)] bg-[#010716]">
-        {octaves.map((oct, octIdx) => {
-          const baseMidi = (oct + 1) * 12;
-          const whiteOffsets = [0, 2, 4, 5, 7, 9, 11];
-          const blackDefs = [
-            { semi: 1, name: "C#", left: 10.5 },
-            { semi: 3, name: "D#", left: 25 },
-            { semi: 6, name: "F#", left: 53.5 },
-            { semi: 8, name: "G#", left: 68 },
-            { semi: 10, name: "A#", left: 82.2 },
-          ];
-          const relOct = 1 + octIdx;
-          return (
-            <div key={oct} className="relative flex flex-1 min-w-[205px] h-full">
-              {whiteOffsets.map((semi, wi) => {
-                const midi = baseMidi + semi;
-                const noteName = WHITE_KEYS[wi];
-                const kbd = typingWhite[`${relOct}-${noteName}`];
-                const active = pressedMidi === midi;
-                return (
-                  <button
-                    key={midi}
-                    type="button"
-                    onMouseDown={() => trigger(midi)}
-                    className={`flex-1 border-r border-[#08205A] flex flex-col justify-end items-center pb-1.5 transition cursor-pointer ${
-                      active ? "bg-[var(--wl-accent)] text-[#02122B]" : "bg-[#E6EEFF] hover:bg-[#CFF7FF] text-[#041232]"
-                    }`}
-                  >
-                    {kbd && <span className="mb-0.5 text-[10px] font-bold">{kbd}</span>}
-                    {wi === 0 && <span className="text-[9px] font-mono text-[#4B638E]">C{oct}</span>}
-                  </button>
-                );
-              })}
-              {blackDefs.map((bk) => {
-                const midi = baseMidi + bk.semi;
-                const kbd = typingBlack[`${relOct}-${bk.name}`];
-                const active = pressedMidi === midi;
-                return (
-                  <button
-                    key={midi}
-                    type="button"
-                    onMouseDown={(e) => {
-                      e.stopPropagation();
-                      trigger(midi);
-                    }}
-                    style={{ left: `${bk.left}%` }}
-                    className={`absolute top-0 z-10 h-[62%] w-[10.5%] rounded-b border border-[#020B1F] flex flex-col justify-end items-center pb-1.5 text-[9px] font-bold cursor-pointer ${
-                      active ? "bg-[var(--wl-accent)] text-[#02122B]" : "bg-[#05102E] hover:bg-[#0B286D] text-[#CFE0FF]"
-                    }`}
-                  >
-                    {kbd ?? ""}
-                  </button>
-                );
-              })}
-            </div>
-          );
-        })}
+      <div className="flex min-h-[128px] flex-1 overflow-x-auto rounded border border-[var(--wl-border)] bg-[#010716]">
+        {Array.from({length:5}, (_, i) => (
+          <div key={i} className="relative flex h-full min-w-[178px] flex-1">
+            {WHITE_KEYS.map(key => pianoKey(first + i * 12 + KEYS.indexOf(key)))}
+            {BLACK_KEY_OFFSETS.map(key => pianoKey(first + i * 12 + KEYS.indexOf(key.note), key.leftPct))}
+          </div>
+        ))}
+        <div className="flex min-w-[26px] w-[2.78%]">{pianoKey(first+60)}</div>
       </div>
     </div>
   );
@@ -1068,6 +1103,8 @@ export function NoteEditorPanel({
 
 function PianoRoll({ track, onChange }: { track: DawTrack; onChange: (notes: MidiNote[]) => void }) {
   const notes = track.midiNotes ?? [];
+  const steps = track.linearMidi ? Math.max(16, Math.ceil(track.clips[0]?.lengthBars ?? 1)*16,
+    notes.reduce((end,n)=>Math.max(end,n.step+(n.durationSteps??1)),0)) : 16;
   const [fold, setFold] = useState(false);
   const [grid, setGrid] = useState(1);
   const [velocity, setVelocity] = useState(100);
@@ -1102,8 +1139,8 @@ function PianoRoll({ track, onChange }: { track: DawTrack; onChange: (notes: Mid
     }
     const lane = event.currentTarget;
     const bounds = lane.getBoundingClientRect();
-    const stepWidth = bounds.width / 16;
-    const start = Math.max(0, Math.min(16 - grid, Math.floor((event.clientX - bounds.left) / (stepWidth * grid)) * grid));
+    const stepWidth = bounds.width / steps;
+    const start = Math.max(0, Math.min(steps - grid, Math.floor((event.clientX - bounds.left) / (stepWidth * grid)) * grid));
     const first = note ?? { midi, step: start, durationSteps: grid, velocity: velocity / 127 };
     const resizing = !note || (event.target as HTMLElement).hasAttribute("data-resize");
     const pointerId = event.pointerId;
@@ -1119,10 +1156,10 @@ function PianoRoll({ track, onChange }: { track: DawTrack; onChange: (notes: Mid
       if (dx === 0 && dy === 0) {
         candidate = first;
       } else if (resizing) {
-        const durationSteps = Math.max(1, Math.min(16 - first.step, (first.durationSteps ?? 1) + dx));
+        const durationSteps = Math.max(1, Math.min(steps - first.step, (first.durationSteps ?? 1) + dx));
         candidate = { ...first, durationSteps };
       } else {
-        const step = Math.max(0, Math.min(16 - (first.durationSteps ?? 1), first.step + dx));
+        const step = Math.max(0, Math.min(steps - (first.durationSteps ?? 1), first.step + dx));
         candidate = { ...first, step, midi: rows[rows.indexOf(midi) + dy] ?? midi };
       }
       setDraft(candidate);
@@ -1155,8 +1192,8 @@ function PianoRoll({ track, onChange }: { track: DawTrack; onChange: (notes: Mid
         <button type="button" className={button} disabled={!notes.length} onClick={() => {
           const snapped = new Map<string, MidiNote>();
           for (const note of notes) {
-            const step = Math.min(16-grid, Math.round(note.step/grid)*grid);
-            snapped.set(note.midi + "-" + step, { ...note, step, durationSteps: Math.min(note.durationSteps ?? 1, 16-step) });
+            const step = Math.min(steps-grid, Math.round(note.step/grid)*grid);
+            snapped.set(note.midi + "-" + step, { ...note, step, durationSteps: Math.min(note.durationSteps ?? 1, steps-step) });
           }
           onChange([...snapped.values()]);
           setSelection(null);
@@ -1188,7 +1225,7 @@ function PianoRoll({ track, onChange }: { track: DawTrack; onChange: (notes: Mid
           const name = KEYS[midi % 12] + (Math.floor(midi / 12)-1);
           const black = name.includes("#");
           return (
-            <div key={midi} className="flex h-5 min-w-[410px]">
+            <div key={midi} className="flex h-5" style={{minWidth:48+steps*23}}>
               <button type="button" className={`sticky left-0 z-10 w-12 shrink-0 border-b border-black/60 pr-1 text-right font-mono text-[10px] active:bg-cyan-400 ${black ? "bg-slate-950 text-slate-200" : "bg-slate-200 text-slate-900"}`}
                 onClick={() => audition({midi, step:0, velocity:velocity/127})}>{name}</button>
               <div className={`relative flex flex-1 touch-none border-b border-[var(--wl-border)]/30 ${black ? "bg-black/25" : "bg-[var(--wl-panel)]/50"}`}
@@ -1196,14 +1233,14 @@ function PianoRoll({ track, onChange }: { track: DawTrack; onChange: (notes: Mid
                   const target = (event.target as HTMLElement).closest<HTMLElement>("[data-note]");
                   beginEdit(event, midi, target ? notes[Number(target.dataset.note)] : undefined);
                 }}>
-                {Array.from({length:16/grid}, (_, i) => <div key={i} className={`flex-1 border-l ${i*grid%4 === 0 ? "border-[var(--wl-border)]" : "border-[var(--wl-border)]/20"}`} />)}
+                <div className="absolute inset-0 pointer-events-none" style={{backgroundImage:"linear-gradient(to right,var(--wl-border) 1px,transparent 1px),linear-gradient(to right,#709bd633 1px,transparent 1px)",backgroundSize:(400/steps)+"% 100%,"+(100*grid/steps)+"% 100%"}}/>
                 {visible.filter(n => n.midi === midi).map(n => (
                   <button type="button" key={n.step} data-note={notes.indexOf(n)} aria-label={name + ", step " + (n.step+1)}
                     title="Drag to move, drag right edge to resize, right-click to delete"
                     onContextMenu={e => { e.preventDefault(); onChange(notes.filter(note => note !== n)); }}
                     onClick={e => { if (e.detail === 0) { setSelection(n); audition(n); } }}
                     className={`absolute inset-y-px cursor-grab rounded-sm border text-left text-[9px] text-slate-950 ${n === selected || n === draft ? "border-white bg-amber-300" : "border-cyan-100/60 bg-[var(--wl-accent)]"}`}
-                    style={{ left: n.step * 6.25 + "%", width: (n.durationSteps ?? 1) * 6.25 + "%" }}>
+                    style={{ left: n.step * 100 / steps + "%", width: (n.durationSteps ?? 1) * 100 / steps + "%" }}>
                     <span className="pl-1">{name}</span>
                     <span data-resize className="absolute inset-y-0 right-0 w-2 cursor-ew-resize border-l border-black/30" />
                   </button>

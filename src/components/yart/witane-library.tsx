@@ -7,24 +7,22 @@ import { cleanupImportedAudio, exportProjectFile, importProjectFile } from "@/li
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
-  AudioLines,
+  CloudUpload,
   Disc3,
   FileAudio,
   FolderOpen,
   Grid2x2,
   Mic,
-  Music,
   Piano,
   Play,
   Plus,
   RotateCcw,
-  Search,
   Settings,
-  Sliders,
   Trash2,
   X,
 } from "lucide-react";
 import {
+  DEFAULT_FX,
   deleteProjectFromStore,
   loadSavedProjects,
   saveProjectToStore,
@@ -68,14 +66,15 @@ function saveDeletedProjects(items: SavedProject[]) {
   }
 }
 
-function estimateProjectBars(p: SavedProject): number {
-  let maxBar = 8;
+function projectSeconds(p: SavedProject): number {
+  let maxBar = 0;
   for (const t of p.tracks ?? []) {
     for (const c of t.clips ?? []) {
       maxBar = Math.max(maxBar, c.startBar + c.lengthBars);
     }
   }
-  return maxBar;
+  const [beats, unit] = (p.timeSig ?? "4 / 4").split("/").map(Number);
+  return maxBar * (beats * 4 / unit) * 60 / p.bpm;
 }
 
 export function WitaneLibrary() {
@@ -90,6 +89,7 @@ export function WitaneLibrary() {
   const [activeModal, setActiveModal] = useState<SettingsModalKind>(null);
   const [newProjectModalOpen, setNewProjectModalOpen] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
+  const mediaInput = useRef<HTMLInputElement>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
 
@@ -132,7 +132,7 @@ export function WitaneLibrary() {
     if (sortMode === "name") {
       matched.sort((a, b) => a.name.localeCompare(b.name));
     } else if (sortMode === "longest") {
-      matched.sort((a, b) => estimateProjectBars(b) - estimateProjectBars(a));
+      matched.sort((a, b) => projectSeconds(b) - projectSeconds(a));
     }
     return matched;
   }, [activeTab, deletedProjects, projects, searchQuery, sortMode]);
@@ -167,6 +167,38 @@ export function WitaneLibrary() {
     flashToast(`Permanently deleted "${proj.name}"`);
   };
 
+  const startFromMedia = async (file: File) => {
+    const id = crypto.randomUUID();
+    const midi = /\.midi?$/i.test(file.name);
+    const name = file.name.replace(/\.[^.]+$/, "");
+    const { saveAudioBlob, deleteAudioBlob } = await import("@/lib/audio-storage");
+    try {
+      const data = await file.arrayBuffer();
+      const notes = midi ? (await import("@/lib/bandlab")).midiNotes(new Uint8Array(data), 4) : [];
+      let lengthBars = notes.reduce((max, note) => Math.max(max, note.step + (note.durationSteps ?? 1)), 0) / 16;
+      if (!midi) {
+        const ctx = new OfflineAudioContext(1, 1, 44100);
+        lengthBars = (await ctx.decodeAudioData(data)).duration / 2;
+        if (!await saveAudioBlob(id, file)) throw Error("Storage unavailable");
+      }
+      if (!lengthBars) throw Error("Empty file");
+      const project: SavedProject = {
+        id: crypto.randomUUID(), name, bpm: 120, musicalKey: "C Minor", genre: "", timeSig: "4 / 4",
+        updatedAt: new Date().toLocaleString(), revisions: [],
+        tracks: [{
+          id: crypto.randomUUID(), name, kind: midi ? "synth" : "audio", volume: 1, pan: 0, solo: false,
+          color: "#1FD8EE", muted: false, fx: { ...DEFAULT_FX }, fxChain: [], instrumentPatchId: "piano",
+          midiNotes: notes, linearMidi: midi, clips: [{ id, name, startBar: 0, lengthBars }],
+        }],
+      };
+      saveProjectToStore(project);
+      router.push("/studio?project=" + project.id);
+    } catch {
+      if (!midi) await deleteAudioBlob(id);
+      flashToast("Could not import the selected audio or MIDI file.");
+    }
+  };
+
   const handleOpenProjectFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
@@ -186,8 +218,52 @@ export function WitaneLibrary() {
   };
 
   return (
-    <div className="relative flex min-h-screen flex-col bg-[var(--wl-bg)] text-[var(--wl-text)] select-none">
-      {prefs.scanlines && (
+    <div className="song-library flex h-dvh flex-col overflow-hidden bg-[var(--wl-bg)] text-[var(--wl-text)] select-none" data-theme={prefs.theme}>
+      <style>{`
+        .song-library[data-theme="ocean"] {
+          --wl-bg: #04112e;
+          --wl-border: #3563b8;
+          --wl-bar: #051641;
+          --wl-panel: #062066;
+          --wl-surface: #020b20;
+          --wl-panel-alt: #1a3f8c;
+          --wl-accent-strong: #0a7098;
+          --wl-accent: #2c9ac2;
+          --wl-accent-ink: white;
+        }
+        .song-library button { cursor: pointer; }
+        .song-library .song-bar {
+          background: linear-gradient(var(--wl-panel),var(--wl-bar));
+          border-color: var(--wl-border);
+        }
+        .song-library .song-button {
+          display: inline-flex;
+          align-items: center;
+          justify-content: center;
+          background: linear-gradient(var(--wl-panel-alt),var(--wl-panel));
+          border: 1px solid var(--wl-border);
+          clip-path: polygon(4px 0,calc(100% - 4px) 0,100% 4px,100% calc(100% - 4px),calc(100% - 4px) 100%,4px 100%,0 calc(100% - 4px),0 4px);
+          font-weight: 500;
+        }
+        .song-library[data-theme="ocean"] .song-button { background: linear-gradient(#1a3f8c,#0b2257); }
+        .song-library .song-button[aria-pressed="true"], .song-library .song-button.primary {
+          color: var(--wl-accent-ink);
+          border-color: color-mix(in srgb,var(--wl-accent),white 45%);
+          background: linear-gradient(var(--wl-accent),var(--wl-accent-strong));
+        }
+        .song-library .song-button:is(:hover,:focus-visible) {
+          filter: brightness(1.25);
+          border-color: var(--wl-text);
+        }
+        .song-library .song-button:active { filter: brightness(.85); }
+        .song-library .song-footer {
+          padding-bottom: env(safe-area-inset-bottom);
+          background: linear-gradient(var(--wl-bar),var(--wl-panel));
+          border-color: var(--wl-border);
+        }
+        .song-library .song-footer a:hover, .song-library .song-footer button:hover { filter: brightness(1.25); }
+      `}</style>
+      {prefs.scanlines && prefs.theme !== "ocean" && (
         <div className="witane-scanlines pointer-events-none fixed inset-0 z-[120] opacity-50" />
       )}
 
@@ -199,200 +275,62 @@ export function WitaneLibrary() {
         onChange={handleOpenProjectFile}
       />
 
-      {/* TOP HEADER BAR (Library header) */}
-      <header className="wl-bar-grad flex h-10 shrink-0 items-center justify-between border-b border-[var(--wl-border)] px-3">
-        <div className="flex items-center gap-2">
-          <img
-            src={DAW_LOGO}
-            alt=""
-            className="h-7 w-7 rounded object-contain"
-          />
-          <span className="text-[16px] font-bold tracking-tight">
-            {DAW_NAME}
-          </span>
-        </div>
-
-        <div className="flex items-center gap-1.5">
-          <Link
-            href="/studio"
-            className="wl-bevel-cyan inline-flex items-center gap-1.5 px-3 py-1 text-[11px] font-bold sm:hidden"
-          >
-            <Play className="h-3 w-3 fill-current" /> Studio
-          </Link>
-          <button
-            type="button"
-            onClick={() => setSettingsOpen((v) => !v)}
-            aria-label="Settings"
-            className="wl-bevel flex h-7 w-7 items-center justify-center text-[var(--wl-text)] cursor-pointer"
-          >
-            <Settings className="h-4 w-4" />
-          </button>
-        </div>
+      <header className="song-bar flex h-[52px] shrink-0 items-center gap-[10px] border-b px-[10px]">
+        <Link href="/studio" aria-label={DAW_NAME + " Studio"} className="flex h-11 w-[62px] justify-center">
+          <img src={DAW_LOGO} alt={DAW_NAME} className="h-full object-contain" />
+        </Link>
+        <h1 className="text-[20px] font-semibold">Your songs</h1>
+        <button type="button" aria-label="Settings" className="song-button ml-auto h-[34px] w-9"
+          onClick={() => setSettingsOpen(v => !v)}>
+          <Settings size={18} />
+        </button>
       </header>
 
-      {/* BODY: Desktop Sidebar + Main Content */}
-      <div className="flex flex-1 min-h-0">
-        {/* LEFT SIDEBAR (Library sidebar) */}
-        <aside className="hidden sm:flex w-48 shrink-0 flex-col justify-between border-r border-[var(--wl-border)]/70 bg-[var(--wl-bg)] p-2.5">
-          <div className="space-y-3">
-            <button
-              type="button"
-              onClick={() => setNewProjectModalOpen(true)}
-              className="wl-bevel-cyan flex h-9 w-full items-center justify-center gap-2 text-[13px] font-bold cursor-pointer"
-            >
-              <Plus className="h-4 w-4 stroke-[2.8]" /> New project
+      <section className="min-h-0 flex-1 overflow-y-auto px-3">
+        <div className="flex flex-wrap items-center gap-x-1.5 gap-y-2 py-2 text-[14px]">
+          <input
+            type="search"
+            aria-label="Search songs"
+            value={searchQuery}
+            onChange={e => setSearchQuery(e.target.value)}
+            placeholder="Search songs"
+            className="mr-1 h-[38px] w-full border border-[var(--wl-border)] bg-[var(--wl-surface)] px-[7px] text-[13px] placeholder:text-[var(--wl-text-dim)] outline-none focus:border-[var(--wl-accent)] sm:w-[42%]"
+          />
+          {(["newest", "name", "longest"] as const).map(mode => (
+            <button key={mode} type="button" className="song-button h-[34px] flex-1 px-1 capitalize sm:flex-none sm:px-[11px]"
+              aria-pressed={sortMode === mode}
+              onClick={() => setSortMode(mode)}>
+              {mode}
             </button>
+          ))}
+          <button type="button" className="song-button h-[34px] flex-1 px-1 sm:flex-none sm:px-[11px]"
+            aria-pressed={activeTab === "deleted"} onClick={() => setActiveTab(tab => tab === "deleted" ? "all" : "deleted")}>
+            Deleted
+          </button>
+        </div>
 
-            <nav className="space-y-1">
-              {[
-                { id: "all" as const, label: "All songs", icon: AudioLines },
-                { id: "deleted" as const, label: "Deleted", icon: Trash2 },
-              ].map((item) => {
-                const Icon = item.icon;
-                const active = activeTab === item.id;
-                return (
-                  <button
-                    key={item.id}
-                    type="button"
-                    onClick={() => setActiveTab(item.id)}
-                    className={`flex w-full items-center gap-2.5 px-2.5 py-1.5 text-[12px] font-semibold transition cursor-pointer ${
-                      active
-                        ? "wl-bevel text-[var(--wl-text)]"
-                        : "rounded text-[var(--wl-text-muted)] hover:bg-[var(--wl-panel)]/40 hover:text-[var(--wl-text)]"
-                    }`}
-                  >
-                    <Icon className="h-4 w-4 text-[var(--wl-accent)]" />
-                    <span>{item.label}</span>
-                  </button>
-                );
-              })}
-            </nav>
-
-            <div className="border-t border-[var(--wl-border)]/40 pt-3 space-y-1">
-              <button
-                type="button"
-                onClick={() => fileInputRef.current?.click()}
-                className="flex w-full items-center gap-2.5 rounded px-2.5 py-1.5 text-[12px] text-[var(--wl-text-muted)] hover:bg-[var(--wl-panel)]/50 hover:text-[var(--wl-text)] transition cursor-pointer"
-              >
-                <FolderOpen className="h-4 w-4 text-[var(--wl-accent)]" />
-                <span>Open a project file</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => setActiveModal("fl-guide")}
-                className="flex w-full items-center gap-2.5 rounded px-2.5 py-1.5 text-[12px] text-[var(--wl-text-muted)] hover:bg-[var(--wl-panel)]/50 hover:text-[var(--wl-text)] transition cursor-pointer"
-              >
-                <Music className="h-4 w-4 text-[var(--wl-accent)]" />
-                <span>From FL Studio</span>
-              </button>
-            </div>
-          </div>
-
-          <div className="space-y-1.5 pt-3 border-t border-[var(--wl-border)]/40">
-            <Link
-              href="/studio"
-              className="wl-bevel flex w-full items-center justify-center gap-2 py-1.5 text-[12px] font-semibold text-[var(--wl-text)]"
-            >
-              <Sliders className="h-3.5 w-3.5 text-[var(--wl-accent)]" />
-              Open Studio
-            </Link>
-          </div>
-        </aside>
-
-        {/* MAIN LIBRARY AREA */}
-        <section className="flex flex-1 flex-col min-w-0 p-4 pb-20 sm:pb-4">
-          {/* Search + Sort Bar */}
-          <div className="flex flex-wrap items-center gap-2 mb-5">
-            <div className="relative flex-1 min-w-[180px] max-w-xs">
-              <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[var(--wl-text-dim)]" />
-              <input
-                type="text"
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Search songs"
-                className="h-8 w-full rounded-md border border-[var(--wl-border)] bg-[var(--wl-surface)] pl-8 pr-3 text-[12px] text-[var(--wl-text)] placeholder:text-[var(--wl-text-dim)] outline-none focus:border-[var(--wl-accent)]"
-              />
-            </div>
-
-            <div className="flex items-center gap-1.5">
-              {(["newest", "name", "longest"] as const).map((m) => (
-                <button
-                  key={m}
-                  type="button"
-                  onClick={() => setSortMode(m)}
-                  className={`h-8 rounded-md border px-3 text-[12px] font-semibold capitalize transition cursor-pointer ${
-                    sortMode === m
-                      ? "border-[var(--wl-accent)] bg-[var(--wl-accent)] text-[var(--wl-accent-ink)]"
-                      : "border-[var(--wl-border)] bg-[var(--wl-panel)] text-[var(--wl-text-muted)] hover:text-[var(--wl-text)]"
-                  }`}
-                >
-                  {m}
+        {filteredSongs.length === 0 ? (
+          <div className="flex flex-col items-center pt-4 text-center">
+            <img src={DAW_LOGO} alt={DAW_NAME} className="h-[130px] w-[172px] object-contain" />
+            <h2 className="mt-[18px] text-[20px] leading-6 font-semibold">
+              {searchQuery.trim() ? "No matching songs" : activeTab === "deleted" ? "Nothing deleted" : "Your songs will live here"}
+            </h2>
+            <p className="mt-0.5 text-[14px] leading-5 text-[var(--wl-text-muted)]">
+              {searchQuery.trim() ? "Try a different title or key" : activeTab === "deleted"
+                ? "Deleted songs appear here so you can restore them."
+                : "Start one, or bring in the ones you have"}
+            </p>
+            {activeTab === "all" && (
+              <div className="mt-5 mb-4 grid w-full max-w-[412px] grid-cols-2 gap-3 text-[13px]">
+                <button type="button" className="song-button primary h-11" onClick={() => setNewProjectModalOpen(true)}>
+                  New project
                 </button>
-              ))}
-            </div>
-
-            {/* Mobile extra pills */}
-            <div className="flex sm:hidden items-center gap-1.5">
-              {(["all", "deleted"] as const).map((t) => (
-                <button
-                  key={t}
-                  type="button"
-                  onClick={() => setActiveTab(t)}
-                  className={`h-7 rounded-md border px-2.5 text-[11px] font-semibold capitalize ${
-                    activeTab === t
-                      ? "border-[var(--wl-accent)] bg-[var(--wl-panel-alt)] text-[var(--wl-accent)]"
-                      : "border-[var(--wl-border)]/70 bg-[var(--wl-surface)] text-[var(--wl-text-muted)]"
-                  }`}
-                >
-                  {t}
-                </button>
-              ))}
-            </div>
-
-            <span className="ml-auto text-[11px] font-mono text-[var(--wl-text-dim)]">
-              {filteredSongs.length} {filteredSongs.length === 1 ? "song" : "songs"}
-            </span>
+                <Link href="/studio?bandlab=1" className="song-button h-11">Import from BandLab</Link>
+              </div>
+            )}
           </div>
-
-          {/* Songs Grid or Empty State */}
-          {filteredSongs.length === 0 ? (
-            <div className="flex flex-1 flex-col items-center justify-center text-center px-4 py-12">
-              <img
-                src={DAW_LOGO}
-                alt={DAW_NAME}
-                className="h-24 w-24 rounded-2xl object-contain mb-4 drop-shadow-[0_0_24px_rgba(31,216,238,0.28)]"
-              />
-              <h2 className="text-[18px] font-bold text-[var(--wl-text)]">
-                {activeTab === "deleted"
-                  ? "Nothing deleted"
-                    : "Your songs will live here"}
-              </h2>
-              <p className="mt-1 text-[12px] text-[var(--wl-text-muted)]">
-                {activeTab === "deleted"
-                  ? "Deleted songs appear here so you can restore them."
-                    : "Start one, or bring in the ones you have"}
-              </p>
-              {activeTab !== "deleted" && (
-                <div className="mt-5 flex flex-wrap items-center justify-center gap-2.5">
-                  <button
-                    type="button"
-                    onClick={() => setNewProjectModalOpen(true)}
-                    className="h-9 rounded-md bg-[var(--wl-accent)] px-6 text-[12px] font-bold text-[var(--wl-accent-ink)] hover:brightness-110 transition cursor-pointer"
-                  >
-                    New project
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => fileInputRef.current?.click()}
-                    className="h-9 rounded-md border border-[var(--wl-border)] bg-[var(--wl-panel)] px-5 text-[12px] font-semibold text-[var(--wl-text)] hover:border-[var(--wl-accent)] transition cursor-pointer"
-                  >
-                    Open project file
-                  </button>
-                </div>
-              )}
-            </div>
-          ) : (
-            <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">
+        ) : (
+            <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3 py-3">
               {filteredSongs.map((proj) => {
                 const trackCount = proj.tracks?.length ?? 0;
                 const clipCount = (proj.tracks ?? []).reduce((acc, t) => acc + (t.clips?.length ?? 0), 0);
@@ -473,108 +411,71 @@ export function WitaneLibrary() {
               })}
             </div>
           )}
-        </section>
-      </div>
+      </section>
 
-      {/* MOBILE BOTTOM BAR (390px layout matching WitAnE mobile) */}
-      <div className="fixed bottom-0 inset-x-0 z-40 flex sm:hidden items-center justify-around border-t border-[var(--wl-border)] bg-[var(--wl-bar)] px-4 py-2.5">
-        <button
-          type="button"
-          onClick={() => setNewProjectModalOpen(true)}
-          className="flex h-11 w-11 items-center justify-center rounded-full bg-[var(--wl-accent)] text-[var(--wl-accent-ink)] shadow-lg"
-          aria-label="New project"
-        >
-          <Plus className="h-6 w-6 stroke-[2.8]" />
-        </button>
-        <button
-          type="button"
-          onClick={() => fileInputRef.current?.click()}
-          className="flex flex-col items-center gap-0.5 text-[10px] font-semibold text-[var(--wl-text-muted)]"
-        >
-          <FolderOpen className="h-4 w-4 text-[var(--wl-accent)]" />
-          Open file
-        </button>
-      </div>
+      <footer className="song-footer flex shrink-0 justify-center border-t">
+        <div className="grid h-[51px] w-full max-w-[315px] grid-cols-3 place-items-center text-[12px] text-[var(--wl-text-muted)]">
+          <Link href="/studio?bandlab=1" className="flex h-full w-full flex-col items-center justify-center gap-0.5">
+            <CloudUpload size={19} strokeWidth={2.5} className="text-[var(--wl-text)]" />
+            Import
+          </Link>
+          <button type="button" aria-label="New project" onClick={() => setNewProjectModalOpen(true)}
+            className="flex size-12 items-center justify-center rounded-full border-2 border-white/50 bg-[#109cc6] text-white">
+            <Plus size={22} strokeWidth={4} />
+          </button>
+          <button type="button" className="flex h-full w-full flex-col items-center justify-center gap-0.5"
+            onClick={() => fileInputRef.current?.click()}>
+            <FolderOpen size={19} strokeWidth={2.5} className="text-[var(--wl-text)]" />
+            Open file
+          </button>
+        </div>
+      </footer>
 
-      {/* NEW PROJECT MODAL (New Project picker) */}
+      <input ref={mediaInput} className="hidden" type="file" accept="audio/*,.mid,.midi" onChange={event => {
+        const file = event.target.files?.[0];
+        event.target.value = "";
+        if (file) void startFromMedia(file);
+      }} />
       {newProjectModalOpen && (
-        <div
-          className="fixed inset-0 z-[145] flex items-center justify-center bg-black/70 p-4 backdrop-blur-[2px]"
-          onClick={() => setNewProjectModalOpen(false)}
-        >
-          <div
-            className="w-full max-w-lg rounded-xl border border-[var(--wl-border)] bg-[var(--wl-panel)] p-5 shadow-2xl space-y-4"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="flex items-center justify-between">
-              <div>
-                <h3 className="text-base font-bold text-[var(--wl-text)]">Start a new project</h3>
-                <p className="text-[11px] text-[var(--wl-text-muted)]">Choose your first track in {DAW_NAME} Studio</p>
-              </div>
-              <button
-                type="button"
-                onClick={() => setNewProjectModalOpen(false)}
-                className="rounded p-1 text-[var(--wl-text-muted)] hover:bg-[var(--wl-panel-alt)] cursor-pointer"
-              >
-                <X className="h-4 w-4" />
+        <dialog ref={element => { if (element && !element.open) element.showModal(); }}
+          aria-label="New project" onClose={() => setNewProjectModalOpen(false)}
+          onClick={event => { if (event.target === event.currentTarget) event.currentTarget.close(); }}
+          className="m-auto w-[min(602px,96vw)] max-h-[96dvh] rounded-xl border border-[var(--wl-border)] bg-[var(--wl-bar)] text-[var(--wl-text)] backdrop:bg-black/60">
+          <div className="px-2 pb-3 pt-1.5">
+            <div className="mx-auto h-1 w-9 bg-[var(--wl-text-dim)]" />
+            <div className="flex h-[41px] items-center justify-between pl-2.5">
+              <h2 className="text-[17px] font-semibold">New project</h2>
+              <button type="button" aria-label="Close" className="p-2" onClick={() => setNewProjectModalOpen(false)}>
+                <X size={24} strokeWidth={4} />
               </button>
             </div>
-
-            <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
+            <div className="space-y-1.5">
               {[
-                { label: "Voice", sub: "Record, tune & FX", icon: Mic, color: "#1FD8EE", onClick: () => handleStartNew("voice") },
-                { label: "Instrument", sub: "Keys, synth, bass", icon: Piano, color: "#F59E0B", onClick: () => handleStartNew("instrument") },
-                { label: "Drum machine", sub: "8-lane step beats", icon: Disc3, color: "#F97316", onClick: () => handleStartNew("drums") },
-                { label: "Sampler", sub: "16 pads for your sounds", icon: Grid2x2, color: "#C084FC", onClick: () => handleStartNew("sampler") },
-                { label: "Audio track", sub: "Drop audio in the studio", icon: FileAudio, color: "#22C55E", onClick: () => handleStartNew("audio") },
-              ].map((card) => {
-                const Icon = card.icon;
-                return (
-                  <button
-                    key={card.label}
-                    type="button"
-                    onClick={card.onClick}
-                    className="flex flex-col items-start gap-2 rounded-lg border border-[var(--wl-border)]/80 bg-[var(--wl-surface)] p-3 text-left hover:border-[var(--wl-accent)] hover:bg-[var(--wl-panel-alt)] transition cursor-pointer"
-                  >
-                    <div
-                      className="flex h-8 w-8 items-center justify-center rounded-md"
-                      style={{ backgroundColor: `${card.color}22`, color: card.color }}
-                    >
-                      <Icon className="h-4 w-4" />
-                    </div>
-                    <div>
-                      <div className="text-[12px] font-bold text-[var(--wl-text)]">{card.label}</div>
-                      <div className="text-[10px] text-[var(--wl-text-dim)]">{card.sub}</div>
-                    </div>
-                  </button>
-                );
-              })}
-            </div>
-
-            <div className="flex flex-wrap items-center gap-2 border-t border-[var(--wl-border)]/50 pt-3">
-              <button
-                type="button"
-                onClick={() => {
-                  setNewProjectModalOpen(false);
-                  fileInputRef.current?.click();
-                }}
-                className="rounded-md border border-[var(--wl-border)] bg-[var(--wl-surface)] px-3 py-1.5 text-[11px] font-semibold hover:border-[var(--wl-accent)] cursor-pointer"
-              >
-                Open a project file...
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setNewProjectModalOpen(false);
-                  setActiveModal("fl-guide");
-                }}
-                className="rounded-md border border-[var(--wl-border)] bg-[var(--wl-surface)] px-3 py-1.5 text-[11px] font-semibold hover:border-[var(--wl-accent)] cursor-pointer"
-              >
-                From FL Studio...
-              </button>
+                { label: "Voice", sub: "Record, tune and add effects", icon: Mic, color: "#10cbe0", onClick: () => handleStartNew("voice") },
+                { label: "Instrument", sub: "Keys, 808s, synths", icon: Piano, color: "#ffc740", onClick: () => handleStartNew("instrument") },
+                { label: "Drum machine", sub: "Build a beat with eight drum lanes", icon: Disc3, color: "#ff7957", onClick: () => handleStartNew("drums") },
+                { label: "Sampler", sub: "Your own sounds on 16 pads", icon: Grid2x2, color: "#5b9dff", onClick: () => handleStartNew("sampler") },
+                { label: "Audio or MIDI", sub: "Start from files you have", icon: FileAudio, color: "#c08cff", picker: "media" },
+                { label: "Import from BandLab", sub: "Every track of a song, as sound", icon: CloudUpload, color: "#20cee9", onClick: () => router.push("/studio?bandlab=1") },
+                { label: "Open a file", sub: "A project from your device", icon: FolderOpen, color: "#20cee9", picker: "project" },
+              ].map(card => (
+                <button key={card.label} type="button" className="flex h-[52px] w-full items-center gap-3.5 rounded px-2 text-left hover:bg-[var(--wl-accent)]/20 focus-visible:bg-[var(--wl-accent)]/20"
+                  onClick={() => { setNewProjectModalOpen(false);
+                    if (card.picker === "media") mediaInput.current?.click();
+                    else if (card.picker === "project") fileInputRef.current?.click();
+                    else card.onClick?.(); }}>
+                  <span className="song-button size-10 shrink-0 text-black" style={{background: "linear-gradient(" + card.color + ",color-mix(in srgb," + card.color + ",black 32%))", borderColor: card.color}}>
+                    <card.icon size={19} strokeWidth={2.25} />
+                  </span>
+                  <span>
+                    <span className="block text-[16px] leading-5 font-medium">{card.label}</span>
+                    <span className="block text-[13px] leading-[18px] text-[var(--wl-text-muted)]">{card.sub}</span>
+                  </span>
+                </button>
+              ))}
             </div>
           </div>
-        </div>
+        </dialog>
       )}
 
       <WitaneSettingsMenu
