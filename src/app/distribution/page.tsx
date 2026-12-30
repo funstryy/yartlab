@@ -78,7 +78,7 @@ export default function ServicesDistributionPage() {
 
   return (
     <div className="min-h-[calc(100vh-56px)] bg-[#08080a] text-white pb-24">
-      {/* BANDLAB EXACT SUB-NAVIGATION BAR (s02.png, s17.png, s18.png, s19.png) */}
+      {/* SUB-NAVIGATION BAR */}
       <div className="border-b border-white/[0.08] bg-[#08080a]">
         <div className="mx-auto max-w-[1280px] px-4 sm:px-6 flex items-center gap-6 overflow-x-auto">
           {tabs.map((tab) => (
@@ -98,7 +98,7 @@ export default function ServicesDistributionPage() {
       </div>
 
       <div className="mx-auto max-w-[1280px] px-4 sm:px-6 py-8">
-        {/* DASHBOARD TAB (BandLab s02.png) */}
+        {/* DASHBOARD TAB */}
         {activeTab === "Dashboard" && (
           <div className="space-y-8">
             <div className="flex items-center justify-between">
@@ -146,7 +146,7 @@ export default function ServicesDistributionPage() {
               </div>
             </div>
 
-            {/* QUICK ACTIONS ROW (BandLab s02.png) */}
+            {/* QUICK ACTIONS ROW */}
             <div className="space-y-4">
               <h2 className="text-sm font-bold text-white">Quick Actions</h2>
               <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-4">
@@ -179,7 +179,7 @@ export default function ServicesDistributionPage() {
           </div>
         )}
 
-        {/* OPPORTUNITIES TAB (BandLab s17.png) */}
+        {/* OPPORTUNITIES TAB */}
         {activeTab === "Opportunities" && (
           <div className="grid grid-cols-1 lg:grid-cols-[240px_1fr] gap-6">
             <aside className="rounded-2xl border border-white/[0.08] bg-[#121216] p-4 space-y-3 h-fit">
@@ -427,10 +427,10 @@ export default function ServicesDistributionPage() {
                 Open Studio
               </Link>
               <Link
-                href="/profile"
+                href="/library"
                 className="rounded-full border border-white/15 px-5 py-2 text-xs font-semibold text-white hover:bg-white/10"
               >
-                View Profile
+                Open Library
               </Link>
             </div>
           </div>

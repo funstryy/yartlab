@@ -3,11 +3,13 @@
 
 import { DAW_LOGO, DAW_NAME } from "@/config/brand";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { playSequenceStep, renderSequence, instrumentVoice } from "@/lib/sequence";
+import { LocalSampler } from "./local-sampler";
+import { exportProjectFile } from "@/lib/project-file";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import {
   AudioLines,
-  CloudUpload,
   Disc3,
   Download,
   FileAudio,
@@ -32,19 +34,15 @@ import {
   StickyNote,
   Trash2,
   Undo2,
-  Users,
   Volume2,
   X,
 } from "lucide-react";
-import { useAuth } from "@/components/yart/auth-provider";
 import { yartAudio, MASTERING_PRESETS } from "@/lib/audio-engine";
 import { loadAudioBlob, saveAudioBlob } from "@/lib/audio-storage";
 import {
   DEFAULT_FX,
-  fetchCloudProjectById,
   loadSavedProjects,
   saveProjectToStore,
-  syncProjectToCloud,
   type DawTrack,
   type DrumRows,
   type SavedProject,
@@ -58,13 +56,6 @@ import {
   type FxModuleInstance,
 } from "@/lib/plugins-and-presets";
 import {
-  mergeTrackDelta,
-  openCollabTransport,
-  type CollabSyncEvent,
-  type CollabTransportHandle,
-  type RemotePeerPresence,
-} from "@/lib/collab-sync";
-import {
   DEFAULT_WITANE_PREFS,
   loadWitanePrefs,
   type WitanePrefs,
@@ -77,7 +68,6 @@ import {
 } from "@/components/yart/witane-settings-modals";
 import { WitaneKnob } from "@/components/yart/witane-knob";
 import {
-  DRUM_LANES,
   DrumMachinePanel,
   FxEffectsPanel,
   InTunePanel,
@@ -88,8 +78,6 @@ import {
   NoteEditorPanel,
   starterDrumPattern,
 } from "@/components/yart/witane-bottom-panels";
-import { BandLabImportModal } from "@/components/yart/studio/bandlab-import-modal";
-import { InviteCollaboratorsModal } from "@/components/yart/invite-collaborators-modal";
 
 type DockTab = "intune" | "instrument" | "drums" | "sampler" | "fx" | "note" | "mixer" | "mastering";
 type TopMenu = null | "file" | "edit" | "track" | "tools";
@@ -156,14 +144,19 @@ function createTrack(kind: TrackKind, index: number, customName?: string): DawTr
   };
 }
 
-function formatPosition(barFloat: number, bpm: number): { barsBeats: string; clock: string } {
+function editorFor(kind?: TrackKind): DockTab {
+  if (kind === "drums" || kind === "sampler") return kind;
+  return kind === "audio" ? "intune" : "instrument";
+}
+
+function formatPosition(barFloat: number, bpm: number, beats: number, quarters: number): { barsBeats: string; clock: string } {
   const safeBar = Math.max(0, barFloat);
   const barNum = Math.floor(safeBar) + 1;
-  const beatFloat = (safeBar - Math.floor(safeBar)) * 4;
+  const beatFloat = (safeBar - Math.floor(safeBar)) * beats;
   const beatNum = Math.floor(beatFloat) + 1;
   const subNum = Math.floor((beatFloat - Math.floor(beatFloat)) * 4) + 1;
 
-  const totalSec = (safeBar * 4 * 60) / Math.max(40, bpm);
+  const totalSec = (safeBar * quarters * 60) / Math.max(40, bpm);
   const mins = Math.floor(totalSec / 60);
   const secs = Math.floor(totalSec % 60);
   const ms = Math.floor((totalSec - Math.floor(totalSec)) * 1000);
@@ -182,7 +175,6 @@ function gainToDbLabel(vol: number): string {
 export function WitaneStudioDaw() {
   const router = useRouter();
   const searchParams = useSearchParams();
-  const { user } = useAuth();
 
   const [prefs, setPrefs] = useState<WitanePrefs>(DEFAULT_WITANE_PREFS);
   const [projectId, setProjectId] = useState<string>(() => `proj-${Date.now()}`);
@@ -191,24 +183,34 @@ export function WitaneStudioDaw() {
   const [bpm, setBpm] = useState(120);
   const [timeSig, setTimeSig] = useState("4 / 4");
   const [musicalKey, setMusicalKey] = useState("C Minor");
-  const [collabCode, setCollabCode] = useState("YART-LIVE");
-  const [tracks, setTracks] = useState<DawTrack[]>(() => [createTrack("audio", 0, "Voice 1")]);
+  const [tracks, setTracks] = useState<DawTrack[]>(() => [createTrack("audio", 0, "Vocals")]);
   const [selectedTrackId, setSelectedTrackId] = useState<string>("");
   const [armedTrackId, setArmedTrackId] = useState<string>("");
   const [selectedClipId, setSelectedClipId] = useState<string | null>(null);
   const [dockTab, setDockTab] = useState<DockTab>("intune");
-  const [mobileSection, setMobileSection] = useState<"tracks" | "mastering" | "settings">("tracks");
+  const [mobileSection, setMobileSection] = useState<"tracks" | "editor">("tracks");
 
   // Transport state
   const [isPlaying, setIsPlaying] = useState(false);
   const [isRecording, setIsRecording] = useState(false);
+  const recordingRequest = useRef<AbortController | null>(null);
   const [loopEnabled, setLoopEnabled] = useState(false);
-  const [loopBars] = useState(8);
+  const [loopBars, setLoopBars] = useState(4);
+  const [loopStart, setLoopStart] = useState(0);
+  const [input, setInput] = useState<MediaTrackConstraints>({
+    channelCount: 2, echoCancellation: false, noiseSuppression: false, autoGainControl: false,
+  });
+  const [countIn, setCountIn] = useState(false);
+  const [dockOpen, setDockOpen] = useState(true);
+  const [beats, unit] = timeSig.split("/").map(Number);
+  const quarterNotes = beats * 4 / unit;
+  const timeline = useRef<HTMLDivElement>(null);
   const [metronomeOn, setMetronomeOn] = useState(false);
   const [masterVol, setMasterVol] = useState(0.85);
   const [playheadBar, setPlayheadBar] = useState(0);
-  const [zoomBarWidth, setZoomBarWidth] = useState(76);
-  const [snapEnabled, setSnapEnabled] = useState(true);
+  const [zoomBarWidth, setZoomBarWidth] = useState(112);
+  const [snapDivision, setSnapDivision] = useState(4);
+  const snapEnabled = snapDivision > 0;
 
   // Mastering state
   const [masteringOn, setMasteringOn] = useState(false);
@@ -221,8 +223,6 @@ export function WitaneStudioDaw() {
   const [fxPickerOpen, setFxPickerOpen] = useState(false);
   const [settingsMenuOpen, setSettingsMenuOpen] = useState(false);
   const [settingsModal, setSettingsModal] = useState<SettingsModalKind>(null);
-  const [bandLabOpen, setBandLabOpen] = useState(false);
-  const [collabOpen, setCollabOpen] = useState(false);
   const [notesOpen, setNotesOpen] = useState(false);
   const [notesText, setNotesText] = useState("");
   const [octaveOffset, setOctaveOffset] = useState(0);
@@ -230,22 +230,18 @@ export function WitaneStudioDaw() {
   const [banner, setBanner] = useState<string | null>(null);
   const [hydratingCount, setHydratingCount] = useState(0);
   const [peaksByClip, setPeaksByClip] = useState<Record<string, number[]>>({});
-  const [remotePeers, setRemotePeers] = useState<RemotePeerPresence[]>([]);
 
   // Undo/Redo history
   const [undoStack, setUndoStack] = useState<DawTrack[][]>([]);
   const [redoStack, setRedoStack] = useState<DawTrack[][]>([]);
 
-  // Refs for rock-solid audio clock & live collab
+  // Refs for rock-solid audio clock
   const tracksRef = useRef<DawTrack[]>(tracks);
   const bpmRef = useRef(bpm);
   const loopEnabledRef = useRef(loopEnabled);
   const loopBarsRef = useRef(loopBars);
   const metronomeRef = useRef(metronomeOn);
   const playheadBarRef = useRef(playheadBar);
-  const fxIdCounterRef = useRef(1);
-  const clientTabIdRef = useRef<string>("tab-local");
-  const collabHandleRef = useRef<CollabTransportHandle | null>(null);
   const localRecTrackIdRef = useRef<string | null>(null);
 
   useEffect(() => {
@@ -269,7 +265,6 @@ export function WitaneStudioDaw() {
   const recMetaRef = useRef<{ trackId: string; clipId: string; startBar: number; startedAt: number } | null>(null);
   const audioUploadRef = useRef<HTMLInputElement | null>(null);
 
-  const myHandle = user?.handle ? `@${user.handle}` : "@you";
 
   const flashBanner = useCallback((msg: string) => {
     setBanner(msg);
@@ -281,137 +276,13 @@ export function WitaneStudioDaw() {
     setRedoStack([]);
   }, []);
 
-  const broadcastTrackUpsert = useCallback(
-    (track: DawTrack) => {
-      collabHandleRef.current?.send({
-        type: "track-upsert",
-        senderId: clientTabIdRef.current,
-        collabCode,
-        sentAt: Date.now(),
-        track: { ...track, updatedAtMs: Date.now(), lastEditedBy: myHandle },
-      });
-    },
-    [collabCode, myHandle],
-  );
-
   const mutateTracks = useCallback(
     (updater: (prev: DawTrack[]) => DawTrack[], recordUndo = true) => {
-      setTracks((prev) => {
-        if (recordUndo) pushUndo(prev);
-        return updater(prev);
-      });
+      if (recordUndo) pushUndo(tracksRef.current);
+      setTracks(updater);
     },
     [pushUndo],
   );
-
-  // =========================================================================
-  // LIVE MULTIPLAYER COLLAB TRANSPORT (Supabase Realtime + BroadcastChannel)
-  // =========================================================================
-  useEffect(() => {
-    if (typeof window === "undefined") return;
-    if (clientTabIdRef.current === "tab-local") {
-      clientTabIdRef.current = `tab-${Math.random().toString(36).slice(2, 8)}`;
-    }
-    const handle = openCollabTransport(collabCode, clientTabIdRef.current, (ev: CollabSyncEvent) => {
-      if (ev.type === "track-upsert") {
-        setTracks((prev) => mergeTrackDelta(prev, ev.track, localRecTrackIdRef.current));
-        flashBanner(`Synced ${ev.track.lastEditedBy ?? "collab"} → ${ev.track.name}`);
-      } else if (ev.type === "track-delete") {
-        if (localRecTrackIdRef.current === ev.trackId) return;
-        setTracks((prev) => prev.filter((t) => t.id !== ev.trackId));
-      } else if (ev.type === "live-rec-start") {
-        setTracks((prev) =>
-          mergeTrackDelta(
-            prev,
-            {
-              ...ev.track,
-              isLiveRecording: true,
-              recordingBy: ev.authorHandle,
-              livePeaks: ev.track.livePeaks ?? [],
-              liveProgressBars: 0.15,
-            },
-            localRecTrackIdRef.current,
-          ),
-        );
-        flashBanner(`${ev.authorHandle} is laying vocals live (silent until you play)`);
-      } else if (ev.type === "live-rec-chunk") {
-        setTracks((prev) =>
-          prev.map((t) =>
-            t.id === ev.trackId
-              ? {
-                  ...t,
-                  isLiveRecording: true,
-                  recordingBy: ev.authorHandle,
-                  livePeaks: ev.peaks,
-                  liveProgressBars: ev.progressBars,
-                  clips: t.clips.map((c, idx) =>
-                    idx === 0 ? { ...c, lengthBars: Math.max(0.25, ev.progressBars) } : c,
-                  ),
-                }
-              : t,
-          ),
-        );
-      } else if (ev.type === "live-rec-finish") {
-        setTracks((prev) =>
-          prev.map((t) =>
-            t.id === ev.trackId
-              ? {
-                  ...t,
-                  isLiveRecording: false,
-                  recordingBy: undefined,
-                  audioDataUrl: ev.audioDataUrl ?? t.audioDataUrl,
-                  audioUrl: ev.audioDataUrl ?? t.audioUrl,
-                  clips: t.clips.map((c, idx) =>
-                    idx === 0
-                      ? { ...c, lengthBars: Math.max(0.25, ev.lengthBars), audioUrl: ev.audioDataUrl ?? c.audioUrl }
-                      : c,
-                  ),
-                }
-              : t,
-          ),
-        );
-        flashBanner(`${ev.authorHandle} finished vocal take — hit Play to listen`);
-      } else if (ev.type === "presence") {
-        setRemotePeers((prev) => {
-          const filtered = prev.filter((p) => p.senderId !== ev.senderId && Date.now() - p.lastSeen < 14000);
-          return [
-            ...filtered,
-            {
-              senderId: ev.senderId,
-              handle: ev.handle,
-              name: ev.name,
-              color: ev.color,
-              editingTrackId: ev.editingTrackId,
-              isRecording: ev.isRecording,
-              lastSeen: Date.now(),
-            },
-          ];
-        });
-      }
-    });
-    collabHandleRef.current = handle;
-
-    const ping = () => {
-      handle.send({
-        type: "presence",
-        senderId: clientTabIdRef.current,
-        collabCode,
-        handle: myHandle,
-        name: user?.displayName || myHandle,
-        color: "#1FD8EE",
-        editingTrackId: null,
-        isRecording: Boolean(localRecTrackIdRef.current),
-        sentAt: Date.now(),
-      });
-    };
-    ping();
-    const timer = window.setInterval(ping, 4500);
-    return () => {
-      window.clearInterval(timer);
-      handle.close();
-      collabHandleRef.current = null;
-    };
-  }, [collabCode, flashBanner, myHandle]);
 
   // Load theme & project from URL query
   useEffect(() => {
@@ -420,20 +291,13 @@ export function WitaneStudioDaw() {
     void Promise.resolve().then(() => {
       if (!active) return;
       setPrefs(loadedPrefs);
+      if (window.innerWidth < 768) setZoomBarWidth(68);
       applyWitaneThemeToDom(loadedPrefs.theme);
     });
 
     const requestedProjId = searchParams.get("project");
     const isNew = searchParams.get("new") === "1";
     const starterTrackParam = searchParams.get("track");
-    const requestedCollab = searchParams.get("collab");
-
-    if (requestedCollab) {
-      void Promise.resolve().then(() => {
-        if (active) setCollabCode(requestedCollab);
-      });
-    }
-
     if (isNew) {
       const kindMap: Record<string, TrackKind> = {
         voice: "audio",
@@ -465,28 +329,16 @@ export function WitaneStudioDaw() {
           if (!active) return;
           setProjectId(localFound.id);
           setProjectName(localFound.name);
+          setTimeSig(localFound.timeSig ?? "4 / 4");
+          setNotesText(localFound.notes ?? "");
           setBpm(localFound.bpm || 120);
           setMusicalKey(localFound.musicalKey || "C Minor");
-          setCollabCode(localFound.collabCode || "YART-LIVE");
           const loadedTracks = localFound.tracks.length > 0 ? localFound.tracks : [createTrack("audio", 0)];
           setTracks(loadedTracks);
           setSelectedTrackId(loadedTracks[0]?.id ?? "");
+          setDockTab(editorFor(loadedTracks[0]?.kind));
           setArmedTrackId(loadedTracks[0]?.id ?? "");
           setLastSavedLabel(localFound.updatedAt || "Saved");
-        });
-      } else {
-        void fetchCloudProjectById(requestedProjId).then((cloud) => {
-          if (!active || !cloud) return;
-          setProjectId(cloud.id);
-          setProjectName(cloud.name);
-          setBpm(cloud.bpm || 120);
-          setMusicalKey(cloud.musicalKey || "C Minor");
-          setCollabCode(cloud.collabCode || "YART-LIVE");
-          const loadedTracks = cloud.tracks.length > 0 ? cloud.tracks : [createTrack("audio", 0)];
-          setTracks(loadedTracks);
-          setSelectedTrackId(loadedTracks[0]?.id ?? "");
-          setArmedTrackId(loadedTracks[0]?.id ?? "");
-          setLastSavedLabel(cloud.updatedAt || "Cloud synced");
         });
       }
     } else {
@@ -505,11 +357,11 @@ export function WitaneStudioDaw() {
 
   // Hydrate all clip & track audio buffers in parallel batches of 6
   useEffect(() => {
-    const missingClips: Array<{ trkId: string; clipId: string; url?: string }> = [];
+    const missingClips: Array<{ trkId: string; clipId: string; audioKey?: string; url?: string }> = [];
     for (const trk of tracks) {
       for (const clip of trk.clips) {
         if (!clipBuffersRef.current[clip.id]) {
-          missingClips.push({ trkId: trk.id, clipId: clip.id, url: clip.audioUrl || trk.audioDataUrl || trk.audioUrl });
+          missingClips.push({ trkId: trk.id, clipId: clip.id, audioKey: clip.audioKey, url: clip.audioUrl || trk.audioDataUrl || trk.audioUrl });
         }
       }
     }
@@ -545,14 +397,14 @@ export function WitaneStudioDaw() {
         if (cancelled) return;
         const slice = missingClips.slice(i, i + BATCH);
         await Promise.all(
-          slice.map(async ({ trkId, clipId, url }) => {
+          slice.map(async ({ trkId, clipId, audioKey, url }) => {
             if (cancelled || clipBuffersRef.current[clipId]) return;
             try {
-              const blob = await loadAudioBlob(clipId);
+              const blob = await loadAudioBlob(audioKey ?? clipId);
               let decoded: AudioBuffer | null = null;
               if (blob && !cancelled) {
                 decoded = await ctx.decodeAudioData(await blob.arrayBuffer());
-              } else if (url && !cancelled) {
+              } else if (url?.startsWith("data:audio/") && !cancelled) {
                 decoded = await decodeUrl(url);
               }
               if (decoded && !cancelled) {
@@ -590,7 +442,7 @@ export function WitaneStudioDaw() {
     }
 
     yartAudio.stopAllAudioClips();
-    const secPerBar = (60 / Math.max(40, bpmRef.current)) * 4;
+    const secPerBar = (60 / Math.max(40, bpmRef.current)) * quarterNotes;
     const fromSec = Math.max(0, fromBar * secPerBar);
     const maxPlaySec = (loopEnabledRef.current ? loopBarsRef.current : TOTAL_BARS) * secPerBar;
     const originCtx = ctx.currentTime + 0.03;
@@ -603,10 +455,9 @@ export function WitaneStudioDaw() {
     const gainScale = list.length > 10 ? 6 / list.length : 1;
 
     for (const track of list) {
-      if (track.kind !== "audio" || track.isLiveRecording) continue;
-      const audible = anySolo ? track.solo : !track.muted;
-      if (!audible) continue;
-      const effVol = track.volume * gainScale;
+      if (track.kind !== "audio") continue;
+      const audible = !track.muted && (!anySolo || track.solo);
+      const effVol = audible ? track.volume * gainScale : 0;
 
       for (const clip of track.clips) {
         const buf = clipBuffersRef.current[clip.id] ?? trackBuffersRef.current[track.id];
@@ -660,9 +511,11 @@ export function WitaneStudioDaw() {
         }
       }
     }
-  }, []);
+  }, [quarterNotes]);
 
   const stopPlayback = useCallback(() => {
+    recordingRequest.current?.abort();
+    recordingRequest.current = null;
     setIsPlaying(false);
     yartAudio.stopAllAudioClips();
     if (rafRef.current !== null) {
@@ -674,15 +527,18 @@ export function WitaneStudioDaw() {
     }
   }, []);
 
+  useEffect(() => () => stopPlayback(), [stopPlayback]);
+
   const startPlayback = useCallback(
     async (startAtBar?: number) => {
-      const targetBar = startAtBar ?? playheadBarRef.current;
+      const position = startAtBar ?? playheadBarRef.current;
+      const targetBar = loopEnabled && (position < loopStart || position >= loopBars) ? loopStart : position;
       playheadBarRef.current = targetBar;
       setPlayheadBar(targetBar);
-      await scheduleAllAudioFromBar(targetBar);
+      await yartAudio.ensureContext()?.resume();
       setIsPlaying(true);
     },
-    [scheduleAllAudioFromBar],
+    [loopEnabled, loopStart, loopBars],
   );
 
   const togglePlayback = useCallback(() => {
@@ -697,15 +553,15 @@ export function WitaneStudioDaw() {
     if (!ctx) return;
 
     const tickFrame = () => {
-      const secPerBar = (60 / Math.max(40, bpmRef.current)) * 4;
+      const secPerBar = (60 / Math.max(40, bpmRef.current)) * quarterNotes;
       const elapsedSec = Math.max(0, ctx.currentTime - playOriginCtxSecRef.current);
       let nextBar = playOriginBarRef.current + elapsedSec / secPerBar;
       const maxBar = loopEnabledRef.current ? loopBarsRef.current : TOTAL_BARS;
 
       if (nextBar >= maxBar) {
         if (loopEnabledRef.current) {
-          nextBar = 0;
-          scheduleAllAudioFromBar(0);
+          nextBar = loopStart;
+          void scheduleAllAudioFromBar(loopStart);
         } else {
           stopPlayback();
           setPlayheadBar(0);
@@ -721,42 +577,15 @@ export function WitaneStudioDaw() {
       if (curStep > lastStepFiredRef.current) {
         for (let s = lastStepFiredRef.current + 1; s <= curStep; s++) {
           const stepInBar = ((s % 16) + 16) % 16;
-          const barIdx = Math.floor(s / 16);
-          if (metronomeRef.current && stepInBar % 4 === 0) {
+          if (metronomeRef.current && Math.floor(stepInBar * beats / 16) !== Math.floor((stepInBar - 1) * beats / 16)) {
             yartAudio.triggerMetronome(stepInBar === 0);
           }
           const list = tracksRef.current;
           const anySolo = list.some((t) => t.solo);
           for (const trk of list) {
-            const audible = anySolo ? trk.solo : !trk.muted;
+            const audible = !trk.muted && (!anySolo || trk.solo);
             if (!audible) continue;
-            if (trk.kind === "drums" && trk.drumPattern) {
-              const hasClip =
-                trk.clips.length === 0 ||
-                trk.clips.some((c) => barIdx >= c.startBar && barIdx < c.startBar + c.lengthBars);
-              if (!hasClip) continue;
-              for (const lane of DRUM_LANES) {
-                if (trk.drumPattern[lane.key][stepInBar]) {
-                  yartAudio.triggerVoice(lane.inst, stepInBar, trk.volume, false, trk.pan);
-                }
-              }
-            } else if ((trk.kind === "synth" || trk.kind === "bass" || trk.kind === "guitar") && trk.midiNotes?.length) {
-              const voice =
-                trk.instrumentPatchId === "bass"
-                  ? "bass808"
-                  : trk.instrumentPatchId === "guitar"
-                    ? "guitar"
-                    : trk.instrumentPatchId === "synth"
-                      ? "synthLead"
-                      : trk.instrumentPatchId === "pad"
-                        ? "pad"
-                        : "piano";
-              for (const n of trk.midiNotes) {
-                if (n.step === stepInBar) {
-                  yartAudio.triggerInstrumentNote(n.midi, voice, trk.volume, trk.pan, trk.fxChain, trk.autoPitch);
-                }
-              }
-            }
+            playSequenceStep(trk, s, secPerBar);
           }
         }
         lastStepFiredRef.current = curStep;
@@ -769,7 +598,12 @@ export function WitaneStudioDaw() {
     return () => {
       if (rafRef.current !== null) cancelAnimationFrame(rafRef.current);
     };
-  }, [isPlaying, scheduleAllAudioFromBar, stopPlayback]);
+  }, [isPlaying, scheduleAllAudioFromBar, stopPlayback, quarterNotes, loopStart, beats]);
+
+  // Re-anchor the audio clock when the grid changes during playback.
+  useEffect(() => {
+    if (isPlaying) void scheduleAllAudioFromBar(playheadBarRef.current);
+  }, [bpm, timeSig, loopEnabled, loopBars, loopStart, isPlaying, scheduleAllAudioFromBar]);
 
   // Apply master volume, mastering preset, and live track Mute/Solo/Vol/Pan buses
   useEffect(() => {
@@ -780,8 +614,8 @@ export function WitaneStudioDaw() {
     const anySolo = tracks.some((t) => t.solo);
     const gainScale = tracks.length > 10 ? 6 / tracks.length : 1;
     for (const t of tracks) {
-      const audible = anySolo ? t.solo : !t.muted;
-      yartAudio.updateTrackMix(t.id, t.volume * gainScale, t.pan, audible);
+      const audible = !t.muted && (!anySolo || t.solo);
+      yartAudio.updateTrackMix(t.id, t.volume * gainScale, t.pan, audible, t.fxChain);
     }
   }, [tracks]);
 
@@ -801,24 +635,21 @@ export function WitaneStudioDaw() {
     return selectedTrack.clips.find((c) => c.id === selectedClipId) ?? selectedTrack.clips[0] ?? null;
   }, [selectedTrack, selectedClipId]);
 
-  const updateTrackAndSync = useCallback(
+  const updateTrack = useCallback(
     (trackId: string, patch: Partial<DawTrack>, recordUndo = false) => {
-      let updated: DawTrack | null = null;
       mutateTracks(
         (prev) =>
           prev.map((t) => {
             if (t.id !== trackId) return t;
-            updated = { ...t, ...patch };
-            return updated;
+            return { ...t, ...patch };
           }),
         recordUndo,
       );
-      if (updated) broadcastTrackUpsert(updated);
     },
-    [broadcastTrackUpsert, mutateTracks],
+    [mutateTracks],
   );
 
-  // Live Vocal Recording + Silent Live Collab Broadcast
+  // Live Vocal Recording
   const toggleRecord = useCallback(async () => {
     if (isRecording) {
       if (mediaRecorderRef.current && mediaRecorderRef.current.state !== "inactive") {
@@ -830,6 +661,12 @@ export function WitaneStudioDaw() {
       return;
     }
 
+    if (recordingRequest.current) {
+      recordingRequest.current.abort();
+      recordingRequest.current = null;
+      flashBanner("Recording cancelled");
+      return;
+    }
     const armed = tracksRef.current.find((t) => t.id === armedTrackId && t.kind === "audio");
     const targetTrack =
       armed ??
@@ -841,10 +678,25 @@ export function WitaneStudioDaw() {
       return;
     }
 
+    const request = new AbortController();
+    recordingRequest.current = request;
+    let stream: MediaStream | undefined;
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({
-        audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false },
-      });
+      stream = await navigator.mediaDevices.getUserMedia({ audio: input });
+      const release = () => stream?.getTracks().forEach((track) => track.stop());
+      if (request.signal.aborted) return release();
+      request.signal.addEventListener("abort", release, { once: true });
+      if (countIn) {
+        const ctx = yartAudio.ensureContext();
+        await ctx?.resume();
+        for (let beat = 0; beat < beats; beat++) {
+          if (request.signal.aborted) return;
+          flashBanner(String(beats - beat));
+          yartAudio.triggerMetronome(beat === 0);
+          await new Promise((resolve) => setTimeout(resolve, 60000 * quarterNotes / beats / bpmRef.current));
+        }
+      }
+      if (request.signal.aborted) return;
       const rec = new MediaRecorder(stream);
       recChunksRef.current = [];
       const clipId = `rec-${Date.now()}`;
@@ -852,25 +704,11 @@ export function WitaneStudioDaw() {
       recMetaRef.current = { trackId: targetTrack.id, clipId, startBar, startedAt: performance.now() };
       localRecTrackIdRef.current = targetTrack.id;
 
-      // Broadcast live-rec-start to collaborators (silent to them until played!)
-      collabHandleRef.current?.send({
-        type: "live-rec-start",
-        senderId: clientTabIdRef.current,
-        collabCode,
-        sentAt: Date.now(),
-        authorHandle: myHandle,
-        startBar,
-        track: {
-          ...targetTrack,
-          clips: [...targetTrack.clips, { id: clipId, name: `${myHandle} Live`, startBar, lengthBars: 0.25 }],
-        },
-      });
-
       rec.ondataavailable = (ev) => {
         if (ev.data.size > 0) recChunksRef.current.push(ev.data);
       };
       rec.onstop = async () => {
-        stream.getTracks().forEach((t) => t.stop());
+        release();
         const meta = recMetaRef.current;
         recMetaRef.current = null;
         localRecTrackIdRef.current = null;
@@ -880,13 +718,13 @@ export function WitaneStudioDaw() {
         const blob = new Blob(recChunksRef.current, { type: rec.mimeType || "audio/webm" });
         await saveAudioBlob(meta.clipId, blob);
         const ctx = yartAudio.ensureContext();
-        let lengthBars = Math.max(0.5, (performance.now() - meta.startedAt) / 1000 / ((60 / bpmRef.current) * 4));
+        let lengthBars = Math.max(0.5, (performance.now() - meta.startedAt) / 1000 / ((60 / bpmRef.current) * quarterNotes));
         if (ctx) {
           try {
             const decoded = await ctx.decodeAudioData(await blob.arrayBuffer());
             clipBuffersRef.current[meta.clipId] = decoded;
             trackBuffersRef.current[meta.trackId] = decoded;
-            lengthBars = Math.max(0.25, Number((decoded.duration / ((60 / bpmRef.current) * 4)).toFixed(3)));
+            lengthBars = Math.max(0.25, Number((decoded.duration / ((60 / bpmRef.current) * quarterNotes)).toFixed(3)));
             const peaks = computeBufferPeaks(decoded, 160);
             setPeaksByClip((prev) => ({ ...prev, [meta.clipId]: peaks }));
           } catch {
@@ -905,30 +743,24 @@ export function WitaneStudioDaw() {
           prev.map((t) => (t.id === meta.trackId ? { ...t, clips: [...t.clips, newClip] } : t)),
         );
         setSelectedClipId(meta.clipId);
-        collabHandleRef.current?.send({
-          type: "live-rec-finish",
-          senderId: clientTabIdRef.current,
-          collabCode,
-          sentAt: Date.now(),
-          trackId: meta.trackId,
-          authorHandle: myHandle,
-          lengthBars,
-          finalPeaks: [],
-        });
         flashBanner(`Recorded take onto ${targetTrack.name}`);
       };
 
       mediaRecorderRef.current = rec;
       rec.start(120);
       setIsRecording(true);
+      setArmedTrackId(targetTrack.id);
       startPlayback(startBar);
     } catch {
-      flashBanner("Microphone access denied. Allow mic permission to record.");
+      stream?.getTracks().forEach((track) => track.stop());
+      flashBanner("Could not start recording. Check microphone access and input settings.");
+    } finally {
+      if (recordingRequest.current === request) recordingRequest.current = null;
     }
-  }, [armedTrackId, flashBanner, isRecording, mutateTracks, myHandle, selectedTrack, startPlayback, stopPlayback]);
+  }, [armedTrackId, input, quarterNotes, countIn, beats, flashBanner, isRecording, mutateTracks, selectedTrack, startPlayback, stopPlayback]);
 
   // Save project
-  const handleSaveProject = useCallback(() => {
+  const handleSaveProject = useCallback((download = false) => {
     const saved: SavedProject = {
       id: projectId,
       name: projectName.trim() || "Untitled Project",
@@ -937,27 +769,34 @@ export function WitaneStudioDaw() {
       musicalKey,
       updatedAt: "Just now",
       tracks,
+      timeSig,
+      notes: notesText,
       revisions: [],
-      collaborators: [],
-      comments: [],
-      collabCode,
     };
-    saveProjectToStore(saved);
-    void syncProjectToCloud(saved);
+    if (download) {
+      void exportProjectFile(saved).catch(() => flashBanner("Project export failed. Check that all audio is available."));
+      return;
+    }
+    try {
+      saveProjectToStore(saved);
+    } catch {
+      flashBanner("Storage full or unavailable. Export a project file to keep your changes.");
+      return;
+    }
     setLastSavedLabel("Just now");
-    flashBanner(`Saved "${saved.name}" to Library & Cloud`);
-  }, [bpm, collabCode, flashBanner, musicalKey, projectId, projectName, tracks]);
+    flashBanner(`Saved "${saved.name}" to your local Library`);
+  }, [bpm, flashBanner, musicalKey, projectId, projectName, tracks, timeSig, notesText]);
 
   // Export WAV mixdown
   const handleExportWav = useCallback(async () => {
-    const hasClips = tracks.some((t) => t.clips.length > 0);
+    const hasClips = tracks.some((t) => t.clips.length > 0 || t.midiNotes?.length || t.drumPattern);
     if (!hasClips) {
       flashBanner("There is nothing to export yet");
       return;
     }
     flashBanner("Rendering WAV mixdown…");
     try {
-      const secPerBar = (60 / Math.max(40, bpm)) * 4;
+      const secPerBar = (60 / Math.max(40, bpm)) * quarterNotes;
       let maxEndBar = 4;
       for (const t of tracks) {
         for (const c of t.clips) maxEndBar = Math.max(maxEndBar, c.startBar + c.lengthBars);
@@ -968,24 +807,16 @@ export function WitaneStudioDaw() {
       const anySolo = tracks.some((t) => t.solo);
 
       for (const t of tracks) {
-        const audible = anySolo ? t.solo : !t.muted;
-        if (!audible || t.kind !== "audio") continue;
+        const audible = !t.muted && (!anySolo || t.solo);
+        if (!audible) continue;
+        if (t.kind !== "audio") {
+          renderSequence(offline, t, secPerBar);
+          continue;
+        }
         for (const c of t.clips) {
           const buf = clipBuffersRef.current[c.id] ?? trackBuffersRef.current[t.id];
           if (!buf) continue;
-          const src = offline.createBufferSource();
-          src.buffer = buf;
-          const g = offline.createGain();
-          const gainMult = c.gainDb ? Math.pow(10, c.gainDb / 20) : 1;
-          g.gain.value = t.volume * gainMult;
-          const pan = offline.createStereoPanner();
-          pan.pan.value = t.pan;
-          src.connect(g);
-          g.connect(pan);
-          pan.connect(offline.destination);
-          const off = Math.max(0, c.sampleOffsetSec ?? 0);
-          const dur = Math.min(c.lengthBars * secPerBar, Math.max(0.05, buf.duration - off));
-          src.start(c.startBar * secPerBar, off, dur);
+          yartAudio.renderAudioClip(offline, buf, t, c, secPerBar);
         }
       }
 
@@ -1001,7 +832,7 @@ export function WitaneStudioDaw() {
     } catch {
       flashBanner("Export failed — try playing the track once first to decode stems.");
     }
-  }, [bpm, flashBanner, projectName, tracks]);
+  }, [bpm, flashBanner, projectName, tracks, quarterNotes]);
 
   // Slice clip at playhead (S)
   const handleSliceAtPlayhead = useCallback(() => {
@@ -1019,7 +850,7 @@ export function WitaneStudioDaw() {
     const rightLen = Number((clip.startBar + clip.lengthBars - splitBar).toFixed(3));
     if (leftLen < 0.05 || rightLen < 0.05) return;
 
-    const secPerBar = (60 / Math.max(40, bpm)) * 4;
+    const secPerBar = (60 / Math.max(40, bpm)) * quarterNotes;
     const rightId = `clip-split-${Date.now()}`;
     const existingBuf = clipBuffersRef.current[clip.id];
     if (existingBuf) clipBuffersRef.current[rightId] = existingBuf;
@@ -1032,6 +863,7 @@ export function WitaneStudioDaw() {
             {
               ...c,
               id: rightId,
+              audioKey: c.audioKey ?? c.id,
               startBar: splitBar,
               lengthBars: rightLen,
               sampleOffsetSec: (c.sampleOffsetSec ?? 0) + leftLen * secPerBar,
@@ -1039,15 +871,15 @@ export function WitaneStudioDaw() {
           ]
         : [c],
     );
-    updateTrackAndSync(selectedTrack.id, { clips: nextClips }, true);
+    updateTrack(selectedTrack.id, { clips: nextClips }, true);
     flashBanner("Sliced clip at playhead");
-  }, [bpm, flashBanner, peaksByClip, selectedClip, selectedTrack, updateTrackAndSync]);
+  }, [bpm, quarterNotes, flashBanner, peaksByClip, selectedClip, selectedTrack, updateTrack]);
 
   // Import local audio files
   const handleAudioFiles = async (files: FileList | null) => {
     if (!files || files.length === 0) return;
     const ctx = yartAudio.ensureContext();
-    const secPerBar = (60 / Math.max(40, bpm)) * 4;
+    const secPerBar = (60 / Math.max(40, bpm)) * quarterNotes;
 
     for (const file of Array.from(files)) {
       const cleanName = file.name.replace(/\.[^.]+$/, "");
@@ -1062,7 +894,8 @@ export function WitaneStudioDaw() {
           const peaks = computeBufferPeaks(decoded, 160);
           setPeaksByClip((prev) => ({ ...prev, [clipId]: peaks }));
         } catch {
-          // ignore
+          flashBanner("This browser could not decode the file. Choose a supported audio format.");
+          return;
         }
       }
       const blobUrl = URL.createObjectURL(file);
@@ -1071,8 +904,8 @@ export function WitaneStudioDaw() {
       newTrack.audioDataUrl = blobUrl;
       newTrack.clips = [{ id: clipId, name: cleanName, startBar: 0, lengthBars, audioUrl: blobUrl }];
       mutateTracks((prev) => [...prev, newTrack]);
-      broadcastTrackUpsert(newTrack);
       setSelectedTrackId(newTrack.id);
+      setDockTab("intune");
       setSelectedClipId(clipId);
     }
     flashBanner(`Imported ${files.length} audio file${files.length === 1 ? "" : "s"}`);
@@ -1134,7 +967,7 @@ export function WitaneStudioDaw() {
       }
       if ((e.key === "Delete" || e.key === "Backspace") && selectedClip && selectedTrack) {
         e.preventDefault();
-        updateTrackAndSync(
+        updateTrack(
           selectedTrack.id,
           { clips: selectedTrack.clips.filter((c) => c.id !== selectedClip.id) },
           true,
@@ -1142,16 +975,17 @@ export function WitaneStudioDaw() {
         setSelectedClipId(null);
         return;
       }
-      if (dockTab === "instrument" && typingKbdOn) {
+      if (dockOpen && dockTab === "instrument" && typingKbdOn) {
         const midi = KEY_TO_MIDI[k];
         if (midi) {
-          yartAudio.triggerInstrumentNote(midi + octaveOffset * 12, "piano", 0.85, 0);
+          yartAudio.triggerInstrumentNote(midi + octaveOffset * 12, instrumentVoice(selectedTrack?.instrumentPatchId), selectedTrack?.volume, selectedTrack?.pan, selectedTrack?.fxChain);
         }
       }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [
+    dockOpen,
     dockTab,
     handleExportWav,
     handleSaveProject,
@@ -1164,14 +998,15 @@ export function WitaneStudioDaw() {
     togglePlayback,
     toggleRecord,
     typingKbdOn,
-    updateTrackAndSync,
+    updateTrack,
   ]);
 
   const handleAddTrack = (kind: TrackKind, label?: string) => {
     const newTrk = createTrack(kind, tracks.length, label);
     mutateTracks((prev) => [...prev, newTrk]);
-    broadcastTrackUpsert(newTrk);
+    setDockOpen(true);
     setSelectedTrackId(newTrk.id);
+    if (window.innerWidth < 768) setMobileSection("editor");
     if (kind === "audio") setArmedTrackId(newTrk.id);
     setAddTrackMenuOpen(false);
     if (kind === "drums") setDockTab("drums");
@@ -1184,8 +1019,8 @@ export function WitaneStudioDaw() {
     if (!selectedTrack) return;
     const def = getAllFxPlugins().find((p) => p.id === pluginId);
     if (!def) return;
-    const mod: FxModuleInstance = createModuleInstance(def, `fx-${fxIdCounterRef.current++}`);
-    updateTrackAndSync(selectedTrack.id, { fxChain: [...(selectedTrack.fxChain ?? []), mod] }, true);
+    const mod: FxModuleInstance = createModuleInstance(def, crypto.randomUUID());
+    updateTrack(selectedTrack.id, { fxChain: [...(selectedTrack.fxChain ?? []), mod] }, true);
     setFxPickerOpen(false);
   };
 
@@ -1194,36 +1029,13 @@ export function WitaneStudioDaw() {
     audioUploadRef.current?.click();
   };
 
-  const handleBandLabImport = ({
-    projectName: nextName,
-    bpm: nextBpm,
-    tracks: importedTracks,
-  }: {
-    projectName?: string;
-    bpm?: number;
-    tracks: DawTrack[];
-  }) => {
-    if (nextName) setProjectName(nextName);
-    if (nextBpm) setBpm(nextBpm);
-    mutateTracks((prev) => {
-      const onlyEmpty = prev.every((t) => t.clips.length === 0 && !t.audioDataUrl);
-      return onlyEmpty ? importedTracks : [...prev, ...importedTracks];
-    });
-    if (importedTracks[0]) {
-      setSelectedTrackId(importedTracks[0].id);
-      setSelectedClipId(importedTracks[0].clips[0]?.id ?? null);
-    }
-    setBandLabOpen(false);
-    flashBanner(`Reconstructed ${importedTracks.length} tracks from BandLab`);
-  };
-
-  const posDisplay = formatPosition(playheadBar, bpm);
+  const posDisplay = formatPosition(playheadBar, bpm, beats, quarterNotes);
   const currentStepInBar = Math.floor(playheadBar * 16) % 16;
   const allPlugins = useMemo(() => getAllFxPlugins(), []);
 
   return (
     <div
-      className="relative flex h-screen w-screen flex-col overflow-hidden bg-[var(--wl-bg)] text-[var(--wl-text)] select-none"
+      className="studio-workspace relative flex h-dvh w-full flex-col overflow-hidden bg-[var(--wl-bg)] text-[var(--wl-text)] select-none"
       onDragOver={(e) => e.preventDefault()}
       onDrop={(e) => {
         e.preventDefault();
@@ -1247,11 +1059,11 @@ export function WitaneStudioDaw() {
       />
 
       {/* 1. TOP MENU BAR (Studio header) */}
-      <header className="wl-bar-grad relative z-40 flex h-9 shrink-0 items-center justify-between border-b border-[var(--wl-border)] px-2 text-[12px]">
+      <header className="wl-bar-grad relative z-40 flex h-8 shrink-0 items-center justify-between border-b border-[var(--wl-border)] px-2 text-[12px]">
         <div className="flex items-center gap-1">
-          <Link href="/" aria-label={`${DAW_NAME} Library`} className="flex items-center gap-1.5 pr-2 font-bold">
+          <Link href="/library" aria-label={`${DAW_NAME} Library`} className="flex items-center gap-1.5 pr-2 font-bold">
             <img src={DAW_LOGO} alt="" className="h-6 w-6 rounded object-contain" />
-            <span className="hidden sm:inline text-[14px]">
+            <span className="hidden sm:inline text-[17px] tracking-tight">
               {DAW_NAME}
             </span>
           </Link>
@@ -1276,12 +1088,12 @@ export function WitaneStudioDaw() {
                     {m === "file" && (
                       <>
                         <button type="button" onClick={() => { setOpenTopMenu(null); router.push("/studio?new=1&track=voice"); }} className="flex w-full justify-between px-3 py-1.5 text-left hover:bg-[var(--wl-panel-alt)] cursor-pointer"><span>New project</span></button>
-                        <button type="button" onClick={() => { setOpenTopMenu(null); router.push("/"); }} className="flex w-full justify-between px-3 py-1.5 text-left hover:bg-[var(--wl-panel-alt)] cursor-pointer"><span>Library...</span></button>
+                        <button type="button" onClick={() => { setOpenTopMenu(null); router.push("/library"); }} className="flex w-full justify-between px-3 py-1.5 text-left hover:bg-[var(--wl-panel-alt)] cursor-pointer"><span>Library...</span></button>
                         <button type="button" onClick={() => { setOpenTopMenu(null); handleSaveProject(); }} className="flex w-full justify-between px-3 py-1.5 text-left hover:bg-[var(--wl-panel-alt)] cursor-pointer"><span>Save</span><span className="text-[10px] text-[var(--wl-text-dim)]">Ctrl+S</span></button>
                         <div className="my-1 border-t border-[var(--wl-border)]/40" />
-                        <button type="button" onClick={() => { setOpenTopMenu(null); setBandLabOpen(true); }} className="flex w-full justify-between px-3 py-1.5 text-left hover:bg-[var(--wl-panel-alt)] cursor-pointer"><span>Import from BandLab...</span></button>
                         <button type="button" onClick={() => { setOpenTopMenu(null); audioUploadRef.current?.click(); }} className="flex w-full justify-between px-3 py-1.5 text-left hover:bg-[var(--wl-panel-alt)] cursor-pointer"><span>Add audio files...</span></button>
                         <div className="my-1 border-t border-[var(--wl-border)]/40" />
+                        <button type="button" className="block w-full px-3 py-1.5 text-left hover:bg-[var(--wl-panel-alt)]" onClick={() => { setOpenTopMenu(null); handleSaveProject(true); }}>Export project JSON…</button>
                         <button type="button" onClick={() => { setOpenTopMenu(null); void handleExportWav(); }} className="flex w-full justify-between px-3 py-1.5 text-left hover:bg-[var(--wl-panel-alt)] cursor-pointer"><span>Export WAV...</span><span className="text-[10px] text-[var(--wl-text-dim)]">Ctrl+E</span></button>
                       </>
                     )}
@@ -1307,13 +1119,6 @@ export function WitaneStudioDaw() {
                               onClick={() => {
                                 setOpenTopMenu(null);
                                 mutateTracks((prev) => prev.filter((t) => t.id !== selectedTrack.id));
-                                collabHandleRef.current?.send({
-                                  type: "track-delete",
-                                  senderId: clientTabIdRef.current,
-                                  collabCode,
-                                  sentAt: Date.now(),
-                                  trackId: selectedTrack.id,
-                                });
                               }}
                               className="flex w-full px-3 py-1.5 text-left text-rose-300 hover:bg-rose-950/50 cursor-pointer"
                             >
@@ -1325,7 +1130,7 @@ export function WitaneStudioDaw() {
                     )}
                     {m === "tools" && (
                       <>
-                        <button type="button" onClick={() => { setOpenTopMenu(null); setMasteringOn(true); setDockTab("mastering"); flashBanner("Auto Mastering enabled"); }} className="flex w-full px-3 py-1.5 text-left hover:bg-[var(--wl-panel-alt)] cursor-pointer">Auto mix & master</button>
+                        <button type="button" onClick={() => { setOpenTopMenu(null); setMasteringOn(true); setDockOpen(true); setDockTab("mastering"); flashBanner("Auto Mastering enabled"); }} className="flex w-full px-3 py-1.5 text-left hover:bg-[var(--wl-panel-alt)] cursor-pointer">Auto mix & master</button>
                         <button type="button" onClick={() => { setOpenTopMenu(null); setSettingsModal("plugins"); }} className="flex w-full px-3 py-1.5 text-left hover:bg-[var(--wl-panel-alt)] cursor-pointer">Plugins...</button>
                         <button type="button" onClick={() => { setOpenTopMenu(null); setSettingsModal("themes"); }} className="flex w-full px-3 py-1.5 text-left hover:bg-[var(--wl-panel-alt)] cursor-pointer">Themes...</button>
                         <button type="button" onClick={() => { setOpenTopMenu(null); setSettingsModal("shortcuts"); }} className="flex w-full px-3 py-1.5 text-left hover:bg-[var(--wl-panel-alt)] cursor-pointer">Keyboard shortcuts</button>
@@ -1335,7 +1140,8 @@ export function WitaneStudioDaw() {
                 )}
               </div>
             ))}
-            <Link href="/" className="ml-1 rounded border border-[var(--wl-border)] bg-[var(--wl-panel)] px-2.5 py-0.5 text-[11px] font-semibold hover:border-[var(--wl-accent)]">
+            <button type="button" className="px-2" onClick={() => setSettingsModal("shortcuts")}>Help</button>
+            <Link href="/library" className="ml-1 rounded border border-[var(--wl-border)] bg-[var(--wl-panel)] px-2.5 py-0.5 text-[11px] font-semibold hover:border-[var(--wl-accent)]">
               Library
             </Link>
             <button
@@ -1348,7 +1154,7 @@ export function WitaneStudioDaw() {
           </div>
         </div>
 
-        {/* Center Project Name + Live Collab Peer Count */}
+        {/* Center Project Name */}
         <div className="hidden md:flex items-center gap-2">
           <input
             type="text"
@@ -1361,21 +1167,15 @@ export function WitaneStudioDaw() {
               Loading {hydratingCount} stems…
             </span>
           )}
-          {remotePeers.length > 0 && (
-            <span className="inline-flex items-center gap-1 rounded-full border border-emerald-400/50 bg-emerald-500/15 px-2 py-0.5 text-[10px] font-bold text-emerald-300">
-              <span className="h-1.5 w-1.5 rounded-full bg-emerald-400 animate-pulse" />
-              {remotePeers.length + 1} Live
-            </span>
-          )}
         </div>
 
         {/* Mobile Segmented Pill */}
         <div className="flex md:hidden items-center rounded-full border border-[var(--wl-border)] bg-[var(--wl-surface)] p-0.5 text-[11px]">
-          {(["tracks", "mastering", "settings"] as const).map((sec) => (
+          {(["tracks", "editor"] as const).map((sec) => (
             <button
               key={sec}
               type="button"
-              onClick={() => setMobileSection(sec)}
+              onClick={() => { setMobileSection(sec); setDockOpen(true); }}
               className={`rounded-full px-2.5 py-0.5 capitalize font-semibold ${
                 mobileSection === sec ? "bg-[var(--wl-accent)] text-[var(--wl-accent-ink)]" : "text-[var(--wl-text-muted)]"
               }`}
@@ -1392,7 +1192,7 @@ export function WitaneStudioDaw() {
           </span>
           <button
             type="button"
-            onClick={handleSaveProject}
+            aria-label="Save" onClick={() => handleSaveProject()}
             className="inline-flex items-center gap-1 rounded border border-[var(--wl-border)] bg-[var(--wl-panel)] px-2.5 py-1 text-[11px] font-semibold hover:border-[var(--wl-accent)] cursor-pointer"
           >
             <Save className="h-3.5 w-3.5 text-[var(--wl-accent)]" />
@@ -1400,7 +1200,7 @@ export function WitaneStudioDaw() {
           </button>
           <button
             type="button"
-            onClick={() => void handleExportWav()}
+            aria-label="Export" onClick={() => void handleExportWav()}
             className="inline-flex items-center gap-1 rounded bg-[var(--wl-accent)] px-3 py-1 text-[11px] font-bold text-[var(--wl-accent-ink)] hover:brightness-110 cursor-pointer"
           >
             <Download className="h-3.5 w-3.5" />
@@ -1410,7 +1210,7 @@ export function WitaneStudioDaw() {
       </header>
 
       {/* 2. TRANSPORT BAR (Desktop) */}
-      <div className="hidden md:flex h-11 shrink-0 items-center justify-between gap-2 border-b border-[var(--wl-border)]/80 bg-[var(--wl-surface)] px-2.5">
+      <div className="studio-transport hidden md:flex h-14 shrink-0 items-center justify-between gap-2 border-b border-[var(--wl-border)]/80 bg-[var(--wl-surface)] px-2.5">
         <div className="flex items-center gap-1.5">
           <button
             type="button"
@@ -1553,7 +1353,7 @@ export function WitaneStudioDaw() {
             type="button"
             onClick={() => {
               setMasteringOn((v) => !v);
-              setDockTab("mastering");
+              setDockOpen(true); setDockTab("mastering");
             }}
             className={`h-8 rounded border px-3 text-[11px] font-semibold transition cursor-pointer ${
               masteringOn
@@ -1564,15 +1364,6 @@ export function WitaneStudioDaw() {
             {masteringOn ? "Mastering on" : "Mastering off"}
           </button>
 
-          <button
-            type="button"
-            onClick={() => setCollabOpen(true)}
-            className="inline-flex h-8 items-center gap-1.5 rounded border border-[var(--wl-border)] bg-[var(--wl-panel)] px-3 text-[11px] font-semibold hover:border-[var(--wl-accent)] cursor-pointer"
-          >
-            <Users className="h-3.5 w-3.5 text-[var(--wl-accent)]" />
-            <span>Collab</span>
-            <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
-          </button>
         </div>
 
         {/* Right Master Volume */}
@@ -1595,24 +1386,17 @@ export function WitaneStudioDaw() {
 
       {/* 3. TRACKS & TIMELINE AREA */}
       <div className={`flex flex-1 min-h-0 flex-col ${mobileSection !== "tracks" ? "hidden md:flex" : "flex"}`}>
-        <div className="flex h-8 shrink-0 items-center border-b border-[var(--wl-border)]/70 bg-[var(--wl-bar)]/80">
-          <div className="relative flex w-48 md:w-60 shrink-0 items-center gap-1.5 border-r border-[var(--wl-border)]/70 px-2">
+        <div style={{ "--track-count": tracks.length } as React.CSSProperties} className="arrangement-tools flex h-8 shrink-0 items-center">
+          <div className="relative flex w-[82px] md:w-[272px] shrink-0 items-center gap-1.5 border-r border-[var(--wl-border)]/70 px-2">
             <button
               type="button"
-              onClick={() => setAddTrackMenuOpen((v) => !v)}
-              className="inline-flex h-6 items-center gap-1 rounded border border-[var(--wl-border)] bg-[var(--wl-panel)] px-2.5 text-[11px] font-bold hover:border-[var(--wl-accent)] cursor-pointer"
+              aria-label="Add track" onClick={() => setAddTrackMenuOpen((v) => !v)}
+              className="wl-bevel inline-flex h-6 items-center gap-1 whitespace-nowrap rounded border border-[var(--wl-border)] bg-[var(--wl-panel)] px-2.5 text-[11px] font-bold hover:border-[var(--wl-accent)] cursor-pointer"
             >
-              <Plus className="h-3.5 w-3.5 text-[var(--wl-accent)]" /> Add track
+              <Plus className="h-3.5 w-3.5 text-[var(--wl-accent)]" /><span className="hidden md:inline">Add track</span>
             </button>
-            <button
-              type="button"
-              onClick={() => setBandLabOpen(true)}
-              title="Import from BandLab"
-              className="inline-flex h-6 items-center gap-1 rounded border border-[var(--wl-border)] bg-[var(--wl-panel)] px-2 text-[11px] text-[var(--wl-accent)] hover:border-[var(--wl-accent)] cursor-pointer"
-            >
-              <CloudUpload className="h-3.5 w-3.5" />
-            </button>
-
+            <button type="button" className="wl-bevel hidden md:flex px-2 py-1" aria-label="Import audio" onClick={openAudioUploadPicker}><Music size={16} /></button>
+            <button type="button" className="wl-bevel ml-auto hidden md:flex px-2 py-1" aria-label="Mixer" onClick={() => { setDockOpen(true); setDockTab("mixer"); }}><Sliders size={16} /></button>
             {addTrackMenuOpen && (
               <div className="absolute left-2 top-full mt-1 w-64 rounded-lg border border-[var(--wl-border)] bg-[var(--wl-panel)] p-1.5 shadow-2xl z-50 space-y-0.5">
                 {(
@@ -1622,8 +1406,7 @@ export function WitaneStudioDaw() {
                     { id: "drums", label: "Drum machine", sub: "Build beats step by step", icon: Disc3, color: "#F97316" },
                     { id: "sampler", label: "Sampler", sub: "Play your own sounds on pads", icon: Grid2x2, color: "#C084FC" },
                     { id: "guitar", label: "Guitar or bass", sub: "Plug in and play through an amp", icon: Music, color: "#84CC16" },
-                    { id: "upload", label: "Import audio or MIDI", sub: "WAV, MP3, M4A, FLAC", icon: FileAudio, color: "#22C55E" },
-                    { id: "bandlab", label: "From BandLab", sub: "Import full BandLab project", icon: CloudUpload, color: "#38BDF8" },
+                    { id: "upload", label: "Import audio", sub: "WAV, MP3, M4A, FLAC", icon: FileAudio, color: "#22C55E" },
                   ] as const
                 ).map((opt) => {
                   const Icon = opt.icon;
@@ -1638,10 +1421,6 @@ export function WitaneStudioDaw() {
                         else if (opt.id === "sampler") handleAddTrack("sampler", "Sampler");
                         else if (opt.id === "guitar") handleAddTrack("guitar", "Guitar / Bass");
                         else if (opt.id === "upload") openAudioUploadPicker();
-                        else if (opt.id === "bandlab") {
-                          setAddTrackMenuOpen(false);
-                          setBandLabOpen(true);
-                        }
                       }}
                       className="flex w-full items-center gap-2.5 rounded-md px-2 py-1.5 text-left hover:bg-[var(--wl-panel-alt)] cursor-pointer"
                     >
@@ -1663,27 +1442,27 @@ export function WitaneStudioDaw() {
           </div>
 
           <div className="flex flex-1 items-center justify-end gap-2 px-3 text-[11px]">
-            <button
-              type="button"
-              onClick={() => setSnapEnabled((v) => !v)}
-              className={`rounded border px-2 py-0.5 font-semibold cursor-pointer ${
-                snapEnabled
-                  ? "border-[var(--wl-accent)] text-[var(--wl-accent)] bg-[var(--wl-surface)]"
-                  : "border-[var(--wl-border)] text-[var(--wl-text-dim)]"
-              }`}
-            >
-              Auto {snapEnabled ? "Snap" : "Off"}
-            </button>
+            <select aria-label="Snap grid" value={snapDivision} onChange={(event) => setSnapDivision(Number(event.target.value))} className="bg-[var(--wl-bg)] px-1 py-1">
+              <option value={0}>Snap off</option>
+              <option value={1}>Bar</option>
+              <option value={2}>1/2</option>
+              <option value={4}>Auto · 1/4</option>
+              <option value={8}>1/8</option>
+              <option value={16}>1/16</option>
+            </select>
             <button type="button" onClick={() => setZoomBarWidth((w) => Math.max(24, w - 12))} className="px-1.5 font-bold hover:text-[var(--wl-accent)] cursor-pointer">−</button>
             <input type="range" min={24} max={180} value={zoomBarWidth} onChange={(e) => setZoomBarWidth(Number(e.target.value))} className="wl-slider w-20" />
             <button type="button" onClick={() => setZoomBarWidth((w) => Math.min(180, w + 12))} className="px-1.5 font-bold hover:text-[var(--wl-accent)] cursor-pointer">+</button>
-            <button type="button" onClick={() => setZoomBarWidth(64)} className="text-[var(--wl-text-muted)] hover:text-white cursor-pointer">Fit</button>
+            <button type="button" onClick={() => setZoomBarWidth(Math.max(24, Math.min(180, Math.floor(
+              ((timeline.current?.clientWidth ?? 1024) - (window.innerWidth < 768 ? 82 : 272)) /
+              Math.max(4, ...tracks.flatMap((t) => t.clips.map((c) => c.startBar + c.lengthBars)))
+            ))))} className="text-[var(--wl-text-muted)] hover:text-white cursor-pointer">Fit</button>
           </div>
         </div>
 
         {/* Scrollable Track Rows + Timeline Grid (Pinch/Ctrl-wheel zooms tracks!) */}
         <div
-          className="flex flex-1 min-h-0 overflow-auto"
+          ref={timeline} className="flex flex-1 min-h-0 overflow-auto"
           onWheel={(e) => {
             if (e.ctrlKey || e.metaKey) {
               e.preventDefault();
@@ -1691,34 +1470,46 @@ export function WitaneStudioDaw() {
             }
           }}
         >
-          <div className="flex flex-col" style={{ minWidth: 240 + TOTAL_BARS * zoomBarWidth }}>
+          <div className="flex flex-col" style={{ minWidth: "max-content" }}>
             {/* Bar Ruler */}
-            <div className="sticky top-0 z-20 flex h-6 border-b border-[var(--wl-border)]/70 bg-[var(--wl-surface)]">
-              <div className="sticky left-0 z-30 w-48 md:w-60 shrink-0 border-r border-[var(--wl-border)]/70 bg-[var(--wl-surface)] px-2.5 flex items-center text-[10px] font-mono text-[var(--wl-text-dim)]">
-                {tracks.length} {tracks.length === 1 ? "TRACK" : "TRACKS"}
+            <div className="sticky top-0 z-40 flex h-8 shrink-0 border-b border-[var(--wl-border)]/70 bg-[var(--wl-surface)]">
+              <div className="sticky left-0 z-30 w-[82px] md:w-[272px] shrink-0 border-r border-[var(--wl-border)]/70 bg-[var(--wl-surface)] px-2.5 flex items-center text-[10px] font-mono text-[var(--wl-text-dim)]">
+                <span className="md:hidden">{posDisplay.clock}</span>
               </div>
               <div
-                className="relative flex cursor-pointer"
+                className="relative flex items-end cursor-pointer"
                 style={{ width: TOTAL_BARS * zoomBarWidth }}
                 onClick={(e) => {
                   const rect = e.currentTarget.getBoundingClientRect();
                   const clickedBar = Math.max(0, Math.min(TOTAL_BARS, (e.clientX - rect.left) / zoomBarWidth));
-                  const nextBar = snapEnabled ? Math.round(clickedBar * 4) / 4 : clickedBar;
+                  const nextBar = snapEnabled ? Math.round(clickedBar * snapDivision) / snapDivision : clickedBar;
                   playheadBarRef.current = nextBar;
                   setPlayheadBar(nextBar);
                   if (isPlaying) scheduleAllAudioFromBar(nextBar);
                 }}
               >
-                {loopEnabled && (
-                  <div
-                    className="pointer-events-none absolute top-0 bottom-0 bg-[var(--wl-accent)]/20 border-b-2 border-[var(--wl-accent)]"
-                    style={{ left: 0, width: loopBars * zoomBarWidth }}
-                  />
+                {(
+                  <div className={`absolute top-0 h-2.5 rounded-r z-10 ${loopEnabled ? "bg-[var(--wl-accent)]" : "bg-[var(--wl-panel-alt)]"}`}
+                    style={{ left: loopStart * zoomBarWidth, width: (loopBars-loopStart) * zoomBarWidth }}>
+                    {(["start", "end"] as const).map((edge) => (
+                      <button key={edge} type="button" aria-label={`Loop ${edge}`}
+                        className={`absolute top-0 h-2.5 w-2 touch-none cursor-ew-resize bg-[var(--wl-accent)] ${edge === "start" ? "left-0" : "right-0"}`}
+                        onClick={(event) => event.stopPropagation()}
+                        onPointerDown={(event) => event.currentTarget.setPointerCapture(event.pointerId)}
+                        onPointerMove={(event) => {
+                          if (!event.currentTarget.hasPointerCapture(event.pointerId)) return;
+                          const ruler = event.currentTarget.parentElement!.parentElement!;
+                          const bar = Math.round((event.clientX - ruler.getBoundingClientRect().left) / zoomBarWidth);
+                          if (edge === "start") setLoopStart(Math.max(0, Math.min(loopBars - 1, bar)));
+                          else setLoopBars(Math.min(TOTAL_BARS, Math.max(loopStart + 1, bar)));
+                        }} />
+                    ))}
+                  </div>
                 )}
                 {Array.from({ length: TOTAL_BARS }, (_, bar) => (
                   <div
                     key={bar}
-                    className="shrink-0 border-l border-[var(--wl-grid-bar)] pl-1 text-[10px] font-mono text-[var(--wl-text-dim)]"
+                    className="shrink-0 h-5 border-l border-[var(--wl-grid-bar)] pl-1 text-[10px] font-mono text-[var(--wl-text-dim)]"
                     style={{ width: zoomBarWidth }}
                   >
                     {bar + 1}
@@ -1734,43 +1525,50 @@ export function WitaneStudioDaw() {
             </div>
 
             {/* Track Rows */}
-            <div className="relative flex-1">
+            <div className="arrangement-grid relative flex-1" style={{ "--bar": `${zoomBarWidth}px` } as React.CSSProperties}>
               {tracks.map((trk, idx) => {
                 const isSelected = selectedTrack?.id === trk.id;
                 const isArmed = armedTrackId === trk.id;
                 return (
                   <div
                     key={trk.id}
-                    onClick={() => setSelectedTrackId(trk.id)}
-                    className={`flex h-[84px] border-b border-[var(--wl-border)]/50 ${
+                    onClick={() => {
+                      setSelectedTrackId(trk.id);
+                      if (selectedTrackId !== trk.id) setDockTab(editorFor(trk.kind));
+                    }}
+                    className={`flex h-[70px] md:h-[90px] border-b border-[var(--wl-border)]/50 ${
                       isSelected ? "bg-[var(--wl-panel)]/35" : "bg-transparent"
                     }`}
                   >
                     {/* Sticky Left Track Header (Exact WitAnE Strip: M/S, +Fx, Rec Arm, Pan Knob, Vol Slider) */}
                     <div
-                      className={`sticky left-0 z-20 flex w-48 md:w-60 shrink-0 flex-col justify-between border-r border-[var(--wl-border)]/70 p-2 ${
+                      className={`track-strip sticky left-0 z-30 flex w-[82px] md:w-[272px] shrink-0 flex-col justify-between border-r border-[var(--wl-border)]/70 p-2 ${
                         isSelected ? "bg-[var(--wl-panel)]" : "bg-[var(--wl-surface)]"
                       }`}
                       style={{ borderLeft: `3px solid ${trk.color}` }}
                     >
-                      <div className="flex items-center justify-between gap-1">
+                      <button type="button" className="md:hidden flex flex-col gap-1 text-left text-xs" onClick={() => {
+                        setDockOpen(true);
+                        setDockTab(editorFor(trk.kind));
+                        setMobileSection("editor");
+                      }}>
+                        <AudioLines size={17} color={trk.color} />
+                        <span className="max-w-16 truncate">{trk.name}</span>
+                      </button>
+                      <div className="hidden md:flex items-center justify-between gap-1">
                         <div className="flex items-center gap-1 min-w-0">
+                          <AudioLines size={16} color={trk.color} />
                           <span className="font-mono text-[10px] text-[var(--wl-text-dim)]">
                             {String(idx + 1).padStart(2, "0")}.
                           </span>
                           <span className="truncate text-[12px] font-bold">{trk.name}</span>
-                          {trk.isLiveRecording && (
-                            <span className="rounded bg-rose-600/80 px-1 text-[8px] font-bold text-white animate-pulse">
-                              LIVE
-                            </span>
-                          )}
                         </div>
                         <div className="flex items-center gap-0.5 shrink-0">
                           <button
                             type="button"
                             onClick={(e) => {
                               e.stopPropagation();
-                              updateTrackAndSync(trk.id, { muted: !trk.muted });
+                              updateTrack(trk.id, { muted: !trk.muted });
                             }}
                             className={`h-5 w-5 rounded text-[10px] font-bold border cursor-pointer ${
                               trk.muted
@@ -1784,7 +1582,7 @@ export function WitaneStudioDaw() {
                             type="button"
                             onClick={(e) => {
                               e.stopPropagation();
-                              updateTrackAndSync(trk.id, { solo: !trk.solo });
+                              updateTrack(trk.id, { solo: !trk.solo });
                             }}
                             className={`h-5 w-5 rounded text-[10px] font-bold border cursor-pointer ${
                               trk.solo
@@ -1800,13 +1598,6 @@ export function WitaneStudioDaw() {
                               onClick={(e) => {
                                 e.stopPropagation();
                                 mutateTracks((prev) => prev.filter((t) => t.id !== trk.id));
-                                collabHandleRef.current?.send({
-                                  type: "track-delete",
-                                  senderId: clientTabIdRef.current,
-                                  collabCode,
-                                  sentAt: Date.now(),
-                                  trackId: trk.id,
-                                });
                               }}
                               title="Delete track"
                               className="h-5 w-5 flex items-center justify-center rounded text-[var(--wl-text-dim)] hover:text-rose-400 cursor-pointer"
@@ -1817,7 +1608,7 @@ export function WitaneStudioDaw() {
                         </div>
                       </div>
 
-                      <div className="flex items-center justify-between gap-1.5">
+                      <div className="hidden md:flex items-center justify-between gap-1.5">
                         <div className="flex flex-1 flex-col gap-1">
                           <div className="flex items-center gap-1">
                             <button
@@ -1825,7 +1616,8 @@ export function WitaneStudioDaw() {
                               onClick={(e) => {
                                 e.stopPropagation();
                                 setSelectedTrackId(trk.id);
-                                setDockTab("fx");
+                                setDockOpen(true); setDockTab("fx");
+                                if (window.innerWidth < 768) setMobileSection("editor");
                               }}
                               className="flex-1 rounded border border-[var(--wl-border)] bg-[var(--wl-surface)] px-2 py-0.5 text-[10px] font-semibold text-[var(--wl-text-muted)] hover:border-[var(--wl-accent)] hover:text-[var(--wl-accent)] cursor-pointer"
                             >
@@ -1862,7 +1654,7 @@ export function WitaneStudioDaw() {
                               onClick={(e) => e.stopPropagation()}
                               onChange={(e) => {
                                 const vol = Number(e.target.value);
-                                updateTrackAndSync(trk.id, { volume: vol });
+                                updateTrack(trk.id, { volume: vol });
                                 yartAudio.updateTrackMix(trk.id, vol, trk.pan, !trk.muted);
                               }}
                               className="wl-slider flex-1"
@@ -1881,7 +1673,7 @@ export function WitaneStudioDaw() {
                           max={1}
                           defaultValue={0}
                           onChange={(pan) => {
-                            updateTrackAndSync(trk.id, { pan });
+                            updateTrack(trk.id, { pan });
                             yartAudio.updateTrackMix(trk.id, trk.volume, pan, !trk.muted);
                           }}
                         />
@@ -1899,7 +1691,7 @@ export function WitaneStudioDaw() {
                       onClick={(e) => {
                         const rect = e.currentTarget.getBoundingClientRect();
                         const clickedBar = Math.max(0, Math.min(TOTAL_BARS, (e.clientX - rect.left) / zoomBarWidth));
-                        const nextBar = snapEnabled ? Math.round(clickedBar * 4) / 4 : clickedBar;
+                        const nextBar = snapEnabled ? Math.round(clickedBar * snapDivision) / snapDivision : clickedBar;
                         playheadBarRef.current = nextBar;
                         setPlayheadBar(nextBar);
                         if (isPlaying) void scheduleAllAudioFromBar(nextBar);
@@ -1932,7 +1724,7 @@ export function WitaneStudioDaw() {
                               const onMove = (me: MouseEvent) => {
                                 const deltaBars = (me.clientX - startX) / zoomBarWidth;
                                 const rawNext = Math.max(0, Math.min(TOTAL_BARS - clip.lengthBars, origStart + deltaBars));
-                                const nextStart = snapEnabled ? Math.round(rawNext * 4) / 4 : Number(rawNext.toFixed(3));
+                                const nextStart = snapEnabled ? Math.round(rawNext * snapDivision) / snapDivision : Number(rawNext.toFixed(3));
                                 setTracks((prev) =>
                                   prev.map((t) =>
                                     t.id === trk.id
@@ -1944,8 +1736,6 @@ export function WitaneStudioDaw() {
                               const onUp = () => {
                                 window.removeEventListener("mousemove", onMove);
                                 window.removeEventListener("mouseup", onUp);
-                                const curTrk = tracksRef.current.find((t) => t.id === trk.id);
-                                if (curTrk) broadcastTrackUpsert(curTrk);
                               };
                               window.addEventListener("mousemove", onMove);
                               window.addEventListener("mouseup", onUp);
@@ -1988,7 +1778,7 @@ export function WitaneStudioDaw() {
                                 const onMove = (me: MouseEvent) => {
                                   const deltaBars = (me.clientX - startX) / zoomBarWidth;
                                   const rawLen = Math.max(0.25, Math.min(TOTAL_BARS - clip.startBar, origLen + deltaBars));
-                                  const nextLen = snapEnabled ? Math.max(0.25, Math.round(rawLen * 4) / 4) : Number(rawLen.toFixed(3));
+                                  const nextLen = snapEnabled ? Math.max(1 / snapDivision, Math.round(rawLen * snapDivision) / snapDivision) : Number(rawLen.toFixed(3));
                                   setTracks((prev) =>
                                     prev.map((t) =>
                                       t.id === trk.id
@@ -2000,8 +1790,6 @@ export function WitaneStudioDaw() {
                                 const onUp = () => {
                                   window.removeEventListener("mousemove", onMove);
                                   window.removeEventListener("mouseup", onUp);
-                                  const curTrk = tracksRef.current.find((t) => t.id === trk.id);
-                                  if (curTrk) broadcastTrackUpsert(curTrk);
                                 };
                                 window.addEventListener("mousemove", onMove);
                                 window.addEventListener("mouseup", onUp);
@@ -2014,7 +1802,7 @@ export function WitaneStudioDaw() {
 
                       {/* Per-lane aligned playhead line (never drifts over sticky track headers!) */}
                       <div
-                        className="pointer-events-none absolute top-0 bottom-0 z-20 w-[2px] bg-[var(--wl-accent)] shadow-[0_0_8px_var(--wl-accent)]"
+                        className="pointer-events-none absolute top-0 bottom-0 z-10 w-[2px] bg-[var(--wl-accent)] shadow-[0_0_8px_var(--wl-accent)]"
                         style={{ left: playheadBar * zoomBarWidth }}
                       />
                     </div>
@@ -2024,16 +1812,12 @@ export function WitaneStudioDaw() {
 
               {/* Empty Timeline Dropzone */}
               {tracks.every((t) => t.clips.length === 0) && (
-                <div className="pointer-events-none sticky left-64 mt-4 ml-4 mr-4 flex max-w-2xl items-center justify-between rounded-lg border border-dashed border-[var(--wl-accent)]/70 bg-[var(--wl-surface)]/50 px-6 py-5">
-                  <div className="space-y-1">
-                    <div className="text-[13px] font-bold text-[var(--wl-text)]">
-                      Press R to record, or drop audio files here
-                    </div>
-                    <div className="text-[11px] text-[var(--wl-text-muted)]">
-                      Coming from BandLab? File → Import from BandLab brings your full songs in.
-                    </div>
-                  </div>
-                  <img src={DAW_LOGO} alt={DAW_NAME} className="h-14 w-14 rounded-xl object-contain opacity-90" />
+                <div className="studio-dropzone">
+                  <img src={DAW_LOGO} alt="" />
+                  <Music className="hidden md:block" size={19} />
+                  <strong className="hidden md:block">Press R to record, or drop audio files here</strong>
+                  <strong className="md:hidden">Tap the red button to record</strong>
+                  <span>Use + to add beats, sounds and files</span>
                 </div>
               )}
             </div>
@@ -2044,16 +1828,20 @@ export function WitaneStudioDaw() {
       {/* 4. BOTTOM DOCKED STUDIO WORKSPACE (Exact 1:1 WitAnE Panels) */}
       <div
         className={`flex shrink-0 flex-col border-t border-[var(--wl-border)] bg-[var(--wl-surface)] ${
-          mobileSection === "tracks" ? "hidden md:flex h-[270px]" : "flex flex-1"
+          mobileSection === "tracks" ? "hidden md:flex" : "flex flex-1 min-h-0 md:flex-none"
         }`}
       >
-        <div className="flex-1 min-h-0 overflow-auto p-3">
-          {dockTab === "intune" && selectedTrack && (
-            <InTunePanel
+        {dockOpen && <div className="wl-bar-grad flex h-9 shrink-0 items-center gap-2 border-b border-[var(--wl-border)] px-2 text-sm font-semibold">
+          <button type="button" aria-label="Close editor" className="wl-bevel" onClick={() => {setDockOpen(false); setMobileSection("tracks");}}><X size={22} /></button>
+          <AudioLines size={16} color={selectedTrack?.color} /> {selectedTrack?.name}
+        </div>}
+        <div className={dockOpen ? "flex-1 min-h-0 overflow-auto p-2 md:flex-none md:h-[clamp(248px,33.5dvh,390px)]" : "hidden"}>
+          {dockOpen && dockTab === "intune" && selectedTrack && (
+            <InTunePanel input={input} onInputChange={setInput}
               track={selectedTrack}
-              metronomeOn={metronomeOn}
-              onToggleMetronome={() => setMetronomeOn((v) => !v)}
-              onUpdateTrack={(patch) => updateTrackAndSync(selectedTrack.id, patch)}
+              metronomeOn={countIn}
+              onToggleMetronome={() => setCountIn((v) => !v)}
+              onUpdateTrack={(patch) => updateTrack(selectedTrack.id, patch)}
               onFlash={flashBanner}
             />
           )}
@@ -2066,23 +1854,14 @@ export function WitaneStudioDaw() {
               typingOn={typingKbdOn}
               onToggleTyping={() => setTypingKbdOn((v) => !v)}
               onChangePatch={(patchId) => {
-                if (selectedTrack) updateTrackAndSync(selectedTrack.id, { instrumentPatchId: patchId });
+                if (selectedTrack) updateTrack(selectedTrack.id, { instrumentPatchId: patchId });
               }}
-              onNotePlay={(midi, vel, chords) => {
-                const voice =
-                  selectedTrack?.instrumentPatchId === "bass"
-                    ? "bass808"
-                    : selectedTrack?.instrumentPatchId === "guitar"
-                      ? "guitar"
-                      : selectedTrack?.instrumentPatchId === "synth"
-                        ? "synthLead"
-                        : selectedTrack?.instrumentPatchId === "pad"
-                          ? "pad"
-                          : "piano";
-                yartAudio.triggerInstrumentNote(midi, voice, vel, selectedTrack?.pan ?? 0, selectedTrack?.fxChain);
+              onNotePlay={(midi, vel, chords, durationSec) => {
+                const voice = instrumentVoice(selectedTrack?.instrumentPatchId);
+                yartAudio.triggerInstrumentNote(midi, voice, vel, selectedTrack?.pan ?? 0, selectedTrack?.fxChain, selectedTrack?.autoPitch, durationSec);
                 if (chords) {
-                  yartAudio.triggerInstrumentNote(midi + 3, voice, vel * 0.85, selectedTrack?.pan ?? 0, selectedTrack?.fxChain);
-                  yartAudio.triggerInstrumentNote(midi + 7, voice, vel * 0.85, selectedTrack?.pan ?? 0, selectedTrack?.fxChain);
+                  yartAudio.triggerInstrumentNote(midi + 3, voice, vel * 0.85, selectedTrack?.pan ?? 0, selectedTrack?.fxChain, selectedTrack?.autoPitch, durationSec);
+                  yartAudio.triggerInstrumentNote(midi + 7, voice, vel * 0.85, selectedTrack?.pan ?? 0, selectedTrack?.fxChain, selectedTrack?.autoPitch, durationSec);
                 }
               }}
             />
@@ -2090,16 +1869,16 @@ export function WitaneStudioDaw() {
 
           {dockTab === "drums" && (
             <DrumMachinePanel
-              drumTrack={tracks.find((t) => t.kind === "drums") ?? selectedTrack}
+              drumTrack={selectedTrack}
               currentStepInBar={currentStepInBar}
               isPlaying={isPlaying}
               onUpdatePattern={(nextPat: DrumRows) => {
-                const target = tracks.find((t) => t.kind === "drums") ?? selectedTrack;
+                const target = selectedTrack;
                 if (!target) return;
-                updateTrackAndSync(target.id, { kind: "drums", drumPattern: nextPat }, true);
+                updateTrack(target.id, { kind: "drums", drumPattern: nextPat }, true);
               }}
               onAddPatternToSong={(letter) => {
-                const target = tracks.find((t) => t.kind === "drums") ?? selectedTrack;
+                const target = selectedTrack;
                 if (!target) return;
                 const endBar = target.clips.reduce((acc, c) => Math.max(acc, c.startBar + c.lengthBars), 0);
                 const clip: TimelineClip = {
@@ -2108,32 +1887,21 @@ export function WitaneStudioDaw() {
                   startBar: endBar,
                   lengthBars: 4,
                 };
-                updateTrackAndSync(target.id, { kind: "drums", clips: [...target.clips, clip] }, true);
+                updateTrack(target.id, { kind: "drums", clips: [...target.clips, clip] }, true);
                 flashBanner(`Added Drum Pattern ${letter} at bar ${endBar + 1}`);
               }}
             />
           )}
 
-          {dockTab === "sampler" && (
-            <div className="grid h-full grid-cols-4 sm:grid-cols-8 gap-2">
-              {Array.from({ length: 16 }, (_, idx) => (
-                <button
-                  key={idx}
-                  type="button"
-                  onMouseDown={() => yartAudio.triggerSamplerPad(idx % 8, { gain: 0.9 })}
-                  className="flex flex-col items-center justify-center rounded-lg border border-[var(--wl-border)] bg-[var(--wl-panel)] hover:border-[var(--wl-accent)] active:bg-[var(--wl-accent)] active:text-[var(--wl-accent-ink)] transition cursor-pointer"
-                >
-                  <span className="font-mono text-[10px] text-[var(--wl-accent)]">PAD {idx + 1}</span>
-                </button>
-              ))}
-            </div>
+          {dockTab === "sampler" && selectedTrack && (
+            <LocalSampler key={selectedTrack.id} track={selectedTrack} onUpdateTrack={(patch) => updateTrack(selectedTrack.id, patch, true)} />
           )}
 
           {dockTab === "fx" && selectedTrack && (
             <FxEffectsPanel
               track={selectedTrack}
               onOpenPicker={() => setFxPickerOpen(true)}
-              onUpdateTrack={(patch) => updateTrackAndSync(selectedTrack.id, patch)}
+              onUpdateTrack={(patch) => updateTrack(selectedTrack.id, patch)}
               onFlash={flashBanner}
             />
           )}
@@ -2143,16 +1911,17 @@ export function WitaneStudioDaw() {
               track={selectedTrack}
               selectedClip={selectedClip}
               onUpdateTrack={(patch) => {
-                if (selectedTrack) updateTrackAndSync(selectedTrack.id, patch, true);
+                if (selectedTrack) updateTrack(selectedTrack.id, patch, true);
               }}
               onDuplicateClip={() => {
                 if (!selectedTrack || !selectedClip) return;
                 const dup: TimelineClip = {
                   ...selectedClip,
+                  audioKey: selectedClip.audioKey ?? selectedClip.id,
                   id: `clip-dup-${Date.now()}`,
                   startBar: Number((selectedClip.startBar + selectedClip.lengthBars).toFixed(3)),
                 };
-                updateTrackAndSync(selectedTrack.id, { clips: [...selectedTrack.clips, dup] }, true);
+                updateTrack(selectedTrack.id, { clips: [...selectedTrack.clips, dup] }, true);
               }}
             />
           )}
@@ -2164,15 +1933,16 @@ export function WitaneStudioDaw() {
               masteringOn={masteringOn}
               isPlaying={isPlaying}
               onChangeMasterVol={setMasterVol}
-              onUpdateTrack={(id, patch) => updateTrackAndSync(id, patch)}
+              onUpdateTrack={(id, patch) => updateTrack(id, patch)}
               onOpenFxForTrack={(id) => {
                 setSelectedTrackId(id);
-                setDockTab("fx");
+                setDockOpen(true); setDockTab("fx");
+                                if (window.innerWidth < 768) setMobileSection("editor");
               }}
             />
           )}
 
-          {(dockTab === "mastering" || mobileSection === "mastering") && (
+          {dockTab === "mastering" && (
             <MasteringPanel
               masteringOn={masteringOn}
               cardId={masteringCardId}
@@ -2189,25 +1959,25 @@ export function WitaneStudioDaw() {
         </div>
 
         {/* Bottom Dock Tab Strip */}
-        <div className="wl-bar-grad hidden md:flex h-9 shrink-0 items-center justify-between border-t border-[var(--wl-border)] px-2 text-[11px]">
+        <div className="wl-bar-grad flex overflow-x-auto whitespace-nowrap h-10 shrink-0 items-center justify-between border-t border-[var(--wl-border)] px-2 text-[11px]">
           <div className="flex items-center gap-1">
             {[
               { id: "intune" as const, label: "In Tune", icon: Sparkles },
               { id: "instrument" as const, label: "Instrument", icon: Piano },
               { id: "drums" as const, label: "Drum machine", icon: Disc3 },
               { id: "sampler" as const, label: "Sampler", icon: Grid2x2 },
-              { id: "fx" as const, label: "Fx Effects", icon: Sliders },
+              { id: "fx" as const, label: "Effects", icon: Sliders },
               { id: "note" as const, label: selectedTrack?.kind === "audio" ? "Clip editor" : "Note editor", icon: AudioLines },
               { id: "mixer" as const, label: "Mixer", icon: Layers },
               { id: "mastering" as const, label: "Mastering", icon: Sparkles },
-            ].map((tab) => {
+            ].filter((tab, index) => index >= 4 || tab.id === editorFor(selectedTrack?.kind)).map((tab) => {
               const Icon = tab.icon;
-              const active = dockTab === tab.id;
+              const active = dockOpen && dockTab === tab.id;
               return (
                 <button
                   key={tab.id}
                   type="button"
-                  onClick={() => setDockTab(tab.id)}
+                  onClick={() => { setDockOpen(true); setDockTab(tab.id); }}
                   className={`inline-flex h-7 items-center gap-1.5 px-2.5 font-semibold transition cursor-pointer ${
                     active ? "wl-bevel-cyan" : "wl-bevel text-[var(--wl-text)]"
                   }`}
@@ -2220,7 +1990,7 @@ export function WitaneStudioDaw() {
           </div>
 
           <div className="flex items-center gap-1.5">
-            <span className="font-mono text-[10px] text-[var(--wl-text-dim)] mr-1">48 kHz, 12 ms · CPU 2%</span>
+            <span className="font-mono text-[10px] text-[var(--wl-text-dim)] mr-1">Local session</span>
             <button
               type="button"
               onClick={() => setNotesOpen((v) => !v)}
@@ -2239,27 +2009,33 @@ export function WitaneStudioDaw() {
         </div>
       </div>
 
-      {/* MOBILE BOTTOM TRANSPORT */}
-      <div className="flex md:hidden items-center justify-around border-t border-[var(--wl-border)] bg-[var(--wl-bar)] px-4 py-2.5">
-        <button type="button" onClick={() => { playheadBarRef.current = 0; setPlayheadBar(0); }} className="p-2">
+      {/* Mobile transport */}
+      <div className="phone-transport flex md:hidden items-center justify-around border-t border-[var(--wl-border)] bg-[var(--wl-bar)] px-4 py-2.5">
+        <button type="button" aria-label="Open mixer" onClick={() => {setMobileSection("editor"); setDockTab("mixer"); setDockOpen(true);}}><Sliders size={19} /></button>
+        <button type="button" aria-label="Undo" disabled={!undoStack.length} onClick={() => {
+          setRedoStack((items) => [...items, tracks]);
+          setTracks(undoStack[undoStack.length - 1]);
+          setUndoStack((items) => items.slice(0, -1));
+        }}><Undo2 size={18} /></button>
+        <button type="button" aria-label="Return to start" onClick={() => { playheadBarRef.current = 0; setPlayheadBar(0); if (isPlaying) void scheduleAllAudioFromBar(0); }} className="p-2">
           <SkipBack className="h-5 w-5" />
-        </button>
-        <button type="button" onClick={togglePlayback} className="p-2 text-[var(--wl-accent)]">
-          {isPlaying ? <Pause className="h-6 w-6 fill-current" /> : <Play className="h-6 w-6 fill-current" />}
         </button>
         <button
           type="button"
           onClick={() => void toggleRecord()}
-          className={`flex h-12 w-12 items-center justify-center rounded-full bg-rose-600 text-white shadow-lg ${
+          aria-label="Record" className={`flex h-12 w-12 items-center justify-center rounded-full bg-rose-600 text-white shadow-lg ${
             isRecording ? "animate-pulse ring-4 ring-rose-400/50" : ""
           }`}
         >
           {isRecording ? <Square className="h-5 w-5 fill-current" /> : <Mic className="h-5 w-5" />}
         </button>
-        <button type="button" onClick={() => setLoopEnabled((v) => !v)} className={`p-2 ${loopEnabled ? "text-[var(--wl-accent)]" : ""}`}>
+        <button type="button" aria-label="Play or pause" onClick={togglePlayback} className="p-2 text-[var(--wl-accent)]">
+          {isPlaying ? <Pause className="h-6 w-6 fill-current" /> : <Play className="h-6 w-6 fill-current" />}
+        </button>
+        <button type="button" aria-label="Loop" onClick={() => setLoopEnabled((v) => !v)} className={`p-2 ${loopEnabled ? "text-[var(--wl-accent)]" : ""}`}>
           <Repeat className="h-5 w-5" />
         </button>
-        <button type="button" onClick={() => setSettingsMenuOpen(true)} className="p-2">
+        <button type="button" aria-label="Settings" onClick={() => setSettingsMenuOpen(true)} className="p-2">
           <Settings className="h-5 w-5" />
         </button>
       </div>
@@ -2319,24 +2095,6 @@ export function WitaneStudioDaw() {
         onClose={() => setSettingsModal(null)}
         prefs={prefs}
         onUpdatePrefs={setPrefs}
-        onOpenBandLabImport={() => setBandLabOpen(true)}
-      />
-
-      <BandLabImportModal
-        open={bandLabOpen}
-        onClose={() => setBandLabOpen(false)}
-        onImportComplete={handleBandLabImport}
-      />
-
-      <InviteCollaboratorsModal
-        open={collabOpen}
-        onClose={() => setCollabOpen(false)}
-        projectId={projectId}
-        projectName={projectName}
-        collabCode={collabCode}
-        bpm={bpm}
-        musicalKey={musicalKey}
-        tracks={tracks}
       />
 
       {banner && (

@@ -24,7 +24,7 @@ export interface FxPluginDef {
   category: FxCategory;
   accent: string;
   description: string;
-  bandlabAliases: string[];
+  aliases: string[];
   params: FxParamDef[];
   dspKind:
     | "compressor"
@@ -69,11 +69,15 @@ export interface FxPreset {
   author: string;
   description: string;
   modules: Array<{ pluginId: string; enabled: boolean; params: Record<string, number> }>;
-  source?: "built-in" | "bandlab-import" | "user-created";
+  source?: "built-in" | "local-import" | "user-created";
   sourceUrl?: string;
 }
 
 export interface AutoPitchSettings {
+  flex?: number;
+  natural?: number;
+  formant?: number;
+  transpose?: number;
   enabled: boolean;
   strength: number; // 0 to 100
   mode: "Classic" | "Duet" | "Robot" | "Big Harmony" | "Modern Rap";
@@ -108,7 +112,7 @@ export interface VirtualInstrumentPatch {
 
 export const DEFAULT_AUTOPITCH: AutoPitchSettings = {
   enabled: false,
-  strength: 68,
+  strength: 85,
   mode: "Classic",
   key: "C",
   scale: "Minor",
@@ -147,7 +151,7 @@ export const BUILTIN_FX_PLUGINS: FxPluginDef[] = [
     category: "Dynamics",
     accent: "#3b5bff",
     description: "Fast FET vocal & drum compressor modeled after classic studio limiting amps.",
-    bandlabAliases: ["bl1176", "bl 1176", "1176", "cla-76", "cla76", "fet compressor"],
+    aliases: ["bl1176", "bl 1176", "1176", "cla-76", "cla76", "fet compressor"],
     dspKind: "compressor",
     params: [
       { key: "threshold", label: "Threshold", min: -42, max: -4, step: 1, unit: "dB", defaultValue: -20 },
@@ -162,7 +166,7 @@ export const BUILTIN_FX_PLUGINS: FxPluginDef[] = [
     category: "Dynamics",
     accent: "#3b5bff",
     description: "Smooth feedback compressor for cohesive vocals and mix buses.",
-    bandlabAliases: ["fbk compressor", "fbkcompressor", "fbk", "feedback compressor"],
+    aliases: ["fbk compressor", "fbkcompressor", "fbk", "feedback compressor"],
     dspKind: "compressor",
     params: [
       { key: "threshold", label: "Threshold", min: -40, max: -2, step: 1, unit: "dB", defaultValue: -18 },
@@ -176,7 +180,7 @@ export const BUILTIN_FX_PLUGINS: FxPluginDef[] = [
     category: "Dynamics",
     accent: "#2563eb",
     description: "Optical tube-style leveler for silky vocal & bass leveling.",
-    bandlabAliases: ["teclab ba-2a", "ba-2a", "la2a", "la-2a", "cla-2a", "opto"],
+    aliases: ["teclab ba-2a", "ba-2a", "la2a", "la-2a", "cla-2a", "opto"],
     dspKind: "compressor",
     params: [
       { key: "threshold", label: "Peak Red.", min: -38, max: -6, step: 1, unit: "dB", defaultValue: -16 },
@@ -190,7 +194,7 @@ export const BUILTIN_FX_PLUGINS: FxPluginDef[] = [
     category: "Dynamics",
     accent: "#3b5bff",
     description: "Clean surgical digital dynamics control.",
-    bandlabAliases: ["digi comp", "digicomp", "digital compressor", "compressor"],
+    aliases: ["digi comp", "digicomp", "digital compressor", "compressor"],
     dspKind: "compressor",
     params: [
       { key: "threshold", label: "Threshold", min: -44, max: -2, step: 1, unit: "dB", defaultValue: -18 },
@@ -205,7 +209,7 @@ export const BUILTIN_FX_PLUGINS: FxPluginDef[] = [
     category: "Dynamics",
     accent: "#0ea5e9",
     description: "Cuts background room hum and mic bleed between vocal phrases.",
-    bandlabAliases: ["noise gate", "noisegate", "gate", "ns1"],
+    aliases: ["noise gate", "noisegate", "gate", "ns1"],
     dspKind: "gate",
     params: [
       { key: "threshold", label: "Threshold", min: -65, max: -15, step: 1, unit: "dB", defaultValue: -44 },
@@ -218,7 +222,7 @@ export const BUILTIN_FX_PLUGINS: FxPluginDef[] = [
     category: "Dynamics",
     accent: "#0ea5e9",
     description: "Tames harsh 'S' and 'T' sibilance frequencies cleanly.",
-    bandlabAliases: ["deesser", "de-esser", "de esser", "sibilance"],
+    aliases: ["deesser", "de-esser", "de esser", "sibilance"],
     dspKind: "deesser",
     params: [
       { key: "freq", label: "Freq", min: 4500, max: 9500, step: 100, unit: "Hz", defaultValue: 6800 },
@@ -231,7 +235,7 @@ export const BUILTIN_FX_PLUGINS: FxPluginDef[] = [
     category: "Dynamics",
     accent: "#a855f7",
     description: "Transparent output ceiling limiter to prevent digital clipping.",
-    bandlabAliases: ["limiter", "clean limiter", "brickwall", "l1", "l2", "pro-l", "maximizer"],
+    aliases: ["limiter", "clean limiter", "brickwall", "l1", "l2", "pro-l", "maximizer"],
     dspKind: "limiter",
     params: [
       { key: "ceiling", label: "Ceiling", min: -6, max: 0, step: 0.2, unit: "dB", defaultValue: -0.6 },
@@ -244,7 +248,7 @@ export const BUILTIN_FX_PLUGINS: FxPluginDef[] = [
     category: "Dynamics",
     accent: "#7c3aed",
     description: "Upward/downward hyper-compression for EDM, hyperpop, and modern vocals.",
-    bandlabAliases: ["ott", "multiband", "multiband comp", "hypercomp"],
+    aliases: ["ott", "multiband", "multiband comp", "hypercomp"],
     dspKind: "compressor",
     params: [
       { key: "threshold", label: "Depth", min: -42, max: -8, step: 1, unit: "dB", defaultValue: -26 },
@@ -260,7 +264,7 @@ export const BUILTIN_FX_PLUGINS: FxPluginDef[] = [
     category: "EQ",
     accent: "#10b981",
     description: "Signature 3-band musical EQ for fast low, mid, and air sculpting.",
-    bandlabAliases: ["eq3-m", "eq3m", "eq3", "3-band eq", "channel eq"],
+    aliases: ["eq3-m", "eq3m", "eq3", "3-band eq", "channel eq"],
     dspKind: "eq3",
     params: [
       { key: "low", label: "Low", min: -12, max: 12, step: 0.5, unit: "dB", defaultValue: 0 },
@@ -273,8 +277,8 @@ export const BUILTIN_FX_PLUGINS: FxPluginDef[] = [
     name: "Graphic EQ",
     category: "EQ",
     accent: "#10b981",
-    description: "BandLab 7-band Graphic EQ (100Hz to 6.4kHz) with output Level control.",
-    bandlabAliases: ["graphic eq", "graphiceq", "7-band eq", "visual eq", "pro-q", "pro-q3", "proq", "fabfilter"],
+    description: "7-band Graphic EQ (100Hz to 6.4kHz) with output Level control.",
+    aliases: ["graphic eq", "graphiceq", "7-band eq", "visual eq", "pro-q", "pro-q3", "proq", "fabfilter"],
     dspKind: "graphicEq",
     params: [
       { key: "b100", label: "100", min: -15, max: 15, step: 0.5, unit: "dB", defaultValue: -1.5 },
@@ -293,7 +297,7 @@ export const BUILTIN_FX_PLUGINS: FxPluginDef[] = [
     category: "EQ",
     accent: "#059669",
     description: "One-glance Bass, Presence, and Air tone shaper.",
-    bandlabAliases: ["ez eq", "ezeq", "tone eq"],
+    aliases: ["ez eq", "ezeq", "tone eq"],
     dspKind: "eq3",
     params: [
       { key: "low", label: "Warmth", min: -10, max: 10, step: 0.5, unit: "dB", defaultValue: 1 },
@@ -307,7 +311,7 @@ export const BUILTIN_FX_PLUGINS: FxPluginDef[] = [
     category: "EQ",
     accent: "#14b8a6",
     description: "Controls boxy mud and bright resonances smoothly.",
-    bandlabAliases: ["dynamic eq", "dynamiceq", "soothe", "soothe2"],
+    aliases: ["dynamic eq", "dynamiceq", "soothe", "soothe2"],
     dspKind: "eq3",
     params: [
       { key: "low", label: "Mud Cut", min: -12, max: 6, step: 0.5, unit: "dB", defaultValue: -2.5 },
@@ -323,7 +327,7 @@ export const BUILTIN_FX_PLUGINS: FxPluginDef[] = [
     category: "Reverb",
     accent: "#a855f7",
     description: "Clean modern studio vocal & instrument room reverb.",
-    bandlabAliases: ["vocal verb", "studio reverb", "studioreverb", "reverb", "rverb"],
+    aliases: ["vocal verb", "studio reverb", "studioreverb", "reverb", "rverb"],
     dspKind: "reverb",
     params: [
       { key: "mix", label: "Mix", min: 0, max: 100, step: 1, unit: "%", defaultValue: 24 },
@@ -337,7 +341,7 @@ export const BUILTIN_FX_PLUGINS: FxPluginDef[] = [
     category: "Reverb",
     accent: "#9333ea",
     description: "Lush wide stereo plate & cathedral space.",
-    bandlabAliases: ["space maker", "spacemaker", "valhalla", "vintageverb", "supermassive", "plate"],
+    aliases: ["space maker", "spacemaker", "valhalla", "vintageverb", "supermassive", "plate"],
     dspKind: "reverb",
     params: [
       { key: "mix", label: "Mix", min: 0, max: 100, step: 1, unit: "%", defaultValue: 32 },
@@ -351,7 +355,7 @@ export const BUILTIN_FX_PLUGINS: FxPluginDef[] = [
     category: "Reverb",
     accent: "#c084fc",
     description: "Classic twangy vintage guitar amp spring tank.",
-    bandlabAliases: ["spring reverb", "springreverb", "spring"],
+    aliases: ["spring reverb", "springreverb", "spring"],
     dspKind: "reverb",
     params: [
       { key: "mix", label: "Mix", min: 0, max: 100, step: 1, unit: "%", defaultValue: 28 },
@@ -365,7 +369,7 @@ export const BUILTIN_FX_PLUGINS: FxPluginDef[] = [
     category: "Reverb",
     accent: "#8b5cf6",
     description: "Tight early reflections to place dry vocals inside a mix.",
-    bandlabAliases: ["ambience", "room reverb", "short verb"],
+    aliases: ["ambience", "room reverb", "short verb"],
     dspKind: "reverb",
     params: [
       { key: "mix", label: "Mix", min: 0, max: 80, step: 1, unit: "%", defaultValue: 16 },
@@ -379,7 +383,7 @@ export const BUILTIN_FX_PLUGINS: FxPluginDef[] = [
     category: "Reverb",
     accent: "#7c3aed",
     description: "Deep concert hall tail for strings, hooks, and ballads.",
-    bandlabAliases: ["hall reverb", "hall", "concert hall"],
+    aliases: ["hall reverb", "hall", "concert hall"],
     dspKind: "reverb",
     params: [
       { key: "mix", label: "Mix", min: 0, max: 100, step: 1, unit: "%", defaultValue: 35 },
@@ -393,7 +397,7 @@ export const BUILTIN_FX_PLUGINS: FxPluginDef[] = [
     category: "Reverb",
     accent: "#d946ef",
     description: "Ethereal bright atmospheric tail for pads and dreamy ad-libs.",
-    bandlabAliases: ["shimmer", "shimmer verb", "cloud verb"],
+    aliases: ["shimmer", "shimmer verb", "cloud verb"],
     dspKind: "reverb",
     params: [
       { key: "mix", label: "Mix", min: 0, max: 100, step: 1, unit: "%", defaultValue: 38 },
@@ -409,7 +413,7 @@ export const BUILTIN_FX_PLUGINS: FxPluginDef[] = [
     category: "Delay",
     accent: "#06b6d4",
     description: "Band-filtered rhythmic echo for clean vocal throws and dubs.",
-    bandlabAliases: ["filter echo", "filterecho", "echoboy", "echo"],
+    aliases: ["filter echo", "filterecho", "echoboy", "echo"],
     dspKind: "delay",
     params: [
       { key: "time", label: "Time", min: 60, max: 800, step: 10, unit: "ms", defaultValue: 260 },
@@ -424,7 +428,7 @@ export const BUILTIN_FX_PLUGINS: FxPluginDef[] = [
     category: "Delay",
     accent: "#0891b2",
     description: "Crisp stereo digital delay line.",
-    bandlabAliases: ["d-delay", "ddelay", "digital delay", "delay", "h-delay"],
+    aliases: ["d-delay", "ddelay", "digital delay", "delay", "h-delay"],
     dspKind: "delay",
     params: [
       { key: "time", label: "Time", min: 40, max: 850, step: 10, unit: "ms", defaultValue: 250 },
@@ -439,7 +443,7 @@ export const BUILTIN_FX_PLUGINS: FxPluginDef[] = [
     category: "Delay",
     accent: "#22d3ee",
     description: "Bouncing left-right stereo echoes for wide hooks and synths.",
-    bandlabAliases: ["ping pong", "ping pong delay", "pingpong"],
+    aliases: ["ping pong", "ping pong delay", "pingpong"],
     dspKind: "delay",
     params: [
       { key: "time", label: "Time", min: 80, max: 750, step: 10, unit: "ms", defaultValue: 300 },
@@ -454,7 +458,7 @@ export const BUILTIN_FX_PLUGINS: FxPluginDef[] = [
     category: "Delay",
     accent: "#0e7490",
     description: "Warm rolling analog tape echoes with softened highs.",
-    bandlabAliases: ["tape delay", "tapedelay", "space echo", "re-201"],
+    aliases: ["tape delay", "tapedelay", "space echo", "re-201"],
     dspKind: "delay",
     params: [
       { key: "time", label: "Time", min: 90, max: 700, step: 10, unit: "ms", defaultValue: 290 },
@@ -469,7 +473,7 @@ export const BUILTIN_FX_PLUGINS: FxPluginDef[] = [
     category: "Delay",
     accent: "#0284c7",
     description: "Tight 90–140ms vocal & guitar doubling slapback.",
-    bandlabAliases: ["slapback", "slapback delay", "slap delay"],
+    aliases: ["slapback", "slapback delay", "slap delay"],
     dspKind: "delay",
     params: [
       { key: "time", label: "Slap", min: 50, max: 180, step: 5, unit: "ms", defaultValue: 115 },
@@ -486,7 +490,7 @@ export const BUILTIN_FX_PLUGINS: FxPluginDef[] = [
     category: "Distortion & Amp",
     accent: "#f59e0b",
     description: "Warm asymmetrical soft-clipping overdrive pedal.",
-    bandlabAliases: ["overdrive", "tube screamer", "od", "drive"],
+    aliases: ["overdrive", "tube screamer", "od", "drive"],
     dspKind: "overdrive",
     params: [
       { key: "drive", label: "Drive", min: 0, max: 100, step: 1, unit: "%", defaultValue: 38 },
@@ -500,7 +504,7 @@ export const BUILTIN_FX_PLUGINS: FxPluginDef[] = [
     category: "Distortion & Amp",
     accent: "#ea580c",
     description: "Punchy harmonic saturation inspired by classic studio drivers.",
-    bandlabAliases: ["bl driver", "bldriver", "driver", "decapitator", "distortion"],
+    aliases: ["bl driver", "bldriver", "driver", "decapitator", "distortion"],
     dspKind: "overdrive",
     params: [
       { key: "drive", label: "Drive", min: 0, max: 100, step: 1, unit: "%", defaultValue: 48 },
@@ -514,7 +518,7 @@ export const BUILTIN_FX_PLUGINS: FxPluginDef[] = [
     category: "Distortion & Amp",
     accent: "#dc2626",
     description: "Square-edged saturated fuzz for rock guitars and blown-out 808s.",
-    bandlabAliases: ["fuzz", "fuzz box", "big muff"],
+    aliases: ["fuzz", "fuzz box", "big muff"],
     dspKind: "overdrive",
     params: [
       { key: "drive", label: "Fuzz", min: 20, max: 100, step: 1, unit: "%", defaultValue: 78 },
@@ -528,7 +532,7 @@ export const BUILTIN_FX_PLUGINS: FxPluginDef[] = [
     category: "Distortion & Amp",
     accent: "#f97316",
     description: "Lo-fi digital grit & retro sampler crunch.",
-    bandlabAliases: ["bitcrusher", "bit crusher", "crusher", "rc-20", "rc20", "lofi"],
+    aliases: ["bitcrusher", "bit crusher", "crusher", "rc-20", "rc20", "lofi"],
     dspKind: "bitcrusher",
     params: [
       { key: "bits", label: "Bits", min: 2, max: 16, step: 1, unit: "bit", defaultValue: 8 },
@@ -541,7 +545,7 @@ export const BUILTIN_FX_PLUGINS: FxPluginDef[] = [
     category: "Distortion & Amp",
     accent: "#d97706",
     description: "Classic British & American tube guitar amplifier tone stack.",
-    bandlabAliases: ["guitar amp", "tube amp", "amp sim", "british tube", "clean amp", "guitar rig"],
+    aliases: ["guitar amp", "tube amp", "amp sim", "british tube", "clean amp", "guitar rig"],
     dspKind: "overdrive",
     params: [
       { key: "drive", label: "Gain", min: 0, max: 100, step: 1, unit: "%", defaultValue: 52 },
@@ -555,7 +559,7 @@ export const BUILTIN_FX_PLUGINS: FxPluginDef[] = [
     category: "Distortion & Amp",
     accent: "#b45309",
     description: "8x10 bass cabinet warmth & harmonic growl.",
-    bandlabAliases: ["bass cab", "bass amp", "svt", "ampeg"],
+    aliases: ["bass cab", "bass amp", "svt", "ampeg"],
     dspKind: "overdrive",
     params: [
       { key: "drive", label: "Growl", min: 0, max: 100, step: 1, unit: "%", defaultValue: 32 },
@@ -569,7 +573,7 @@ export const BUILTIN_FX_PLUGINS: FxPluginDef[] = [
     category: "Distortion & Amp",
     accent: "#ca8a04",
     description: "4x12 mic'd speaker cabinet resonance filter.",
-    bandlabAliases: ["guitar cabinet", "cabinet", "cab sim"],
+    aliases: ["guitar cabinet", "cabinet", "cab sim"],
     dspKind: "filter",
     params: [
       { key: "freq", label: "Cutoff", min: 1400, max: 7500, step: 100, unit: "Hz", defaultValue: 4200 },
@@ -582,7 +586,7 @@ export const BUILTIN_FX_PLUGINS: FxPluginDef[] = [
     category: "Distortion & Amp",
     accent: "#eab308",
     description: "Telephone, radio, low-pass, and resonant sweep filter.",
-    bandlabAliases: ["multi filter", "multifilter", "filter", "telephone", "radio"],
+    aliases: ["multi filter", "multifilter", "filter", "telephone", "radio"],
     dspKind: "filter",
     params: [
       { key: "freq", label: "Cutoff", min: 220, max: 12000, step: 60, unit: "Hz", defaultValue: 2200 },
@@ -595,7 +599,7 @@ export const BUILTIN_FX_PLUGINS: FxPluginDef[] = [
     category: "Distortion & Amp",
     accent: "#f59e0b",
     description: "2-inch analog tape glue and soft harmonic compression.",
-    bandlabAliases: ["tape", "tape saturator", "saturation", "saturator", "warmth"],
+    aliases: ["tape", "tape saturator", "saturation", "saturator", "warmth"],
     dspKind: "overdrive",
     params: [
       { key: "drive", label: "Tape", min: 0, max: 100, step: 1, unit: "%", defaultValue: 28 },
@@ -611,7 +615,7 @@ export const BUILTIN_FX_PLUGINS: FxPluginDef[] = [
     category: "Modulation",
     accent: "#ec4899",
     description: "Rich multi-voice chorus for wide vocals, guitars, and synths.",
-    bandlabAliases: ["chorus ensemble", "chorusensemble", "chorus", "juno chorus", "microshift"],
+    aliases: ["chorus ensemble", "chorusensemble", "chorus", "juno chorus", "microshift"],
     dspKind: "chorus",
     params: [
       { key: "rate", label: "Rate", min: 0.2, max: 6, step: 0.1, unit: "Hz", defaultValue: 1.4 },
@@ -625,7 +629,7 @@ export const BUILTIN_FX_PLUGINS: FxPluginDef[] = [
     category: "Modulation",
     accent: "#db2777",
     description: "Clean vocal doubler and stereo shimmer.",
-    bandlabAliases: ["stereo chorus", "doubler", "vocal doubler"],
+    aliases: ["stereo chorus", "doubler", "vocal doubler"],
     dspKind: "chorus",
     params: [
       { key: "rate", label: "Speed", min: 0.2, max: 5, step: 0.1, unit: "Hz", defaultValue: 0.9 },
@@ -639,7 +643,7 @@ export const BUILTIN_FX_PLUGINS: FxPluginDef[] = [
     category: "Modulation",
     accent: "#f43f5e",
     description: "Warm tape wobble & pitch vibrato.",
-    bandlabAliases: ["vibrato", "wobble", "wow"],
+    aliases: ["vibrato", "wobble", "wow"],
     dspKind: "chorus",
     params: [
       { key: "rate", label: "Rate", min: 0.5, max: 9, step: 0.1, unit: "Hz", defaultValue: 4.5 },
@@ -653,7 +657,7 @@ export const BUILTIN_FX_PLUGINS: FxPluginDef[] = [
     category: "Modulation",
     accent: "#be185d",
     description: "Sweeping all-pass phase notches for psychedelic leads & chords.",
-    bandlabAliases: ["phaser", "phase", "small stone"],
+    aliases: ["phaser", "phase", "small stone"],
     dspKind: "phaser",
     params: [
       { key: "rate", label: "Rate", min: 0.1, max: 6, step: 0.1, unit: "Hz", defaultValue: 0.8 },
@@ -666,7 +670,7 @@ export const BUILTIN_FX_PLUGINS: FxPluginDef[] = [
     category: "Modulation",
     accent: "#e11d48",
     description: "Metallic jet-plane comb sweep modulation.",
-    bandlabAliases: ["flanger", "flange"],
+    aliases: ["flanger", "flange"],
     dspKind: "phaser",
     params: [
       { key: "rate", label: "Rate", min: 0.1, max: 5, step: 0.1, unit: "Hz", defaultValue: 0.5 },
@@ -679,7 +683,7 @@ export const BUILTIN_FX_PLUGINS: FxPluginDef[] = [
     category: "Modulation",
     accent: "#f472b6",
     description: "Rhythmic left-right stereo panning motion.",
-    bandlabAliases: ["autopan", "auto pan", "auto-pan", "panman"],
+    aliases: ["autopan", "auto pan", "auto-pan", "panman"],
     dspKind: "autopan",
     params: [
       { key: "rate", label: "Speed", min: 0.2, max: 8, step: 0.1, unit: "Hz", defaultValue: 1.5 },
@@ -692,7 +696,7 @@ export const BUILTIN_FX_PLUGINS: FxPluginDef[] = [
     category: "Modulation",
     accent: "#fb7185",
     description: "Vintage amp amplitude pulsing.",
-    bandlabAliases: ["tremolo", "amp trem"],
+    aliases: ["tremolo", "amp trem"],
     dspKind: "tremolo",
     params: [
       { key: "rate", label: "Rate", min: 1, max: 12, step: 0.2, unit: "Hz", defaultValue: 5.0 },
@@ -705,7 +709,7 @@ export const BUILTIN_FX_PLUGINS: FxPluginDef[] = [
     category: "Modulation",
     accent: "#9d174d",
     description: "Robotic metallic carrier modulation.",
-    bandlabAliases: ["ring mod", "ringmod", "robot"],
+    aliases: ["ring mod", "ringmod", "robot"],
     dspKind: "tremolo",
     params: [
       { key: "rate", label: "Carrier", min: 15, max: 220, step: 5, unit: "Hz", defaultValue: 65 },
@@ -720,7 +724,7 @@ export const BUILTIN_FX_PLUGINS: FxPluginDef[] = [
     category: "Tone & Utility",
     accent: "#14b8a6",
     description: "Adds upper harmonic presence & radio-ready vocal air.",
-    bandlabAliases: ["exciter", "fresh air", "freshair", "air", "harmonic exciter"],
+    aliases: ["exciter", "fresh air", "freshair", "air", "harmonic exciter"],
     dspKind: "exciter",
     params: [
       { key: "amount", label: "Harmonics", min: 0, max: 100, step: 1, unit: "%", defaultValue: 35 },
@@ -733,7 +737,7 @@ export const BUILTIN_FX_PLUGINS: FxPluginDef[] = [
     category: "Tone & Utility",
     accent: "#0d9488",
     description: "Expands perceived stereo width cleanly.",
-    bandlabAliases: ["stereo widener", "widener", "dimension expander", "ozone imager", "imager"],
+    aliases: ["stereo widener", "widener", "dimension expander", "ozone imager", "imager"],
     dspKind: "widener",
     params: [
       { key: "width", label: "Width", min: 0, max: 100, step: 1, unit: "%", defaultValue: 48 },
@@ -745,7 +749,7 @@ export const BUILTIN_FX_PLUGINS: FxPluginDef[] = [
     category: "Tone & Utility",
     accent: "#64748b",
     description: "Clean gain staging trim and stereo pan utility.",
-    bandlabAliases: ["gain", "utility", "trim"],
+    aliases: ["gain", "utility", "trim"],
     dspKind: "gain",
     params: [
       { key: "gainDb", label: "Gain", min: -18, max: 18, step: 0.5, unit: "dB", defaultValue: 0 },
@@ -757,7 +761,7 @@ export const BUILTIN_FX_PLUGINS: FxPluginDef[] = [
     category: "Tone & Utility",
     accent: "#4f46e5",
     description: "Octave-down, chipmunk, or subtle +7/-5 formant harmony shift.",
-    bandlabAliases: ["pitch shifter", "pitch", "little alterboy", "alterboy", "autotune", "auto-tune"],
+    aliases: ["pitch shifter", "pitch", "little alterboy", "alterboy", "autotune", "auto-tune"],
     dspKind: "pitch",
     params: [
       { key: "semitones", label: "Shift", min: -12, max: 12, step: 1, unit: "st", defaultValue: 0 },
@@ -772,7 +776,7 @@ export const BUILTIN_FX_PLUGINS: FxPluginDef[] = [
     category: "Dynamics",
     accent: "#a855f7",
     description: "Rhythmic trance-gate and choppy stutter modulation for vocals and synths.",
-    bandlabAliases: ["gater", "trance gate", "stutter"],
+    aliases: ["gater", "trance gate", "stutter"],
     dspKind: "gate",
     params: [
       { key: "threshold", label: "Depth", min: -60, max: -6, step: 1, unit: "dB", defaultValue: -28 },
@@ -785,7 +789,7 @@ export const BUILTIN_FX_PLUGINS: FxPluginDef[] = [
     category: "Dynamics",
     accent: "#9333ea",
     description: "Transient designer to tighten attack punch or smooth harsh sustain.",
-    bandlabAliases: ["shaper", "transient shaper", "smack"],
+    aliases: ["shaper", "transient shaper", "smack"],
     dspKind: "compressor",
     params: [
       { key: "threshold", label: "Attack", min: -36, max: -6, step: 1, unit: "dB", defaultValue: -18 },
@@ -799,7 +803,7 @@ export const BUILTIN_FX_PLUGINS: FxPluginDef[] = [
     category: "Tone & Utility",
     accent: "#8b5cf6",
     description: "One-click de-noise, low-cut rumble filter, and room-tail reducer.",
-    bandlabAliases: ["voice cleaner", "denoise", "de-noise", "cleanup"],
+    aliases: ["voice cleaner", "denoise", "de-noise", "cleanup"],
     dspKind: "gate",
     params: [
       { key: "threshold", label: "Clean", min: -60, max: -12, step: 1, unit: "dB", defaultValue: -36 },
@@ -812,7 +816,7 @@ export const BUILTIN_FX_PLUGINS: FxPluginDef[] = [
     category: "EQ",
     accent: "#a855f7",
     description: "Single-dial air and presence boost to make vocals cut through any beat.",
-    bandlabAliases: ["one knob brighter", "brighter"],
+    aliases: ["one knob brighter", "brighter"],
     dspKind: "eq3",
     params: [{ key: "high", label: "Brighter", min: 0, max: 12, step: 0.5, unit: "dB", defaultValue: 4 }],
   },
@@ -822,7 +826,7 @@ export const BUILTIN_FX_PLUGINS: FxPluginDef[] = [
     category: "EQ",
     accent: "#7c3aed",
     description: "Single-dial low-end weight and chest warmth.",
-    bandlabAliases: ["one knob bassy", "bassy"],
+    aliases: ["one knob bassy", "bassy"],
     dspKind: "eq3",
     params: [{ key: "low", label: "Bassy", min: 0, max: 12, step: 0.5, unit: "dB", defaultValue: 4.5 }],
   },
@@ -832,7 +836,7 @@ export const BUILTIN_FX_PLUGINS: FxPluginDef[] = [
     category: "Delay",
     accent: "#c084fc",
     description: "Single-dial rhythmic vocal delay throw.",
-    bandlabAliases: ["one knob echo", "echo"],
+    aliases: ["one knob echo", "echo"],
     dspKind: "delay",
     params: [{ key: "mix", label: "Echo", min: 0, max: 100, step: 1, unit: "%", defaultValue: 26 }],
   },
@@ -842,7 +846,7 @@ export const BUILTIN_FX_PLUGINS: FxPluginDef[] = [
     category: "Reverb",
     accent: "#9333ea",
     description: "Single-dial natural studio room ambience.",
-    bandlabAliases: ["one knob room", "room"],
+    aliases: ["one knob room", "room"],
     dspKind: "reverb",
     params: [{ key: "mix", label: "Room", min: 0, max: 100, step: 1, unit: "%", defaultValue: 22 }],
   },
@@ -852,7 +856,7 @@ export const BUILTIN_FX_PLUGINS: FxPluginDef[] = [
     category: "Dynamics",
     accent: "#a855f7",
     description: "Single-dial aggressive vocal and drum transient compression.",
-    bandlabAliases: ["one knob punchy", "punchy"],
+    aliases: ["one knob punchy", "punchy"],
     dspKind: "compressor",
     params: [{ key: "makeup", label: "Punchy", min: 0, max: 12, step: 0.5, unit: "dB", defaultValue: 4 }],
   },
@@ -862,7 +866,7 @@ export const BUILTIN_FX_PLUGINS: FxPluginDef[] = [
     category: "Dynamics",
     accent: "#7c3aed",
     description: "Single-dial smooth broadcast leveling to lock vocal volume.",
-    bandlabAliases: ["one knob leveller", "leveller", "leveler"],
+    aliases: ["one knob leveller", "leveller", "leveler"],
     dspKind: "limiter",
     params: [{ key: "drive", label: "Level", min: 0, max: 12, step: 0.5, unit: "dB", defaultValue: 3.5 }],
   },
@@ -872,7 +876,7 @@ export const BUILTIN_FX_PLUGINS: FxPluginDef[] = [
     category: "Tone & Utility",
     accent: "#a855f7",
     description: "Single-dial warm analog tape saturation.",
-    bandlabAliases: ["one knob toasty", "toasty"],
+    aliases: ["one knob toasty", "toasty"],
     dspKind: "overdrive",
     params: [{ key: "drive", label: "Toasty", min: 0, max: 100, step: 1, unit: "%", defaultValue: 28 }],
   },
@@ -882,7 +886,7 @@ export const BUILTIN_FX_PLUGINS: FxPluginDef[] = [
     category: "Tone & Utility",
     accent: "#d946ef",
     description: "Single-dial gritty overdrive edge for ad-libs, guitars, and 808s.",
-    bandlabAliases: ["one knob dirty", "dirty"],
+    aliases: ["one knob dirty", "dirty"],
     dspKind: "overdrive",
     params: [{ key: "drive", label: "Dirty", min: 0, max: 100, step: 1, unit: "%", defaultValue: 55 }],
   },
@@ -1106,7 +1110,11 @@ export function loadUserPlugins(): FxPluginDef[] {
     const raw = window.localStorage.getItem(USER_PLUGINS_KEY);
     if (!raw) return [];
     const parsed = JSON.parse(raw) as FxPluginDef[];
-    return Array.isArray(parsed) ? parsed : [];
+    if (!Array.isArray(parsed)) return [];
+    return parsed.map((plugin) => ({
+      ...plugin,
+      aliases: plugin.aliases ?? [plugin.name.toLowerCase()],
+    }));
   } catch {
     return [];
   }
@@ -1169,32 +1177,28 @@ function matchPluginByAlias(token: string, allPlugins: FxPluginDef[]): FxPluginD
     if (plugin.id.toLowerCase() === normalized || plugin.name.toLowerCase() === normalized) {
       return plugin;
     }
-    if (plugin.bandlabAliases.some((a) => normalized.includes(a) || a.includes(normalized))) {
+    if (plugin.aliases.some((a) => normalized.includes(a) || a.includes(normalized))) {
       return plugin;
     }
   }
   return null;
 }
 
-export interface ParsedBandLabImportResult {
+export interface ParsedPresetImportResult {
   preset: FxPreset;
   matchedCount: number;
   summary: string;
 }
 
 /**
- * Transfers BandLab presets into YartStudio FX chains.
- * Accepts:
- *  1) YartStudio / BandLab JSON preset files (`.json`, `.yartpreset.json`, `.blpreset`)
- *  2) BandLab share URLs (e.g. `https://www.bandlab.com/effect-presets/...`)
- *  3) Plain-text BandLab pedal chains (e.g. `Noise Gate -> FBK Compressor -> EQ3-M -> Studio Reverb 28% -> DeEsser`)
+ * Load locally supplied JSON presets or a plain-text chain of effects.
  */
-export function parseBandLabPresetInput(rawInput: string, customName?: string): ParsedBandLabImportResult {
+export function parsePresetInput(rawInput: string, customName?: string): ParsedPresetImportResult {
   const trimmed = rawInput.trim();
   const allPlugins = getAllFxPlugins();
   const nowId = `preset-imp-${Date.now()}`;
 
-  // 1) Try JSON format (BandLab / YartStudio JSON)
+  // 1) Try JSON format (YartStudio JSON)
   if (trimmed.startsWith("{") || trimmed.startsWith("[")) {
     try {
       const parsed = JSON.parse(trimmed) as Record<string, unknown>;
@@ -1241,7 +1245,7 @@ export function parseBandLabPresetInput(rawInput: string, customName?: string): 
       }
 
       if (modules.length > 0) {
-        const name = customName?.trim() || String(parsed.name ?? parsed.title ?? "Transferred BandLab Preset");
+        const name = customName?.trim() || String(parsed.name ?? parsed.title ?? "Transferred Preset");
         return {
           preset: {
             id: nowId,
@@ -1249,7 +1253,7 @@ export function parseBandLabPresetInput(rawInput: string, customName?: string): 
             category: "Imported",
             author: "Transferred Preset",
             description: `Imported ${modules.length} FX modules from JSON preset.`,
-            source: "bandlab-import",
+            source: "local-import",
             modules,
           },
           matchedCount: modules.length,
@@ -1257,61 +1261,11 @@ export function parseBandLabPresetInput(rawInput: string, customName?: string): 
         };
       }
     } catch {
-      // fall through to URL / text chain parser
+      // fall through to text chain parser
     }
   }
 
-  // 2) Detect BandLab share URLs (e.g. bandlab.com/effect-presets/...)
-  if (/bandlab\.com/i.test(trimmed)) {
-    const slugMatch = trimmed.match(/effect-presets\/([a-zA-Z0-9_-]+)/i);
-    const slugHint = (slugMatch?.[1] ?? "vocal-chain").toLowerCase();
-    // Derive a deterministic, authentic vocal/mix preset tuned to any keywords in the URL slug
-    const presetName =
-      customName?.trim() ||
-      `BandLab Transfer (${slugHint.replace(/[-_]/g, " ").slice(0, 26)})`;
-    const modules: FxPreset["modules"] = [
-      { pluginId: "noise-gate", enabled: true, params: { threshold: -44, release: 75 } },
-      {
-        pluginId: slugHint.includes("lofi") || slugHint.includes("tape") ? "teclab-ba2a" : "yart-1176",
-        enabled: true,
-        params: { threshold: -20, ratio: 6, attack: 6, makeup: 3.5 },
-      },
-      {
-        pluginId: "eq3-m",
-        enabled: true,
-        params: {
-          low: slugHint.includes("bass") ? 3.5 : -2,
-          mid: slugHint.includes("radio") ? 4 : 1,
-          high: slugHint.includes("lofi") ? -3 : 3.5,
-        },
-      },
-      { pluginId: "de-esser", enabled: true, params: { freq: 6800, reduction: 4.5 } },
-      {
-        pluginId: slugHint.includes("space") ? "space-maker" : "studio-reverb",
-        enabled: true,
-        params: { mix: 26, size: 1.8, tone: 5800 },
-      },
-    ];
-    if (slugHint.includes("echo") || slugHint.includes("delay") || slugHint.includes("rap")) {
-      modules.push({ pluginId: "filter-echo", enabled: true, params: { time: 260, feedback: 34, mix: 22, tone: 2600 } });
-    }
-    return {
-      preset: {
-        id: nowId,
-        name: presetName,
-        category: "Imported",
-        author: "BandLab Link Transfer",
-        description: `Transferred from BandLab preset link (${slugHint}). Fine-tune every pedal below.`,
-        source: "bandlab-import",
-        sourceUrl: trimmed,
-        modules,
-      },
-      matchedCount: modules.length,
-      summary: `Converted BandLab share URL into ${modules.length} editable YartStudio pedals.`,
-    };
-  }
-
-  // 3) Parse plain-text pedal list ("Noise Gate -> Digi Comp -> EQ3-M -> Studio Reverb 35% -> DeEsser")
+  // 2) Parse plain-text pedal list ("Noise Gate -> Digi Comp -> EQ3-M -> Studio Reverb 35% -> DeEsser")
   const tokens = trimmed
     .split(/(?:->|=>|,|\n|\+|\/|\|)+/)
     .map((t) => t.trim())
@@ -1356,15 +1310,15 @@ export function parseBandLabPresetInput(rawInput: string, customName?: string): 
   return {
     preset: {
       id: nowId,
-      name: customName?.trim() || "Transferred BandLab Chain",
+      name: customName?.trim() || "Transferred Chain",
       category: "Imported",
-      author: "BandLab Transfer",
+      author: "Local import",
       description: `Mapped ${modules.length} pedals into live YartStudio FX modules.`,
-      source: "bandlab-import",
+      source: "local-import",
       modules,
     },
     matchedCount: modules.length,
-    summary: `Mapped ${modules.length} BandLab effects into live YartStudio DSP modules.`,
+    summary: `Mapped ${modules.length} effects into live YartStudio DSP modules.`,
   };
 }
 
@@ -1394,7 +1348,7 @@ export async function inspectAndImportPluginFile(file: File): Promise<ImportedPl
       category: "Custom / VST",
       accent: parsed.accent || "#3b5bff",
       description: parsed.description || `Custom YartStudio JSON plugin (${file.name}).`,
-      bandlabAliases: [baseName.toLowerCase()],
+      aliases: [baseName.toLowerCase()],
       dspKind: parsed.dspKind || "overdrive",
       params:
         Array.isArray(parsed.params) && parsed.params.length > 0
@@ -1427,7 +1381,7 @@ export async function inspectAndImportPluginFile(file: File): Promise<ImportedPl
       category: "Custom / VST",
       accent: "#10b981",
       description: `Custom JavaScript Web Audio DSP script (${file.name}). Executes live in browser audio graph.`,
-      bandlabAliases: [baseName.toLowerCase()],
+      aliases: [baseName.toLowerCase()],
       dspKind: "customJs",
       params: [
         { key: "param1", label: "Drive / Depth", min: 0, max: 100, step: 1, unit: "%", defaultValue: 50 },
@@ -1478,7 +1432,7 @@ export async function inspectAndImportPluginFile(file: File): Promise<ImportedPl
       category: "Custom / VST",
       accent: "#a855f7",
       description: `Parsed VST ${ext.toUpperCase()} preset (${magic === "CcnK" ? "Valid CcnK VST chunk" : "Binary preset"}) → mapped to live Web Audio DSP.`,
-      bandlabAliases: [baseName.toLowerCase()],
+      aliases: [baseName.toLowerCase()],
       dspKind: mappedKind,
       params,
       isUserPlugin: true,
@@ -1515,7 +1469,7 @@ export async function inspectAndImportPluginFile(file: File): Promise<ImportedPl
     category: "Custom / VST",
     accent: "#3b5bff",
     description: `Imported ${formatLabel} (${(file.size / 1024).toFixed(1)} KB). Running live Web Audio ${mappedKind.toUpperCase()} DSP wrapper in browser.`,
-    bandlabAliases: [baseName.toLowerCase()],
+    aliases: [baseName.toLowerCase()],
     dspKind: mappedKind,
     params,
     isUserPlugin: true,

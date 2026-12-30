@@ -47,7 +47,7 @@ interface FxPedalboardProps {
   userPresets: FxPreset[];
   onChangeChain: (next: FxModuleInstance[], presetName?: string) => void;
   onSaveUserPreset: (preset: FxPreset) => void;
-  onOpenImporter: (initialTab?: "bandlab" | "vst" | "builder") => void;
+  onOpenImporter: (initialTab?: "presets" | "vst" | "builder") => void;
 }
 
 export function FxPedalboard({
@@ -86,7 +86,7 @@ export function FxPedalboard({
         p.name.toLowerCase().includes(q) ||
         p.category.toLowerCase().includes(q) ||
         p.description.toLowerCase().includes(q) ||
-        p.bandlabAliases.some((a) => a.includes(q))
+        p.aliases.some((a) => a.includes(q))
       );
     });
   }, [allPlugins, pluginCategory, pluginSearch]);
@@ -168,7 +168,7 @@ export function FxPedalboard({
 
   return (
     <div className="flex h-full flex-col gap-2.5">
-      {/* BANDLAB FX TOP BAR */}
+      {/* FX TOP BAR */}
       <div className="flex flex-wrap items-center justify-between gap-2 shrink-0">
         <div className="flex flex-wrap items-center gap-2">
           <div className="relative">
@@ -206,7 +206,7 @@ export function FxPedalboard({
                   </div>
 
                   <div className="flex flex-1 min-h-0 overflow-hidden">
-                    {/* Left Category Sidebar (BandLab s05.png) */}
+                    {/* Left Category Sidebar (s05.png) */}
                     <div className="w-40 shrink-0 border-r border-[#2a1c47] bg-[#0e081c] p-2 overflow-y-auto space-y-0.5">
                       {presetCategories.map((cat) => (
                         <button
@@ -236,7 +236,7 @@ export function FxPedalboard({
                           <div className="min-w-0 pr-3">
                             <div className="flex items-center gap-1.5">
                               <span className="text-xs font-semibold text-white truncate">{preset.name}</span>
-                              {preset.source === "bandlab-import" && (
+                              {preset.source === "local-import" && (
                                 <span className="rounded bg-[#a855f7]/25 px-1.5 py-0.5 text-[9px] font-semibold text-[#e9d5ff]">
                                   Transferred
                                 </span>
@@ -268,10 +268,10 @@ export function FxPedalboard({
 
           <button
             type="button"
-            onClick={() => onOpenImporter("bandlab")}
+            onClick={() => onOpenImporter("presets")}
             className="inline-flex h-7 items-center gap-1.5 rounded-md border border-purple-500/45 bg-purple-500/15 px-3 text-xs font-semibold text-[#e9d5ff] hover:bg-purple-500/25 cursor-pointer"
           >
-            <Upload className="h-3.5 w-3.5" /> Transfer BandLab Preset / VST
+            <Upload className="h-3.5 w-3.5" /> Import preset or plugin
           </button>
         </div>
 
@@ -302,14 +302,14 @@ export function FxPedalboard({
         </div>
       </div>
 
-      {/* HORIZONTAL STOMPBOX PEDALBOARD (EXACT BANDLAB WORKFLOW — PURPLE-BLACK OMBRE) */}
+      {/* HORIZONTAL STOMPBOX PEDALBOARD (EXACT WORKFLOW — PURPLE-BLACK OMBRE) */}
       <div className="flex-1 min-h-0 flex items-stretch gap-2.5 overflow-x-auto pb-1">
         {fxChain.length === 0 ? (
           <div className="flex flex-1 flex-col items-center justify-center rounded-lg border border-dashed border-[#342259] bg-[#100821] text-center p-4 space-y-2">
             <Sliders className="h-5 w-5 text-[#9b89c4]" />
             <div className="text-xs font-medium text-white">No FX pedals on {trackName}</div>
             <p className="text-[11px] text-[#9b89c4]">
-              Click &ldquo;Add Effect&rdquo; for 44+ studio plugins, pick a Preset, or transfer a BandLab Preset / VST.
+              Click &ldquo;Add Effect&rdquo; for 44+ studio plugins, pick a Preset, or import a local preset.
             </p>
           </div>
         ) : (
@@ -417,7 +417,7 @@ export function FxPedalboard({
                   </div>
                 </div>
 
-                {/* BANDLAB 7-BAND TAN GRAPHIC EQ (fx1.png) */}
+                {/* 7-BAND TAN GRAPHIC EQ (fx1.png) */}
                 {isGraphicEq ? (
                   <div className="flex-1 flex flex-col justify-between pt-2 gap-1.5">
                     <div className="flex items-end justify-between gap-1 px-1 flex-1">
@@ -468,7 +468,7 @@ export function FxPedalboard({
                     </div>
                   </div>
                 ) : isReverb ? (
-                  /* BANDLAB GLOWING RADIAL REVERB CARD (fx3.png) */
+                  /* GLOWING RADIAL REVERB CARD (fx3.png) */
                   <div className="flex-1 flex flex-col justify-between pt-2">
                     {(() => {
                       const mix = mod.params.mix ?? 24;
@@ -544,7 +544,7 @@ export function FxPedalboard({
                     })()}
                   </div>
                 ) : isGate || isDeEsser ? (
-                  /* BANDLAB WAVEFORM GATE / SIBILANCE DE-ESSER CARD (fx1.png, fx2.png) */
+                  /* WAVEFORM GATE / SIBILANCE DE-ESSER CARD (fx1.png, fx2.png) */
                   <div className="flex-1 flex flex-col justify-between pt-2">
                     <div className="relative flex-1 flex flex-col items-center justify-center rounded-xl bg-black/30 border border-white/[0.06] px-3 py-2 my-1">
                       <svg viewBox="0 0 180 44" className="w-full h-11 opacity-75">
@@ -591,7 +591,7 @@ export function FxPedalboard({
                     </div>
                   </div>
                 ) : (
-                  /* BANDLAB ROTARY KNOB PEDAL CARD (FBK Comp, D-Delay, etc. — fx2.png) */
+                  /* ROTARY KNOB PEDAL CARD (FBK Comp, D-Delay, etc. — fx2.png) */
                   <div className="flex-1 flex flex-wrap content-center justify-center gap-x-2 gap-y-2 pt-2">
                     {def.params.map((param) => {
                       const val = mod.params[param.key] ?? param.defaultValue;

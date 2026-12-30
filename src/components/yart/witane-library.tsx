@@ -3,17 +3,15 @@
 
 import { DAW_LOGO, DAW_NAME } from "@/config/brand";
 import React, { useEffect, useMemo, useRef, useState } from "react";
+import { cleanupImportedAudio, exportProjectFile, importProjectFile } from "@/lib/project-file";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
   AudioLines,
-  CloudUpload,
   Disc3,
   FileAudio,
   FolderOpen,
   Grid2x2,
-  Link2,
-  LogOut,
   Mic,
   Music,
   Piano,
@@ -22,21 +20,14 @@ import {
   RotateCcw,
   Search,
   Settings,
-  Shield,
   Sliders,
   Trash2,
-  Users,
   X,
 } from "lucide-react";
-import { useAuth } from "@/components/yart/auth-provider";
-import { isAdminUser } from "@/lib/admin";
 import {
   deleteProjectFromStore,
-  fetchCloudProjects,
   loadSavedProjects,
   saveProjectToStore,
-  syncProjectToCloud,
-  type DawTrack,
   type SavedProject,
 } from "@/lib/projects-store";
 import {
@@ -50,9 +41,8 @@ import {
   applyWitaneThemeToDom,
   type SettingsModalKind,
 } from "@/components/yart/witane-settings-modals";
-import { BandLabImportModal } from "@/components/yart/studio/bandlab-import-modal";
 
-type LibraryTab = "all" | "collabs" | "deleted";
+type LibraryTab = "all" | "deleted";
 type SortMode = "newest" | "name" | "longest";
 
 const TRASH_KEY = "yartlab_deleted_projects_v1";
@@ -90,7 +80,6 @@ function estimateProjectBars(p: SavedProject): number {
 
 export function WitaneLibrary() {
   const router = useRouter();
-  const { user, signOut } = useAuth();
   const [prefs, setPrefs] = useState<WitanePrefs>(DEFAULT_WITANE_PREFS);
   const [projects, setProjects] = useState<SavedProject[]>([]);
   const [deletedProjects, setDeletedProjects] = useState<SavedProject[]>([]);
@@ -100,13 +89,9 @@ export function WitaneLibrary() {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [activeModal, setActiveModal] = useState<SettingsModalKind>(null);
   const [newProjectModalOpen, setNewProjectModalOpen] = useState(false);
-  const [bandLabOpen, setBandLabOpen] = useState(false);
-  const [collabModalOpen, setCollabModalOpen] = useState(false);
-  const [collabInput, setCollabInput] = useState("");
   const [toast, setToast] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
-  const isAdmin = isAdminUser(user);
 
   const flashToast = (msg: string) => {
     setToast(msg);
@@ -124,16 +109,6 @@ export function WitaneLibrary() {
       setDeletedProjects(loadDeletedProjects());
     });
 
-    void fetchCloudProjects().then((cloud) => {
-      if (!active || cloud.length === 0) return;
-      setProjects((prev) => {
-        const byId = new Map<string, SavedProject>();
-        for (const p of prev) byId.set(p.id, p);
-        for (const p of cloud) byId.set(p.id, p);
-        return Array.from(byId.values());
-      });
-    });
-
     return () => {
       active = false;
     };
@@ -143,8 +118,6 @@ export function WitaneLibrary() {
     const base =
       activeTab === "deleted"
         ? deletedProjects
-        : activeTab === "collabs"
-          ? projects.filter((p) => (p.collaborators?.length ?? 0) > 1 || Boolean(p.collabCode))
           : projects;
 
     const q = searchQuery.trim().toLowerCase();
@@ -199,72 +172,17 @@ export function WitaneLibrary() {
     if (!file) return;
     e.target.value = "";
     try {
-      if (file.name.endsWith(".json")) {
-        const text = await file.text();
-        const parsed = JSON.parse(text) as Partial<SavedProject>;
-        const newId = `proj-file-${Date.now()}`;
-        const imported: SavedProject = {
-          id: newId,
-          name: parsed.name || file.name.replace(/\.json$/i, ""),
-          genre: parsed.genre || "Hip-Hop",
-          bpm: parsed.bpm || 120,
-          musicalKey: parsed.musicalKey || "C Minor",
-          updatedAt: "Just now",
-          tracks: Array.isArray(parsed.tracks) ? parsed.tracks : [],
-          revisions: parsed.revisions ?? [],
-          collaborators: parsed.collaborators ?? [],
-          comments: parsed.comments ?? [],
-          collabCode: parsed.collabCode || `YART-${Math.random().toString(36).slice(2, 6).toUpperCase()}`,
-        };
+      const imported = await importProjectFile(file);
+      try {
         saveProjectToStore(imported);
-        void syncProjectToCloud(imported);
-        router.push(`/studio?project=${encodeURIComponent(newId)}`);
-      } else {
-        router.push(`/studio?new=1&track=audio`);
+      } catch (error) {
+        await cleanupImportedAudio(imported);
+        throw error;
       }
+      router.push(`/studio?project=${encodeURIComponent(imported.id)}`);
     } catch {
       flashToast("Could not read that project file.");
     }
-  };
-
-  const handleBandLabImported = ({
-    projectName,
-    bpm,
-    tracks,
-  }: {
-    projectName?: string;
-    bpm?: number;
-    tracks: DawTrack[];
-  }) => {
-    const newId = `proj-bl-${Date.now()}`;
-    const imported: SavedProject = {
-      id: newId,
-      name: projectName || "BandLab Imported Project",
-      genre: "Hip-Hop",
-      bpm: bpm ?? 120,
-      musicalKey: "C Minor",
-      updatedAt: "Just now",
-      tracks,
-      revisions: [],
-      collaborators: [],
-      comments: [],
-      collabCode: `YART-${Math.random().toString(36).slice(2, 6).toUpperCase()}`,
-    };
-    saveProjectToStore(imported);
-    void syncProjectToCloud(imported);
-    setProjects((prev) => [imported, ...prev]);
-    setBandLabOpen(false);
-    router.push(`/studio?project=${encodeURIComponent(newId)}`);
-  };
-
-  const handleJoinCollab = (e: React.FormEvent) => {
-    e.preventDefault();
-    const raw = collabInput.trim();
-    if (!raw) return;
-    const match = raw.match(/collab=([^&\s]+)/i);
-    const code = match ? match[1] : raw;
-    setCollabModalOpen(false);
-    router.push(`/studio?collab=${encodeURIComponent(code)}`);
   };
 
   return (
@@ -276,7 +194,7 @@ export function WitaneLibrary() {
       <input
         ref={fileInputRef}
         type="file"
-        accept=".json,.yartlab.json,audio/*"
+        accept=".json,.yartlab.json"
         className="hidden"
         onChange={handleOpenProjectFile}
       />
@@ -295,41 +213,12 @@ export function WitaneLibrary() {
         </div>
 
         <div className="flex items-center gap-1.5">
-          {isAdmin && (
-            <Link
-              href="/admin"
-              className="wl-bevel inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-bold text-amber-300"
-            >
-              <Shield className="h-3.5 w-3.5" />
-              Admin
-            </Link>
-          )}
           <Link
             href="/studio"
             className="wl-bevel-cyan inline-flex items-center gap-1.5 px-3 py-1 text-[11px] font-bold sm:hidden"
           >
             <Play className="h-3 w-3 fill-current" /> Studio
           </Link>
-          {user ? (
-            <div className="wl-bevel hidden sm:flex items-center gap-2 px-2.5 py-1 text-[11px]">
-              <span className="font-semibold text-[var(--wl-text)]">@{user.handle}</span>
-              <button
-                type="button"
-                onClick={() => void signOut()}
-                title="Sign out"
-                className="text-[var(--wl-text-dim)] hover:text-rose-300 cursor-pointer"
-              >
-                <LogOut className="h-3.5 w-3.5" />
-              </button>
-            </div>
-          ) : (
-            <Link
-              href="/login"
-              className="wl-bevel hidden sm:inline-flex items-center gap-1.5 px-3 py-1 text-[11px] font-semibold text-[var(--wl-text)]"
-            >
-              Sign in (Collab & Cloud)
-            </Link>
-          )}
           <button
             type="button"
             onClick={() => setSettingsOpen((v) => !v)}
@@ -357,7 +246,6 @@ export function WitaneLibrary() {
             <nav className="space-y-1">
               {[
                 { id: "all" as const, label: "All songs", icon: AudioLines },
-                { id: "collabs" as const, label: "Collabs", icon: Users },
                 { id: "deleted" as const, label: "Deleted", icon: Trash2 },
               ].map((item) => {
                 const Icon = item.icon;
@@ -383,14 +271,6 @@ export function WitaneLibrary() {
             <div className="border-t border-[var(--wl-border)]/40 pt-3 space-y-1">
               <button
                 type="button"
-                onClick={() => setBandLabOpen(true)}
-                className="flex w-full items-center gap-2.5 rounded px-2.5 py-1.5 text-[12px] text-[var(--wl-text-muted)] hover:bg-[var(--wl-panel)]/50 hover:text-[var(--wl-text)] transition cursor-pointer"
-              >
-                <CloudUpload className="h-4 w-4 text-[var(--wl-accent)]" />
-                <span>Import from BandLab</span>
-              </button>
-              <button
-                type="button"
                 onClick={() => fileInputRef.current?.click()}
                 className="flex w-full items-center gap-2.5 rounded px-2.5 py-1.5 text-[12px] text-[var(--wl-text-muted)] hover:bg-[var(--wl-panel)]/50 hover:text-[var(--wl-text)] transition cursor-pointer"
               >
@@ -404,14 +284,6 @@ export function WitaneLibrary() {
               >
                 <Music className="h-4 w-4 text-[var(--wl-accent)]" />
                 <span>From FL Studio</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => setCollabModalOpen(true)}
-                className="flex w-full items-center gap-2.5 rounded px-2.5 py-1.5 text-[12px] text-[var(--wl-text-muted)] hover:bg-[var(--wl-panel)]/50 hover:text-[var(--wl-text)] transition cursor-pointer"
-              >
-                <Link2 className="h-4 w-4 text-[var(--wl-accent)]" />
-                <span>Open a collab link</span>
               </button>
             </div>
           </div>
@@ -461,7 +333,7 @@ export function WitaneLibrary() {
 
             {/* Mobile extra pills */}
             <div className="flex sm:hidden items-center gap-1.5">
-              {(["all", "collabs", "deleted"] as const).map((t) => (
+              {(["all", "deleted"] as const).map((t) => (
                 <button
                   key={t}
                   type="button"
@@ -493,15 +365,11 @@ export function WitaneLibrary() {
               <h2 className="text-[18px] font-bold text-[var(--wl-text)]">
                 {activeTab === "deleted"
                   ? "Nothing deleted"
-                  : activeTab === "collabs"
-                    ? "No collabs yet"
                     : "Your songs will live here"}
               </h2>
               <p className="mt-1 text-[12px] text-[var(--wl-text-muted)]">
                 {activeTab === "deleted"
                   ? "Deleted songs appear here so you can restore them."
-                  : activeTab === "collabs"
-                    ? "Start a project and invite friends to collaborate live."
                     : "Start one, or bring in the ones you have"}
               </p>
               {activeTab !== "deleted" && (
@@ -515,10 +383,10 @@ export function WitaneLibrary() {
                   </button>
                   <button
                     type="button"
-                    onClick={() => setBandLabOpen(true)}
+                    onClick={() => fileInputRef.current?.click()}
                     className="h-9 rounded-md border border-[var(--wl-border)] bg-[var(--wl-panel)] px-5 text-[12px] font-semibold text-[var(--wl-text)] hover:border-[var(--wl-accent)] transition cursor-pointer"
                   >
-                    Import from BandLab
+                    Open project file
                   </button>
                 </div>
               )}
@@ -585,12 +453,9 @@ export function WitaneLibrary() {
                             >
                               <Play className="h-3 w-3 fill-current" /> Open in Studio
                             </Link>
-                            <Link
-                              href={`/projects/${encodeURIComponent(proj.id)}`}
-                              className="inline-flex items-center gap-1 rounded-md border border-[var(--wl-border)] bg-[var(--wl-surface)] px-2.5 py-1 text-[11px] font-semibold text-[var(--wl-text-muted)] hover:text-[var(--wl-text)] transition"
-                            >
-                              Overview
-                            </Link>
+                            <button type="button" className="wl-bevel px-2 py-1 text-xs" onClick={() => {
+                              void exportProjectFile(proj).catch(() => flashToast("Could not export project audio."));
+                            }}>Export JSON</button>
                           </div>
                           <button
                             type="button"
@@ -613,14 +478,6 @@ export function WitaneLibrary() {
 
       {/* MOBILE BOTTOM BAR (390px layout matching WitAnE mobile) */}
       <div className="fixed bottom-0 inset-x-0 z-40 flex sm:hidden items-center justify-around border-t border-[var(--wl-border)] bg-[var(--wl-bar)] px-4 py-2.5">
-        <button
-          type="button"
-          onClick={() => setBandLabOpen(true)}
-          className="flex flex-col items-center gap-0.5 text-[10px] font-semibold text-[var(--wl-text-muted)]"
-        >
-          <CloudUpload className="h-4 w-4 text-[var(--wl-accent)]" />
-          Import
-        </button>
         <button
           type="button"
           onClick={() => setNewProjectModalOpen(true)}
@@ -668,18 +525,8 @@ export function WitaneLibrary() {
                 { label: "Voice", sub: "Record, tune & FX", icon: Mic, color: "#1FD8EE", onClick: () => handleStartNew("voice") },
                 { label: "Instrument", sub: "Keys, synth, bass", icon: Piano, color: "#F59E0B", onClick: () => handleStartNew("instrument") },
                 { label: "Drum machine", sub: "8-lane step beats", icon: Disc3, color: "#F97316", onClick: () => handleStartNew("drums") },
-                { label: "Sampler", sub: "16-pad chop & play", icon: Grid2x2, color: "#C084FC", onClick: () => handleStartNew("sampler") },
-                { label: "Audio or MIDI", sub: "WAV, MP3, M4A", icon: FileAudio, color: "#22C55E", onClick: () => handleStartNew("audio") },
-                {
-                  label: "From BandLab",
-                  sub: "1-click song import",
-                  icon: CloudUpload,
-                  color: "#38BDF8",
-                  onClick: () => {
-                    setNewProjectModalOpen(false);
-                    setBandLabOpen(true);
-                  },
-                },
+                { label: "Sampler", sub: "16 pads for your sounds", icon: Grid2x2, color: "#C084FC", onClick: () => handleStartNew("sampler") },
+                { label: "Audio track", sub: "Drop audio in the studio", icon: FileAudio, color: "#22C55E", onClick: () => handleStartNew("audio") },
               ].map((card) => {
                 const Icon = card.icon;
                 return (
@@ -725,61 +572,8 @@ export function WitaneLibrary() {
               >
                 From FL Studio...
               </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setNewProjectModalOpen(false);
-                  setCollabModalOpen(true);
-                }}
-                className="rounded-md border border-[var(--wl-border)] bg-[var(--wl-surface)] px-3 py-1.5 text-[11px] font-semibold hover:border-[var(--wl-accent)] cursor-pointer"
-              >
-                Open a collab link...
-              </button>
             </div>
           </div>
-        </div>
-      )}
-
-      {/* COLLAB LINK MODAL */}
-      {collabModalOpen && (
-        <div
-          className="fixed inset-0 z-[145] flex items-center justify-center bg-black/70 p-4"
-          onClick={() => setCollabModalOpen(false)}
-        >
-          <form
-            onSubmit={handleJoinCollab}
-            onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-sm rounded-xl border border-[var(--wl-border)] bg-[var(--wl-panel)] p-4 space-y-3 shadow-2xl"
-          >
-            <div className="flex items-center justify-between">
-              <span className="text-sm font-bold">Open a collab link</span>
-              <button type="button" onClick={() => setCollabModalOpen(false)} className="cursor-pointer">
-                <X className="h-4 w-4 text-[var(--wl-text-muted)]" />
-              </button>
-            </div>
-            <input
-              type="text"
-              value={collabInput}
-              onChange={(e) => setCollabInput(e.target.value)}
-              placeholder="Paste collab code or link (e.g. YART-AB12)"
-              className="w-full rounded-md border border-[var(--wl-border)] bg-[var(--wl-surface)] px-3 py-2 text-xs outline-none focus:border-[var(--wl-accent)]"
-            />
-            <div className="flex justify-end gap-2">
-              <button
-                type="button"
-                onClick={() => setCollabModalOpen(false)}
-                className="rounded-md border border-[var(--wl-border)] px-3 py-1.5 text-xs cursor-pointer"
-              >
-                Cancel
-              </button>
-              <button
-                type="submit"
-                className="rounded-md bg-[var(--wl-accent)] px-4 py-1.5 text-xs font-bold text-[var(--wl-accent-ink)] cursor-pointer"
-              >
-                Join session
-              </button>
-            </div>
-          </form>
         </div>
       )}
 
@@ -796,13 +590,6 @@ export function WitaneLibrary() {
         onClose={() => setActiveModal(null)}
         prefs={prefs}
         onUpdatePrefs={setPrefs}
-        onOpenBandLabImport={() => setBandLabOpen(true)}
-      />
-
-      <BandLabImportModal
-        open={bandLabOpen}
-        onClose={() => setBandLabOpen(false)}
-        onImportComplete={handleBandLabImported}
       />
 
       {toast && (

@@ -28,7 +28,6 @@ export type SettingsModalKind =
   | "latency"
   | "themes"
   | "shortcuts"
-  | "bandlab-guide"
   | "fl-guide"
   | "about";
 
@@ -129,9 +128,6 @@ export function WitaneSettingsMenu({
           <span>Keyboard shortcuts</span>
           <span className="text-[10px] text-[var(--wl-text-dim)]">Ctrl+/</span>
         </button>
-        <button type="button" className={itemCls} onClick={() => { onClose(); onOpenModal("bandlab-guide"); }}>
-          <span>How to bring in BandLab projects</span>
-        </button>
         <button type="button" className={itemCls} onClick={() => { onClose(); onOpenModal("fl-guide"); }}>
           <span>How to bring in FL Studio projects</span>
         </button>
@@ -149,7 +145,6 @@ interface WitaneSettingsModalHostProps {
   onClose: () => void;
   prefs: WitanePrefs;
   onUpdatePrefs: (next: WitanePrefs) => void;
-  onOpenBandLabImport?: () => void;
 }
 
 export function WitaneSettingsModalHost({
@@ -157,7 +152,6 @@ export function WitaneSettingsModalHost({
   onClose,
   prefs,
   onUpdatePrefs,
-  onOpenBandLabImport,
 }: WitaneSettingsModalHostProps) {
   const [pluginQuery, setPluginQuery] = useState("");
   const [scanMsg, setScanMsg] = useState<string | null>(null);
@@ -205,7 +199,6 @@ export function WitaneSettingsModalHost({
               {modal === "latency" && "Latency & Recording Timing"}
               {modal === "plugins" && "Plugins"}
               {modal === "shortcuts" && "Keyboard shortcuts"}
-              {modal === "bandlab-guide" && "How to bring in BandLab projects"}
               {modal === "fl-guide" && "How to bring in FL Studio projects"}
               {modal === "about" && `About ${DAW_NAME}`}
             </span>
@@ -460,28 +453,6 @@ export function WitaneSettingsModalHost({
             </div>
           )}
 
-          {modal === "bandlab-guide" && (
-            <div className="space-y-3 text-[var(--wl-text-muted)] leading-relaxed">
-              <p className="text-[var(--wl-text)] font-semibold">
-                Bring your BandLab projects straight into {DAW_NAME} with 1 click:
-              </p>
-              <ol className="list-decimal pl-4 space-y-1.5">
-                <li>Click <strong>Import from BandLab</strong> in the Library sidebar or <strong>File → Import from BandLab</strong> in Studio.</li>
-                <li>Sign in with your BandLab account (or paste a BandLab session token) to list all your BandLab projects automatically.</li>
-                <li>Click any song — {DAW_NAME} pulls the latest revision, real BPM, track order, colors, FX chains, and every vocal take in its exact timeline spot.</li>
-              </ol>
-              {onOpenBandLabImport && (
-                <button
-                  type="button"
-                  onClick={() => { onClose(); onOpenBandLabImport(); }}
-                  className="rounded-md bg-[var(--wl-accent)] px-4 py-2 font-bold text-[var(--wl-accent-ink)] cursor-pointer"
-                >
-                  Open BandLab Importer
-                </button>
-              )}
-            </div>
-          )}
-
           {modal === "fl-guide" && (
             <div className="space-y-2.5 text-[var(--wl-text-muted)] leading-relaxed">
               <p className="text-[var(--wl-text)] font-semibold">Bring FL Studio tracks into {DAW_NAME}:</p>
@@ -509,11 +480,8 @@ export function WitaneSettingsModalHost({
                 </div>
               </div>
               <p className="text-[var(--wl-text-muted)] max-w-sm leading-relaxed">
-                Free multitrack browser & desktop studio. Record vocals, tune with In Tune, shape tracks with studio FX, build beats on the Drum Machine & Sampler, mix, master, import BandLab sessions, and collaborate live.
+                Record, sequence and mix in your browser. Save projects to the local Library on this device.
               </p>
-              <div className="text-[10px] text-[var(--wl-text-dim)]">
-                100% Free · No paywalls · Cloud sync powered by {DAW_NAME}
-              </div>
             </div>
           )}
         </div>

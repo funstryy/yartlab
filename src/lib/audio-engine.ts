@@ -1,3 +1,4 @@
+import type { DawTrack, TimelineClip } from "@/lib/projects-store";
 import {
   getPluginById,
   type AutoPitchSettings,
@@ -5,7 +6,18 @@ import {
   type VirtualInstrumentPatch,
 } from "@/lib/plugins-and-presets";
 
+interface TrackBus {
+  input: GainNode;
+  gain: GainNode;
+  panner: StereoPannerNode;
+  effects?: FxModuleInstance[];
+  output?: GainNode;
+  modulators: OscillatorNode[];
+}
+
 export type InstrumentType =
+  | "cymbal"
+  | "tom"
   | "kick"
   | "snare"
   | "hihat"
@@ -332,10 +344,14 @@ class YartAudioEngine {
     volume = 0.8,
     extraDsp = false,
     pan = 0,
+    when?: number,
+    fxChain?: FxModuleInstance[],
   ): void {
     const ctx = this.ensureContext();
     if (!ctx || !this.lowShelf) return;
-    this.scheduleVoiceOnContext(ctx, this.lowShelf, this.noiseBuffer, instrument, stepIndex, ctx.currentTime, volume, extraDsp, pan);
+    const input = ctx.createGain();
+    this.connectThroughFxChain(ctx, input, this.lowShelf, fxChain);
+    this.scheduleVoiceOnContext(ctx, input, this.noiseBuffer, instrument, stepIndex, when ?? ctx.currentTime, volume, extraDsp, pan);
 
     this.activeNodesCount += 1;
     window.setTimeout(() => {
@@ -376,12 +392,12 @@ class YartAudioEngine {
 
     out.connect(dest);
 
-    if (instrument === "kick") {
+    if (instrument === "kick" || instrument === "tom") {
       const osc = ctx.createOscillator();
       const env = ctx.createGain();
       osc.type = "sine";
-      osc.frequency.setValueAtTime(148, when);
-      osc.frequency.exponentialRampToValueAtTime(42, when + 0.14);
+      osc.frequency.setValueAtTime(instrument === "tom" ? 245 : 148, when);
+      osc.frequency.exponentialRampToValueAtTime(instrument === "tom" ? 132 : 42, when + 0.14);
       env.gain.setValueAtTime(0.95, when);
       env.gain.exponentialRampToValueAtTime(0.001, when + 0.28);
       osc.connect(env);
@@ -423,15 +439,15 @@ class YartAudioEngine {
       return;
     }
 
-    if (instrument === "hihat" || instrument === "openhat") {
+    if (instrument === "hihat" || instrument === "openhat" || instrument === "cymbal") {
       if (noiseBuf) {
         const src = ctx.createBufferSource();
         src.buffer = noiseBuf;
         const hp = ctx.createBiquadFilter();
         hp.type = "highpass";
-        hp.frequency.value = instrument === "openhat" ? 5600 : 6800;
+        hp.frequency.value = instrument === "cymbal" ? 3650 : instrument === "openhat" ? 5600 : 6800;
         const env = ctx.createGain();
-        const dur = instrument === "openhat" ? 0.24 : 0.06;
+        const dur = instrument === "cymbal" ? 0.85 : instrument === "openhat" ? 0.24 : 0.06;
         env.gain.setValueAtTime(instrument === "openhat" ? 0.34 : 0.35, when);
         env.gain.exponentialRampToValueAtTime(0.001, when + dur);
         src.connect(hp);
@@ -707,7 +723,7 @@ class YartAudioEngine {
   private reverbIrCache = new Map<string, AudioBuffer>();
 
   private getReverbImpulse(
-    ctx: AudioContext,
+    ctx: BaseAudioContext,
     durationSec: number,
     style: "studio" | "space" | "spring" | "ambience" | "hall" | "shimmer" = "studio",
   ): AudioBuffer {
@@ -815,12 +831,13 @@ class YartAudioEngine {
   }
 
   private connectThroughFxChain(
-    ctx: AudioContext,
+    ctx: BaseAudioContext,
     input: AudioNode,
     destination: AudioNode,
     fxChain?: FxModuleInstance[],
     durationSec = 4.0,
     trackOscs = false,
+    modulators?: OscillatorNode[],
   ): void {
     if (!fxChain || fxChain.length === 0) {
       input.connect(destination);
@@ -835,7 +852,8 @@ class YartAudioEngine {
         osc.onended = () => this.activeClipSources.delete(osc);
       }
       osc.start(now);
-      osc.stop(stopAt);
+      if (modulators) modulators.push(osc);
+      else osc.stop(stopAt);
     };
 
     let current: AudioNode = input;
@@ -867,7 +885,7 @@ class YartAudioEngine {
           mid.connect(high);
           current = high;
         } else if (def.dspKind === "graphicEq") {
-          // Full 7-band BandLab Graphic EQ (100, 200, 400, 800, 1.6k, 3.2k, 6.4k) + Level
+          // Full 7-band Graphic EQ (100, 200, 400, 800, 1.6k, 3.2k, 6.4k) + Level
           const bands: Array<{ key: string; freq: number; type: BiquadFilterType }> = [
             { key: "b100", freq: 100, type: "lowshelf" },
             { key: "b200", freq: 200, type: "peaking" },
@@ -922,7 +940,7 @@ class YartAudioEngine {
           current = makeup;
         } else if (def.dspKind === "gate") {
           if (def.id === "gater") {
-            // Rhythmic BandLab trance-gate chopper
+            // Rhythmic trance-gate chopper
             const gateGain = ctx.createGain();
             const depth = Math.max(0.2, Math.min(1, (Math.abs(Number(mod.params.threshold ?? -28)) - 6) / 54));
             gateGain.gain.value = 1 - depth * 0.48;
@@ -1105,7 +1123,7 @@ class YartAudioEngine {
 
             wet.connect(sum);
           } else {
-            // Repeating feedback delay with BandLab HP + LP echo loop
+            // Repeating feedback delay with HP + LP echo loop
             const delay = ctx.createDelay(1.2);
             delay.delayTime.value = delaySec;
 
@@ -1407,11 +1425,14 @@ class YartAudioEngine {
     pan = 0,
     fxChain?: FxModuleInstance[],
     autoPitch?: AutoPitchSettings,
-    durationSec = 0.32,
+    durationSec?: number,
+    timing?: number | { ctx: OfflineAudioContext; when: number },
   ): void {
-    const ctx = this.ensureContext();
-    if (!ctx || !this.lowShelf) return;
-    const now = ctx.currentTime;
+    const offline = typeof timing === "object" ? timing : undefined;
+    const ctx = offline?.ctx ?? this.ensureContext();
+    const destination = offline?.ctx.destination ?? this.lowShelf;
+    if (!ctx || !destination || volume <= 0) return;
+    const now = typeof timing === "number" ? timing : offline?.when ?? ctx.currentTime;
 
     // Optional AutoPitch harmony intervals
     const intervals =
@@ -1426,7 +1447,7 @@ class YartAudioEngine {
     const panner = ctx.createStereoPanner();
     panner.pan.value = Math.max(-1, Math.min(1, pan));
     voiceOut.connect(panner);
-    this.connectThroughFxChain(ctx, panner, this.lowShelf, fxChain);
+    this.connectThroughFxChain(ctx, panner, destination, fxChain, now - ctx.currentTime + (durationSec ?? 1));
 
     for (const semitoneOffset of intervals) {
       const freq = midiToHz(midi + semitoneOffset);
@@ -1436,7 +1457,7 @@ class YartAudioEngine {
       const env = ctx.createGain();
 
       let attack = 0.008;
-      let dur = durationSec;
+      let dur = 0.32;
       let cutoff = 2800;
 
       switch (voice) {
@@ -1523,6 +1544,8 @@ class YartAudioEngine {
           break;
       }
 
+      dur = Math.max(0.01, durationSec ?? dur);
+      attack = Math.min(attack, dur * 0.5);
       if (voice !== "bass808") {
         osc1.frequency.setValueAtTime(freq, now);
       }
@@ -1547,6 +1570,7 @@ class YartAudioEngine {
       osc2.stop(now + dur + 0.04);
     }
 
+    if (offline) return;
     this.activeNodesCount += 1;
     window.setTimeout(() => {
       try {
@@ -1555,7 +1579,7 @@ class YartAudioEngine {
         // ignore
       }
       this.activeNodesCount = Math.max(0, this.activeNodesCount - 1);
-    }, Math.ceil(durationSec * 1000) + 500);
+    }, Math.ceil((now - ctx.currentTime + (durationSec ?? 0.56)) * 1000) + 500);
   }
 
   public triggerSamplerPad(
@@ -1700,6 +1724,12 @@ class YartAudioEngine {
       }
     });
     this.activeClipSources.clear();
+    this.trackBuses.forEach((bus) => {
+      bus.modulators.forEach((osc) => osc.stop());
+      bus.input.disconnect();
+      bus.panner.disconnect();
+    });
+    this.trackBuses.clear();
   }
 
   private autoPitchCache = new WeakMap<AudioBuffer, Map<string, AudioBuffer>>();
@@ -1709,7 +1739,7 @@ class YartAudioEngine {
    * Preserves vocal formants and exact clip timing while snapping voiced pitch cleanly to the target Key & Scale.
    */
   private getAutoPitchedBuffer(
-    ctx: AudioContext,
+    ctx: BaseAudioContext,
     buffer: AudioBuffer,
     settings: AutoPitchSettings,
     extraSemitones = 0,
@@ -1719,7 +1749,11 @@ class YartAudioEngine {
     const effectKey = settings.effectName ?? settings.mode;
     const algo = settings.algorithm ?? "Original";
     const customSig = settings.scale === "Custom" ? (settings.customScaleNotes ?? []).join(",") : "";
-    const cacheKey = `${settings.key}:${settings.scale}:${customSig}:${settings.mode}:${effectKey}:${algo}:${strength}:${extraSemitones}:${shiftFormants ? 1 : 0}`;
+    const flex = Math.max(0, Math.min(100, settings.flex ?? 0)) / 100;
+    const natural = Math.max(0, Math.min(100, settings.natural ?? 0)) / 100;
+    const formant = Math.max(-12, Math.min(12, settings.formant ?? 0));
+    extraSemitones += Math.max(-12, Math.min(12, settings.transpose ?? 0));
+    const cacheKey = `${flex}:${natural}:${formant}:${settings.key}:${settings.scale}:${customSig}:${settings.mode}:${effectKey}:${algo}:${strength}:${extraSemitones}:${shiftFormants ? 1 : 0}`;
     let perBuf = this.autoPitchCache.get(buffer);
     if (!perBuf) {
       perBuf = new Map<string, AudioBuffer>();
@@ -1876,9 +1910,11 @@ class YartAudioEngine {
         }
       }
 
-      let targetMidi = detectedMidi + (snappedNote - detectedMidi) * strengthFactor + extraSemitones;
+      const delta = snappedNote - detectedMidi;
+      const bend = Math.sign(delta) * Math.max(0, Math.abs(delta) - flex * 0.5);
+      let targetMidi = detectedMidi + bend * strengthFactor + extraSemitones;
       if (prevTargetMidi > 0 && !hardLock) {
-        const smooth = effectKey === "Natural" ? 0.35 : 0.55;
+        const smooth = (effectKey === "Natural" ? 0.35 : 0.55) * (1 - natural * 0.85);
         targetMidi = prevTargetMidi + (targetMidi - prevTargetMidi) * smooth;
       }
       prevTargetMidi = targetMidi;
@@ -1955,7 +1991,7 @@ class YartAudioEngine {
           const srcCenter = marks[mCursor];
           const srcPeriod = markPeriods[mCursor];
           const allowFormantShift = shiftFormants && algo !== "Formant-Preserving";
-          const formantScale = allowFormantShift ? Math.max(0.55, Math.min(1.85, srcPeriod / tPer)) : 1.0;
+          const formantScale = Math.pow(2, formant / 12) * (allowFormantShift ? Math.max(0.55, Math.min(1.85, srcPeriod / tPer)) : 1.0);
           const halfGrain = Math.max(20, Math.round(allowFormantShift ? tPer : srcPeriod));
           const grainLen = halfGrain * 2;
           const dstCenter = Math.round(synthPos);
@@ -1992,13 +2028,14 @@ class YartAudioEngine {
     return outBuf;
   }
 
-  private trackBuses = new Map<string, { gain: GainNode; panner: StereoPannerNode }>();
+  private trackBuses = new Map<string, TrackBus>();
   private monitorStream: MediaStream | null = null;
   private monitorSource: MediaStreamAudioSourceNode | null = null;
   private monitorAnalyser: AnalyserNode | null = null;
-  private monitorGain: GainNode | null = null;
+  private monitorBus: TrackBus | null = null;
+  private monitorSession = 0;
 
-  private getTrackBus(ctx: AudioContext, trackId: string): { gain: GainNode; panner: StereoPannerNode } | null {
+  private getTrackBus(ctx: AudioContext, trackId: string): TrackBus | null {
     if (!this.lowShelf) return null;
     const existing = this.trackBuses.get(trackId);
     if (existing && existing.gain.context === ctx) return existing;
@@ -2006,62 +2043,98 @@ class YartAudioEngine {
     const panner = ctx.createStereoPanner();
     gain.connect(panner);
     panner.connect(this.lowShelf);
-    const bus = { gain, panner };
+    const bus: TrackBus = { input: ctx.createGain(), gain, panner, modulators: [] };
     this.trackBuses.set(trackId, bus);
     return bus;
   }
 
-  public updateTrackMix(trackId: string, volume: number, pan: number, audible: boolean): void {
+  private setBusEffects(bus: TrackBus, effects: FxModuleInstance[]): void {
+    if (bus.effects === effects || (!effects.length && bus.effects?.length === 0)) return;
+    const ctx = bus.input.context;
+    bus.input.disconnect();
+    const output = ctx.createGain();
+    const modulators: OscillatorNode[] = [];
+    this.connectThroughFxChain(ctx, bus.input, output, effects, 0, false, modulators);
+    output.connect(bus.gain);
+    if (bus.output) {
+      const previous = bus.output;
+      previous.disconnect();
+      bus.modulators.forEach((osc) => osc.stop());
+    }
+    bus.output = output;
+    bus.effects = effects;
+    bus.modulators = modulators;
+  }
+
+  public updateTrackMix(trackId: string, volume: number, pan: number, audible: boolean, fxChain?: FxModuleInstance[]): void {
     const ctx = this.ctx;
     if (!ctx) return;
     const bus = this.trackBuses.get(trackId);
     if (!bus) return;
     const now = ctx.currentTime;
+    if (fxChain) this.setBusEffects(bus, fxChain);
     const targetVol = audible ? Math.max(0, Math.min(1.25, volume)) : 0;
     bus.gain.gain.setTargetAtTime(targetVol, now, 0.015);
     bus.panner.pan.setTargetAtTime(Math.max(-1, Math.min(1, pan)), now, 0.015);
   }
 
-  public async startLiveMonitoring(fxChain?: FxModuleInstance[]): Promise<boolean> {
+  public async startLiveMonitoring(fxChain?: FxModuleInstance[], constraints?: MediaTrackConstraints): Promise<boolean> {
     this.stopLiveMonitoring();
+    const session = this.monitorSession;
     const ctx = this.ensureContext();
-    if (!ctx || !this.lowShelf || typeof navigator === "undefined" || !navigator.mediaDevices?.getUserMedia) {
-      return false;
-    }
+    if (!ctx || !this.lowShelf || !navigator.mediaDevices?.getUserMedia) return false;
     try {
+      if (ctx.state === "suspended") await ctx.resume();
+      if (session !== this.monitorSession) return false;
       const stream = await navigator.mediaDevices.getUserMedia({
-        audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false },
+        audio: constraints ?? { echoCancellation: false, noiseSuppression: false, autoGainControl: false },
       });
+      if (session !== this.monitorSession) {
+        stream.getTracks().forEach((track) => track.stop());
+        return false;
+      }
       this.monitorStream = stream;
-      const src = ctx.createMediaStreamSource(stream);
-      const analyser = ctx.createAnalyser();
-      analyser.fftSize = 256;
-      const outGain = ctx.createGain();
-      outGain.gain.value = 0.85;
-      src.connect(analyser);
-      this.connectThroughFxChain(ctx, analyser, outGain, fxChain, 600, false);
-      outGain.connect(this.lowShelf);
-      this.monitorSource = src;
-      this.monitorAnalyser = analyser;
-      this.monitorGain = outGain;
+      this.monitorSource = ctx.createMediaStreamSource(stream);
+      this.monitorAnalyser = ctx.createAnalyser();
+      this.monitorAnalyser.fftSize = 2048;
+      const input = ctx.createGain();
+      const gain = ctx.createGain();
+      const panner = ctx.createStereoPanner();
+      this.monitorBus = { input, gain, panner, modulators: [] };
+      this.monitorSource.connect(this.monitorAnalyser).connect(input);
+      gain.connect(panner).connect(this.lowShelf);
+      this.updateMonitorMix(0.85, 0, fxChain);
       return true;
     } catch {
+      if (session === this.monitorSession) this.stopLiveMonitoring();
       return false;
     }
   }
 
+  public getMonitorAnalyser(): AnalyserNode | null {
+    return this.monitorAnalyser;
+  }
+
+  public updateMonitorMix(volume: number, pan: number, fxChain?: FxModuleInstance[]): void {
+    const bus = this.monitorBus;
+    if (!bus) return;
+    this.setBusEffects(bus, fxChain ?? []);
+    const now = bus.input.context.currentTime;
+    bus.gain.gain.setTargetAtTime(volume, now, 0.015);
+    bus.panner.pan.setTargetAtTime(pan, now, 0.015);
+  }
+
   public stopLiveMonitoring(): void {
-    try {
-      this.monitorSource?.disconnect();
-      this.monitorGain?.disconnect();
-    } catch {
-      // ignore
-    }
+    this.monitorSession += 1;
+    this.monitorSource?.disconnect();
+    this.monitorBus?.modulators.forEach((osc) => osc.stop());
+    this.monitorBus?.panner.disconnect();
+    this.monitorBus?.input.disconnect();
     this.monitorStream?.getTracks().forEach((t) => t.stop());
     this.monitorStream = null;
     this.monitorSource = null;
     this.monitorAnalyser = null;
-    this.monitorGain = null;
+    this.monitorBus = null;
   }
 
   public getMonitorLevel(): number {
@@ -2074,6 +2147,40 @@ class YartAudioEngine {
       sum += v * v;
     }
     return Math.min(1, Math.sqrt(sum / data.length) * 3.5);
+  }
+
+  private offlineNoise = new WeakMap<OfflineAudioContext, AudioBuffer>();
+
+  public renderDrum(
+    ctx: OfflineAudioContext,
+    instrument: InstrumentType,
+    step: number,
+    when: number,
+    volume: number,
+    pan: number,
+    fxChain?: FxModuleInstance[],
+  ): void {
+    let noise = this.offlineNoise.get(ctx);
+    if (!noise) {
+      noise = this.createNoiseBuffer(ctx);
+      this.offlineNoise.set(ctx, noise);
+    }
+    const input = ctx.createGain();
+    this.connectThroughFxChain(ctx, input, ctx.destination, fxChain, when + 1);
+    this.scheduleVoiceOnContext(ctx, input, noise, instrument, step, when, volume, false, pan);
+  }
+
+  public renderAudioClip(
+    ctx: OfflineAudioContext,
+    buffer: AudioBuffer,
+    track: DawTrack,
+    clip: TimelineClip,
+    secPerBar: number,
+  ): void {
+    this.playAudioBufferClip(
+      buffer, track.volume, track.pan, track.fxChain, clip.sampleOffsetSec ?? 0,
+      clip.lengthBars * secPerBar, track.autoPitch, undefined, clip, clip.startBar * secPerBar, ctx,
+    );
   }
 
   public playAudioBufferClip(
@@ -2094,19 +2201,24 @@ class YartAudioEngine {
       fadeOutSec?: number;
     },
     whenSec?: number,
+    offline?: OfflineAudioContext,
   ): AudioBufferSourceNode | null {
-    const ctx = this.ensureContext();
-    if (!ctx || !this.lowShelf) return null;
-    if (ctx.state === "suspended") {
-      void ctx.resume();
-    }
+    const ctx = offline ?? this.ensureContext();
+    const destination = offline?.destination ?? this.lowShelf;
+    if (!ctx || !destination) return null;
+    if (!offline && ctx.state === "suspended") void ctx.resume();
+    const registerSource = (source: AudioScheduledSourceNode) => {
+      if (offline) return;
+      this.activeClipSources.add(source);
+      source.onended = () => this.activeClipSources.delete(source);
+    };
 
-    const safeOffset = Math.max(0, Math.min(buffer.duration - 0.02, offsetSec));
-    if (safeOffset >= buffer.duration - 0.01) return null;
-    const safeDur = durationSec !== undefined ? Math.max(0.05, Math.min(buffer.duration - safeOffset, durationSec)) : undefined;
+    const safeOffset = Math.max(0, offsetSec);
+    if (safeOffset >= buffer.duration || (durationSec !== undefined && durationSec <= 0)) return null;
+    const safeDur = durationSec !== undefined ? Math.min(buffer.duration - safeOffset, durationSec) : undefined;
     const effectiveDur = safeDur ?? buffer.duration - safeOffset;
 
-    const liveBus = trackId ? this.getTrackBus(ctx, trackId) : null;
+    const liveBus = trackId && ctx instanceof AudioContext ? this.getTrackBus(ctx, trackId) : null;
     if (liveBus) {
       liveBus.gain.gain.setValueAtTime(Math.max(0, Math.min(1.25, volume)), ctx.currentTime);
       liveBus.panner.pan.setValueAtTime(Math.max(-1, Math.min(1, pan)), ctx.currentTime);
@@ -2133,12 +2245,12 @@ class YartAudioEngine {
     const panner = ctx.createStereoPanner();
     panner.pan.value = liveBus ? 0 : Math.max(-1, Math.min(1, pan));
 
-    const apActive = Boolean(autoPitch?.enabled && (autoPitch.strength ?? 0) > 0);
+    const apActive = Boolean(autoPitch?.enabled && (autoPitch.strength > 0 || autoPitch.transpose || autoPitch.formant));
     const apStrength = apActive ? Math.max(0, Math.min(1, (autoPitch?.strength ?? 65) / 100)) : 0;
     const harmScale = Math.max(0, Math.min(1.4, ((autoPitch?.harmonyMix ?? 65) / 65)));
     const fxName = autoPitch?.effectName ?? autoPitch?.mode ?? "Classic";
 
-    // Exact BandLab lead-voice shifts (Chip = +7 st helium, Gorgon = -12 st deep octave)
+    // Exact lead-voice shifts (Chip = +7 st helium, Gorgon = -12 st deep octave)
     const leadShift = !apActive ? 0 : fxName === "Chip" ? 7 : fxName === "Gorgon" ? -12 : 0;
     const shiftFormants = fxName === "Chip";
 
@@ -2152,7 +2264,7 @@ class YartAudioEngine {
       }
     }
 
-    // Apply real BandLab Reverse Region DSP when enabled
+    // Apply real Reverse Region DSP when enabled
     if (regionEdits?.reversed) {
       const rev = ctx.createBuffer(playBuf.numberOfChannels, playBuf.length, playBuf.sampleRate);
       for (let ch = 0; ch < playBuf.numberOfChannels; ch++) {
@@ -2207,7 +2319,7 @@ class YartAudioEngine {
         presence.connect(tightComp);
         let leadOut: AudioNode = tightComp;
 
-        // 2. Exact BandLab character DSP for Telephone, Hyper, Bitz, Amped, Krafty, Ocean, Futurescape, Drone
+        // 2. Exact character DSP for Telephone, Hyper, Bitz, Amped, Krafty, Ocean, Futurescape, Drone
         if (fxName === "Telephone") {
           const bp = ctx.createBiquadFilter();
           bp.type = "bandpass";
@@ -2245,7 +2357,7 @@ class YartAudioEngine {
           sat.connect(trim);
           leadOut = trim;
         } else if (fxName === "Krafty") {
-          // BandLab Krafty: Autofilter & Wah LFO modulation
+          // Krafty: Autofilter & Wah LFO modulation
           const wah = ctx.createBiquadFilter();
           wah.type = "bandpass";
           wah.frequency.value = 1350;
@@ -2257,10 +2369,9 @@ class YartAudioEngine {
           lfoG.gain.value = 900 * apStrength;
           lfo.connect(lfoG);
           lfoG.connect(wah.frequency);
-          this.activeClipSources.add(lfo);
-          lfo.onended = () => this.activeClipSources.delete(lfo);
-          lfo.start(ctx.currentTime);
-          lfo.stop(ctx.currentTime + effectiveDur + 0.05);
+          registerSource(lfo);
+          lfo.start(startAt);
+          lfo.stop(startAt + effectiveDur + 0.05);
 
           const dryG = ctx.createGain();
           const wetG = ctx.createGain();
@@ -2313,15 +2424,14 @@ class YartAudioEngine {
           ringGain.connect(wetMix);
           wetMix.connect(masterSum);
 
-          this.activeClipSources.add(osc);
-          osc.onended = () => this.activeClipSources.delete(osc);
-          osc.start(ctx.currentTime);
-          osc.stop(ctx.currentTime + effectiveDur + 0.05);
+          registerSource(osc);
+          osc.start(startAt);
+          osc.stop(startAt + effectiveDur + 0.05);
         } else {
           leadOut.connect(masterSum);
         }
 
-        // 3. Exact BandLab harmony intervals for all 24 official AutoPitch effects (scaled by Harmony Mix!)
+        // 3. Exact harmony intervals for all 24 official AutoPitch effects (scaled by Harmony Mix!)
         const harmonyMap: Record<string, Array<{ semitones: number; gain: number; panVal: number }>> = {
           // Essentials
           Duet: [{ semitones: thirdUp, gain: 0.42 * apStrength * harmScale, panVal: 0.35 }],
@@ -2384,9 +2494,8 @@ class YartAudioEngine {
           hSrc.connect(hGain);
           hGain.connect(hPan);
           hPan.connect(masterSum);
-          this.activeClipSources.add(hSrc);
-          hSrc.onended = () => this.activeClipSources.delete(hSrc);
-          hSrc.start(ctx.currentTime, safeOffset, safeDur);
+          registerSource(hSrc);
+          hSrc.start(startAt, safeOffset, safeDur);
         }
 
         routed = true;
@@ -2418,8 +2527,7 @@ class YartAudioEngine {
           pGain.gain.value = mix;
           pSrc.connect(pGain);
           pGain.connect(masterSum);
-          this.activeClipSources.add(pSrc);
-          pSrc.onended = () => this.activeClipSources.delete(pSrc);
+          registerSource(pSrc);
           pSrc.start(startAt, safeOffset, safeDur);
         } catch {
           // ignore pitch shifter error
@@ -2428,10 +2536,14 @@ class YartAudioEngine {
     }
 
     masterSum.connect(panner);
-    this.connectThroughFxChain(ctx, panner, liveBus ? liveBus.gain : this.lowShelf, fxChain, effectiveDur, true);
+    if (liveBus) {
+      this.setBusEffects(liveBus, fxChain ?? []);
+      panner.connect(liveBus.input);
+    } else {
+      this.connectThroughFxChain(ctx, panner, destination, fxChain, startAt - ctx.currentTime + effectiveDur, !offline);
+    }
 
-    this.activeClipSources.add(src);
-    src.onended = () => this.activeClipSources.delete(src);
+    registerSource(src);
     src.start(startAt, safeOffset, safeDur);
     return src;
   }

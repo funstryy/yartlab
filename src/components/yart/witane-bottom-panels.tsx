@@ -1,7 +1,5 @@
-/* eslint-disable @next/next/no-img-element */
 "use client";
 
-import { DAW_LOGO } from "@/config/brand";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   ChevronLeft,
@@ -9,10 +7,10 @@ import {
   Copy,
   Headphones,
   Plus,
-  Sparkles,
   X,
 } from "lucide-react";
-import { yartAudio } from "@/lib/audio-engine";
+import { instrumentVoice, type PatternBank } from "@/lib/sequence";
+import { detectPitchFromSamples, yartAudio } from "@/lib/audio-engine";
 import {
   DEFAULT_AUTOPITCH,
   getAllFxPlugins,
@@ -32,7 +30,7 @@ const BLACK_KEY_OFFSETS: Array<{ note: string; leftPct: number }> = [
   { note: "A#", leftPct: 81.2 },
 ];
 
-const SCALES = ["Minor", "Major", "Chromatic", "Pentatonic"];
+const SCALES = ["Minor", "Major", "Chromatic", "Custom"];
 
 const INSTRUMENT_PATCHES: Array<{
   id: string;
@@ -68,13 +66,15 @@ export const DRUM_LANES: Array<{
   key: keyof DrumRows;
   label: string;
   kbd: string;
-  inst: "kick" | "snare" | "hihat" | "openhat" | "clap" | "perc";
+  inst: keyof DrumRows;
 }> = [
+  { key: "cymbal", label: "Cymbal", kbd: "O", inst: "cymbal" },
   { key: "openhat", label: "Open hat", kbd: "K", inst: "openhat" },
   { key: "hihat", label: "Closed hat", kbd: "J", inst: "hihat" },
   { key: "perc", label: "Cowbell", kbd: "E", inst: "perc" },
   { key: "clap", label: "Clap", kbd: "I", inst: "clap" },
   { key: "snare", label: "Snare", kbd: "F", inst: "snare" },
+  { key: "tom", label: "Mid tom", kbd: "D", inst: "tom" },
   { key: "kick", label: "Kick", kbd: "A", inst: "kick" },
 ];
 
@@ -86,6 +86,8 @@ export function emptyDrumPattern(): DrumRows {
     openhat: Array(16).fill(false),
     clap: Array(16).fill(false),
     perc: Array(16).fill(false),
+    tom: Array(16).fill(false),
+    cymbal: Array(16).fill(false),
   };
 }
 
@@ -183,6 +185,8 @@ function WitaneVerticalFader({
 // 1. IN TUNE PANEL
 // =========================================================================
 export function InTunePanel({
+  input,
+  onInputChange,
   track,
   metronomeOn,
   onToggleMetronome,
@@ -190,52 +194,93 @@ export function InTunePanel({
   onFlash,
 }: {
   track: DawTrack;
+  input: MediaTrackConstraints;
+  onInputChange: (constraints: MediaTrackConstraints) => void;
   metronomeOn: boolean;
   onToggleMetronome: () => void;
   onUpdateTrack: (patch: Partial<DawTrack>) => void;
   onFlash: (msg: string) => void;
 }) {
   const ap = track.autoPitch ?? DEFAULT_AUTOPITCH;
-  const [tideMode, setTideMode] = useState(false);
   const [hearMe, setHearMe] = useState(false);
-  const [flex, setFlex] = useState(0);
-  const [natural, setNatural] = useState(0);
-  const [formant, setFormant] = useState(0);
-  const [transpose, setTranspose] = useState(0);
-  const [revSend, setRevSend] = useState(0);
-  const [delSend, setDelSend] = useState(0);
-  const monitorStreamRef = useRef<MediaStream | null>(null);
-  const monitorSrcRef = useRef<MediaStreamAudioSourceNode | null>(null);
+  const [devices, setDevices] = useState<MediaDeviceInfo[]>([]);
+  useEffect(() => {
+    const media = navigator.mediaDevices;
+    if (!media?.enumerateDevices) return;
+    const refresh = () => void media.enumerateDevices().then((items) => {
+      setDevices(items.filter((item) => item.kind === "audioinput" && item.deviceId && item.deviceId !== "default"));
+    }).catch(() => setDevices([]));
+    refresh();
+    media.addEventListener("devicechange", refresh);
+    return () => media.removeEventListener("devicechange", refresh);
+  }, [hearMe]);
+
+  const [pending, setPending] = useState(false);
+  const [level, setLevel] = useState(0);
+  const [pitch, setPitch] = useState<ReturnType<typeof detectPitchFromSamples>>(null);
+  const [trace, setTrace] = useState<number[]>([]);
+  const monitorSession = useRef(0);
+  const flex = ap.flex ?? 0;
+  const natural = ap.natural ?? 0;
+  const formant = ap.formant ?? 0;
+  const transpose = ap.transpose ?? 0;
+  const chain = track.fxChain ?? [];
+  const getMix = (id: string) => chain.find((fx) => fx.pluginId === id && fx.enabled)?.params.mix ?? 0;
+  const setMix = (id: string, mix: number) => {
+    const effect = chain.find((fx) => fx.pluginId === id);
+    if (effect) {
+      onUpdateTrack({
+        fxChain: chain.map((fx) => fx === effect
+          ? { ...fx, enabled: mix > 0, params: { ...fx.params, mix } }
+          : fx),
+      });
+    } else if (mix > 0) {
+      const plugin = getAllFxPlugins().find((entry) => entry.id === id);
+      if (plugin) onUpdateTrack({ fxChain: [...chain, createModuleInstance(plugin, crypto.randomUUID(), { mix })] });
+    }
+  };
+
+  useEffect(() => () => {
+    monitorSession.current += 1;
+    yartAudio.stopLiveMonitoring();
+  }, []);
 
   useEffect(() => {
-    return () => {
-      monitorSrcRef.current?.disconnect();
-      monitorStreamRef.current?.getTracks().forEach((t) => t.stop());
-    };
-  }, []);
+    if (!hearMe) return;
+    yartAudio.updateMonitorMix(track.volume, track.pan, track.fxChain);
+  }, [hearMe, track.volume, track.pan, track.fxChain]);
+
+  useEffect(() => {
+    if (!hearMe) return;
+    const analyser = yartAudio.getMonitorAnalyser();
+    if (!analyser) return;
+    const samples = new Float32Array(analyser.fftSize);
+    const timer = window.setInterval(() => {
+      analyser.getFloatTimeDomainData(samples);
+      const current = detectPitchFromSamples(samples, analyser.context.sampleRate);
+      setPitch(current);
+      setLevel(yartAudio.getMonitorLevel());
+      setTrace((history) => [...history.slice(-63), current ? current.cents : 0]);
+    }, 75);
+    return () => window.clearInterval(timer);
+  }, [hearMe]);
 
   const toggleHearMe = async () => {
     if (hearMe) {
-      monitorSrcRef.current?.disconnect();
-      monitorStreamRef.current?.getTracks().forEach((t) => t.stop());
-      monitorSrcRef.current = null;
-      monitorStreamRef.current = null;
+      yartAudio.stopLiveMonitoring();
       setHearMe(false);
+      setTrace([]);
+      setPitch(null);
+      setLevel(0);
       return;
     }
-    try {
-      const ctx = yartAudio.ensureContext();
-      if (!ctx) return;
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      const src = ctx.createMediaStreamSource(stream);
-      src.connect(ctx.destination);
-      monitorStreamRef.current = stream;
-      monitorSrcRef.current = src;
-      setHearMe(true);
-      onFlash("Live mic monitoring ON (use headphones to avoid feedback)");
-    } catch {
-      onFlash("Microphone permission needed for Hear me.");
-    }
+    const session = ++monitorSession.current;
+    setPending(true);
+    const started = await yartAudio.startLiveMonitoring(track.fxChain, input);
+    if (session !== monitorSession.current) return;
+    setPending(false);
+    setHearMe(started);
+    if (!started) onFlash("Allow microphone access to monitor your voice.");
   };
 
   const setAp = (patch: Partial<NonNullable<DawTrack["autoPitch"]>>) => {
@@ -243,16 +288,37 @@ export function InTunePanel({
   };
 
   const strength = ap.strength ?? 85;
+  const intervals = ap.scale === "Major" ? [0, 2, 4, 5, 7, 9, 11] : [0, 2, 3, 5, 7, 8, 10];
+  const notes = ap.scale === "Custom" ? ap.customScaleNotes ?? []
+    : ap.scale === "Chromatic" ? KEYS.map((_, i) => i)
+    : intervals.map((n) => (n + KEYS.indexOf(ap.key)) % 12);
+  const toggleNote = (note: string) => {
+    const index = KEYS.indexOf(note);
+    const next = notes.includes(index) ? notes.filter((n) => n !== index) : [...notes, index];
+    if (next.length) setAp({ enabled: true, scale: "Custom", customScaleNotes: next });
+  };
   const arcR = 46;
   const arcCirc = 2 * Math.PI * arcR;
   const arcTotal = arcCirc * 0.78;
   const arcOffset = arcTotal * (1 - strength / 100);
 
   return (
-    <div className="flex h-full items-stretch justify-between gap-3 overflow-x-auto">
+    <div className="flex h-full items-stretch justify-between gap-3 overflow-x-auto snap-x">
       {/* Left column: Input level, Hear me, Count in, Track gain */}
-      <div className="flex w-44 shrink-0 flex-col justify-between rounded-md border border-[var(--wl-border)]/50 bg-[var(--wl-bar)]/50 p-2 text-[11px]">
+      <div className="flex w-[244px] snap-start shrink-0 flex-col gap-3 border-r border-[var(--wl-border)]/70 px-1 pr-3 text-xs">
         <div className="space-y-1.5">
+          <label className="block font-semibold" htmlFor="studio-input">Input</label>
+          <select id="studio-input" disabled={hearMe || pending} className="wl-bevel h-7 w-full px-2"
+            value={String(input.deviceId ?? "")}
+            onChange={(event) => onInputChange({ ...input, deviceId: event.target.value || undefined })}>
+            <option value="">This device</option>
+            {devices.map((device, index) => <option key={device.deviceId} value={device.deviceId}>{device.label || `Microphone ${index + 1}`}</option>)}
+          </select>
+          <select aria-label="Input channels" disabled={hearMe || pending} className="wl-bevel h-7 w-full px-2"
+            value={Number(input.channelCount)} onChange={(event) => onInputChange({ ...input, channelCount: Number(event.target.value) })}>
+            <option value={2}>Stereo in</option>
+            <option value={1}>Mono in</option>
+          </select>
           <div className="flex items-center justify-between text-[10px]">
             <span className="text-[var(--wl-text-muted)]">Input level</span>
             <span className="text-[var(--wl-text-dim)]">{hearMe ? "Live" : "Ready"}</span>
@@ -264,7 +330,7 @@ export function InTunePanel({
                 className="flex-1 rounded-[1px]"
                 style={{
                   backgroundColor:
-                    hearMe && i < 10
+                    hearMe && i < level * 18
                       ? i > 13
                         ? "#ef4444"
                         : "var(--wl-accent)"
@@ -276,6 +342,8 @@ export function InTunePanel({
           <div className="grid grid-cols-2 gap-1.5 pt-1">
             <button
               type="button"
+              disabled={pending}
+              aria-pressed={hearMe}
               onClick={() => void toggleHearMe()}
               className={`inline-flex items-center justify-center gap-1 rounded border py-1 text-[10px] font-semibold cursor-pointer ${
                 hearMe
@@ -314,13 +382,14 @@ export function InTunePanel({
               onUpdateTrack({ volume: v });
               yartAudio.updateTrackMix(track.id, v, track.pan, !track.muted);
             }}
+            aria-label="Track gain"
             className="wl-slider w-full"
           />
         </div>
       </div>
 
       {/* Center-Left: Top toggles + Pitch Visualizer */}
-      <div className="flex w-56 shrink-0 flex-col gap-1.5">
+      <div className="flex min-w-56 snap-start flex-1 flex-col gap-2 py-1">
         <div className="flex items-center gap-1.5">
           <button
             type="button"
@@ -335,17 +404,18 @@ export function InTunePanel({
           </button>
           <button
             type="button"
-            onClick={() => setTideMode((v) => !v)}
+            onClick={() => setAp({ enabled: true, algorithm: ap.algorithm === "Low-Latency" ? "Original" : "Low-Latency" })}
             className={`rounded border px-2 py-0.5 text-[10px] font-semibold cursor-pointer ${
-              tideMode
+              ap.algorithm === "Low-Latency"
                 ? "border-[var(--wl-accent)] bg-[var(--wl-panel-alt)] text-[var(--wl-accent)]"
                 : "border-[var(--wl-border)] bg-[var(--wl-panel)] text-[var(--wl-text-muted)]"
             }`}
           >
-            Tide mode
+            Fast lock
           </button>
         </div>
         <select
+          aria-label="Correction style"
           value={ap.effectName ?? "Classic"}
           onChange={(e) =>
             setAp({
@@ -363,38 +433,66 @@ export function InTunePanel({
             ),
           )}
         </select>
-        <div className="flex flex-1 items-center justify-center rounded border border-[var(--wl-border)]/70 bg-[var(--wl-bg)]/80 px-3 text-center">
-          <div className="flex flex-col items-center gap-1">
-            <img src={DAW_LOGO} alt="" className="h-9 w-9 rounded object-contain opacity-90" />
+        <div className="relative flex flex-1 items-center justify-center rounded border border-[var(--wl-border)]/70 bg-[var(--wl-bg)]/80 pl-10 pr-2 text-center">
+          <div className="absolute inset-y-0 left-0 flex w-8 flex-col">
+            {["F#4","F4","E4","D#4","D4","C#4","C4","B3","A#3","A3","G#3","G3","F#3","F3"].map((key) => (
+              <span key={key} className={`flex flex-1 items-center justify-center border-b border-indigo-950 text-[9px] leading-none ${key.includes("#") ? "bg-sky-800 text-white" : "bg-blue-50 text-blue-950"}`}>{key}</span>
+            ))}
+          </div>
+          {hearMe ? (
+            <div className="w-full">
+              <div className="font-mono text-sm text-[var(--wl-accent)]">
+                {pitch ? `${pitch.note} · ${pitch.cents > 0 ? "+" : ""}${pitch.cents} ct` : "Listening…"}
+              </div>
+              <svg viewBox="0 0 252 100" preserveAspectRatio="none" className="h-16 w-full">
+                <path d="M0 50 H252" stroke="var(--wl-border)" strokeDasharray="4 3" />
+                <polyline points={trace.map((cents, i) => `${i * 4},${50 - cents}`).join(" ")}
+                  stroke="var(--wl-accent)" strokeWidth="2" fill="none" />
+              </svg>
+            </div>
+          ) : (
+            <div className="flex flex-col items-center gap-1">
+
             <div className="text-[11px] font-bold">
               {ap.enabled ? `Locked to ${ap.key} ${ap.scale}` : "Switch In Tune on"}
             </div>
             <div className="text-[9px] text-[var(--wl-text-dim)]">
-              {ap.enabled ? `${ap.effectName ?? "Classic"} · ${strength}%` : "Your pitch trace shows here"}
+              {ap.enabled ? `${ap.effectName ?? "Classic"} · ${strength}%` : "Use Hear me to see your pitch"}
             </div>
           </div>
+          )}
         </div>
       </div>
 
       {/* Center: Big 85% Hard Circular Dial */}
-      <div className="flex w-36 shrink-0 flex-col items-center justify-center gap-1">
+      <div className="tune-dial flex w-44 xl:w-52 shrink-0 flex-col items-center justify-evenly gap-1">
         <span className="text-[11px] font-bold tracking-widest text-[var(--wl-text-muted)]">IN TUNE</span>
         <div
-          className="relative flex h-28 w-28 items-center justify-center cursor-ns-resize"
-          onMouseDown={(e) => {
-            e.preventDefault();
-            const startY = e.clientY;
-            const startVal = strength;
-            const onMove = (me: MouseEvent) => {
-              const next = Math.max(0, Math.min(100, Math.round(startVal + (startY - me.clientY) * 0.7)));
-              setAp({ enabled: true, strength: next });
+          className="relative flex h-28 w-28 touch-none items-center justify-center cursor-ns-resize rounded-full focus-visible:outline-2 focus-visible:outline-[var(--wl-accent)]"
+          role="slider"
+          tabIndex={0}
+          aria-label="Pitch correction intensity"
+          aria-valuemin={0}
+          aria-valuemax={100}
+          aria-valuenow={strength}
+          onKeyDown={(event) => {
+            const steps: Record<string, number> = { ArrowLeft: -1, ArrowDown: -1, ArrowRight: 1, ArrowUp: 1 };
+            const delta = steps[event.key];
+            if (!delta) return;
+            event.preventDefault();
+            event.stopPropagation();
+            setAp({ enabled: true, strength: Math.max(0, Math.min(100, strength + delta)) });
+          }}
+          onPointerDown={(event) => {
+            const dial = event.currentTarget;
+            dial.setPointerCapture(event.pointerId);
+            const start = event.clientY;
+            const drag = (move: PointerEvent) => {
+              const next = Math.round(strength + (start - move.clientY) * 0.7);
+              setAp({ enabled: true, strength: Math.max(0, Math.min(100, next)) });
             };
-            const onUp = () => {
-              window.removeEventListener("mousemove", onMove);
-              window.removeEventListener("mouseup", onUp);
-            };
-            window.addEventListener("mousemove", onMove);
-            window.addEventListener("mouseup", onUp);
+            dial.addEventListener("pointermove", drag);
+            dial.addEventListener("lostpointercapture", () => dial.removeEventListener("pointermove", drag), { once: true });
           }}
         >
           <svg width={112} height={112} viewBox="0 0 112 112">
@@ -436,6 +534,7 @@ export function InTunePanel({
         <div className="flex items-center gap-2">
           <span className="text-[11px] text-[var(--wl-text-muted)]">Scale</span>
           <select
+            aria-label="Root note"
             value={ap.key}
             onChange={(e) => setAp({ enabled: true, key: e.target.value })}
             className="rounded border border-[var(--wl-border)] bg-[var(--wl-panel)] px-2 py-0.5 text-[11px]"
@@ -447,6 +546,7 @@ export function InTunePanel({
             ))}
           </select>
           <select
+            aria-label="Scale"
             value={ap.scale}
             onChange={(e) =>
               setAp({ enabled: true, scale: e.target.value as NonNullable<DawTrack["autoPitch"]>["scale"] })
@@ -462,12 +562,12 @@ export function InTunePanel({
           <button
             type="button"
             onClick={() => {
-              setAp({ enabled: true, key: "C", scale: "Minor" });
-              onFlash("Detected key: C Minor");
+              if (!pitch) return onFlash("Enable Hear me and sing the root note first.");
+              setAp({ enabled: true, key: pitch.note.replace(/-?\d+$/, "") });
             }}
             className="rounded border border-[var(--wl-border)] bg-[var(--wl-panel)] px-2.5 py-0.5 text-[10px] font-semibold hover:border-[var(--wl-accent)] cursor-pointer"
           >
-            Find my key
+            Use mic note
           </button>
         </div>
 
@@ -478,9 +578,10 @@ export function InTunePanel({
               <button
                 key={n}
                 type="button"
-                onClick={() => setAp({ enabled: true, key: n })}
+                aria-pressed={notes.includes(KEYS.indexOf(n))}
+                onClick={() => toggleNote(n)}
                 className={`rounded border text-[10px] font-bold cursor-pointer ${
-                  ap.key === n
+                  notes.includes(KEYS.indexOf(n))
                     ? "border-[var(--wl-accent)] bg-[var(--wl-accent)] text-[var(--wl-accent-ink)]"
                     : "border-[var(--wl-border)] bg-[var(--wl-panel)] hover:border-[var(--wl-accent)]"
                 }`}
@@ -493,10 +594,11 @@ export function InTunePanel({
             <button
               key={bk.note}
               type="button"
-              onClick={() => setAp({ enabled: true, key: bk.note })}
+              aria-pressed={notes.includes(KEYS.indexOf(bk.note))}
+                onClick={() => toggleNote(bk.note)}
               style={{ left: `${bk.leftPct}%` }}
               className={`absolute top-0 h-6 w-8 rounded border text-[9px] font-bold cursor-pointer ${
-                ap.key === bk.note
+                notes.includes(KEYS.indexOf(bk.note))
                   ? "border-[var(--wl-accent)] bg-[var(--wl-accent)] text-[var(--wl-accent-ink)]"
                   : "border-[var(--wl-border)] bg-[var(--wl-bar)] hover:border-[var(--wl-accent)]"
               }`}
@@ -509,19 +611,19 @@ export function InTunePanel({
         {/* 5 Rotary Knobs: Amount, Flex, Natural, Formant, Transpose */}
         <div className="flex items-center justify-around gap-2">
           <WitaneKnob label="Amount" value={strength} min={0} max={100} defaultValue={85} valueLabel={`${strength}%`} onChange={(v) => setAp({ enabled: true, strength: Math.round(v) })} />
-          <WitaneKnob label="Flex" value={flex} min={0} max={100} defaultValue={0} valueLabel={`${Math.round(flex)}%`} onChange={setFlex} />
-          <WitaneKnob label="Natural" value={natural} min={0} max={100} defaultValue={0} valueLabel={`${Math.round(natural)}%`} onChange={setNatural} />
-          <WitaneKnob label="Formant" value={formant} min={-12} max={12} defaultValue={0} valueLabel={`${Math.round(formant)} st`} onChange={setFormant} />
-          <WitaneKnob label="Transpose" value={transpose} min={-12} max={12} defaultValue={0} valueLabel={`${Math.round(transpose)} st`} onChange={setTranspose} />
+          <WitaneKnob label="Flex" value={flex} min={0} max={100} defaultValue={0} valueLabel={`${Math.round(flex)}%`} onChange={(v) => setAp({ enabled: true, flex: Math.round(v) })} />
+          <WitaneKnob label="Natural" value={natural} min={0} max={100} defaultValue={0} valueLabel={`${Math.round(natural)}%`} onChange={(v) => setAp({ enabled: true, natural: Math.round(v) })} />
+          <WitaneKnob label="Formant" value={formant} min={-12} max={12} defaultValue={0} valueLabel={`${Math.round(formant)} st`} onChange={(v) => setAp({ enabled: true, formant: Math.round(v) })} />
+          <WitaneKnob label="Transpose" value={transpose} min={-12} max={12} defaultValue={0} valueLabel={`${Math.round(transpose)} st`} onChange={(v) => setAp({ enabled: true, transpose: Math.round(v) })} />
         </div>
       </div>
 
       {/* Far-Right Channel Strip: Volume + Pan/Reverb/Delay */}
-      <div className="hidden xl:flex w-36 shrink-0 flex-col items-center justify-between border-l border-[var(--wl-border)]/50 pl-3">
+      <div className="flex w-36 shrink-0 flex-col items-center justify-between border-l border-[var(--wl-border)]/50 pl-3">
         <div className="flex items-center gap-2 flex-1">
           <WitaneVerticalFader
             value={track.volume}
-            height={88}
+            height={116}
             onChange={(v) => {
               onUpdateTrack({ volume: v });
               yartAudio.updateTrackMix(track.id, v, track.pan, !track.muted);
@@ -531,8 +633,8 @@ export function InTunePanel({
         <div className="text-[10px] font-mono text-[var(--wl-text-muted)]">Vol {gainToDb(track.volume)}</div>
         <div className="flex items-center gap-2 pt-1">
           <WitaneKnob size={26} label="Pan" value={track.pan} min={-1} max={1} defaultValue={0} onChange={(p) => { onUpdateTrack({ pan: p }); yartAudio.updateTrackMix(track.id, track.volume, p, !track.muted); }} />
-          <WitaneKnob size={26} label="Rev" value={revSend} min={0} max={100} defaultValue={0} onChange={setRevSend} />
-          <WitaneKnob size={26} label="Del" value={delSend} min={0} max={100} defaultValue={0} onChange={setDelSend} />
+          <WitaneKnob size={26} label="Rev" value={getMix("studio-reverb")} min={0} max={100} defaultValue={0} onChange={(v) => setMix("studio-reverb", Math.round(v))} />
+          <WitaneKnob size={26} label="Del" value={getMix("filter-echo")} min={0} max={100} defaultValue={0} onChange={(v) => setMix("filter-echo", Math.round(v))} />
         </div>
       </div>
     </div>
@@ -557,7 +659,7 @@ export function InstrumentPanel({
   typingOn: boolean;
   onToggleTyping: () => void;
   onChangePatch: (patchId: string) => void;
-  onNotePlay: (midi: number, velocity: number, chords: boolean) => void;
+  onNotePlay: (midi: number, velocity: number, chords: boolean, durationSec?: number) => void;
 }) {
   const [chords, setChords] = useState(false);
   const [sustain, setSustain] = useState(false);
@@ -577,7 +679,7 @@ export function InstrumentPanel({
 
   const trigger = (midi: number) => {
     setPressedMidi(midi);
-    onNotePlay(midi, velocity / 100, chords);
+    onNotePlay(midi, velocity / 127, chords, sustain ? 1.6 : undefined);
     setTimeout(() => setPressedMidi((cur) => (cur === midi ? null : cur)), 180);
   };
 
@@ -716,13 +818,44 @@ export function DrumMachinePanel({
   onUpdatePattern: (next: DrumRows) => void;
   onAddPatternToSong: (patternLetter: string) => void;
 }) {
-  const [activeLetter, setActiveLetter] = useState("A");
-  const [swing, setSwing] = useState(0);
-  const pat = drumTrack?.drumPattern ?? starterDrumPattern("trap");
+  const drumPanel = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    function playDrum(event: KeyboardEvent) {
+      if (!drumPanel.current?.getClientRects().length) return;
+      if (event.repeat || event.metaKey || event.ctrlKey || event.altKey) return;
+      if ((event.target as HTMLElement)?.closest("input,textarea,select,[contenteditable=true]")) return;
+      const lane = DRUM_LANES.find(item => item.kbd === event.key.toUpperCase());
+      if (!lane) return;
+      event.stopImmediatePropagation();
+      event.preventDefault();
+      yartAudio.triggerVoice(lane.inst, 0, 0.85, false, 0);
+    }
+    window.addEventListener("keydown", playDrum, true);
+    return () => window.removeEventListener("keydown", playDrum, true);
+  }, []);
+  const pat: PatternBank = drumTrack?.drumPattern ?? starterDrumPattern("trap");
+  const activeLetter = pat.activeLetter ?? "A";
+  const swing = Math.round((pat.swing ?? 0) * 100);
+  function selectPattern(letter: string) {
+    if (letter === activeLetter) return;
+    const { kick, snare, hihat, openhat, clap, perc, tom, cymbal } = pat;
+    const patterns = { ...pat.patterns, [activeLetter]: { kick, snare, hihat, openhat, clap, perc, tom, cymbal } };
+    const next: PatternBank = {
+      ...(patterns[letter] ?? emptyDrumPattern()),
+      activeLetter: letter,
+      swing: pat.swing,
+      patterns,
+    };
+    onUpdatePattern(next);
+  }
+  function setSwing(value: number) {
+    const next: PatternBank = { ...pat, swing: value / 100 };
+    onUpdatePattern(next);
+  }
 
   return (
-    <div className="flex h-full gap-3">
-      <div className="flex flex-1 flex-col gap-1.5 min-w-0">
+    <div ref={drumPanel} className="flex h-full flex-col gap-3 overflow-auto md:flex-row">
+      <div className="flex min-h-56 flex-1 flex-col gap-1.5 min-w-0">
         <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
           <div className="flex items-center gap-1.5">
             <span className="rounded border border-[var(--wl-border)] bg-[var(--wl-panel)] px-2 py-0.5 font-bold text-[var(--wl-accent)]">
@@ -732,7 +865,7 @@ export function DrumMachinePanel({
               <button
                 key={st}
                 type="button"
-                onClick={() => onUpdatePattern(starterDrumPattern(st))}
+                onClick={() => onUpdatePattern({ ...pat, ...starterDrumPattern(st) })}
                 className="rounded border border-[var(--wl-border)] bg-[var(--wl-panel)] px-2 py-0.5 capitalize hover:border-[var(--wl-accent)] cursor-pointer"
               >
                 {st}
@@ -740,7 +873,7 @@ export function DrumMachinePanel({
             ))}
             <button
               type="button"
-              onClick={() => onUpdatePattern(emptyDrumPattern())}
+              onClick={() => onUpdatePattern({ ...pat, ...emptyDrumPattern() })}
               className="rounded border border-[var(--wl-border)] bg-[var(--wl-panel)] px-2 py-0.5 text-rose-300 hover:border-rose-400 cursor-pointer"
             >
               Clear
@@ -766,17 +899,20 @@ export function DrumMachinePanel({
               </button>
               <div className="grid flex-1 grid-cols-16 gap-1">
                 {Array.from({ length: 16 }, (_, step) => {
-                  const on = pat[lane.key][step];
+                  const row = pat[lane.key] ?? Array<boolean>(16).fill(false);
+                  const on = row[step];
                   const isNow = isPlaying && currentStepInBar === step;
                   const beatTint = Math.floor(step / 4) % 2 === 0;
                   return (
                     <button
                       key={step}
+                      aria-label={lane.label + ", step " + (step + 1)}
+                      aria-pressed={on}
                       type="button"
                       onClick={() => {
                         const nextPat: DrumRows = {
                           ...pat,
-                          [lane.key]: pat[lane.key].map((v, idx) => (idx === step ? !v : v)),
+                          [lane.key]: row.map((v, idx) => (idx === step ? !v : v)),
                         };
                         onUpdatePattern(nextPat);
                         if (!on) yartAudio.triggerVoice(lane.inst, step, 0.85, false, 0);
@@ -800,15 +936,15 @@ export function DrumMachinePanel({
       </div>
 
       {/* Right Pattern Selector A-H + Add to Song */}
-      <div className="hidden md:flex w-40 shrink-0 flex-col justify-between border-l border-[var(--wl-border)]/50 pl-3">
+      <div className="flex shrink-0 items-center justify-between gap-2 md:w-40 md:flex-col md:items-stretch md:border-l md:border-[var(--wl-border)]/50 md:pl-3">
         <div>
           <div className="text-[11px] font-semibold text-[var(--wl-text-muted)] mb-1.5">Patterns</div>
-          <div className="grid grid-cols-4 gap-1">
+          <div className="grid min-w-32 grid-cols-4 gap-1">
             {["A", "B", "C", "D", "E", "F", "G", "H"].map((letter) => (
               <button
                 key={letter}
                 type="button"
-                onClick={() => setActiveLetter(letter)}
+                onClick={() => selectPattern(letter)}
                 className={`h-8 rounded border text-xs font-bold cursor-pointer ${
                   activeLetter === letter
                     ? "border-[var(--wl-accent)] bg-[var(--wl-accent)] text-[var(--wl-accent-ink)]"
@@ -846,9 +982,6 @@ export function NoteEditorPanel({
   onUpdateTrack: (patch: Partial<DawTrack>) => void;
   onDuplicateClip: () => void;
 }) {
-  const rows = [72, 71, 69, 67, 65, 64, 62, 60, 59, 57, 55, 53, 52, 50, 48];
-  const noteName = (m: number) => `${KEYS[m % 12]}${Math.floor(m / 12) - 1}`;
-
   if (!track) return null;
 
   if (track.kind === "audio") {
@@ -944,49 +1077,155 @@ export function NoteEditorPanel({
     );
   }
 
-  const notes = track.midiNotes ?? [];
-  const toggleNote = (step: number, midi: number) => {
-    const exists = notes.some((n) => n.step === step && n.midi === midi);
-    const next: MidiNote[] = exists ? notes.filter((n) => !(n.step === step && n.midi === midi)) : [...notes, { step, midi }];
-    onUpdateTrack({ midiNotes: next });
-    if (!exists) yartAudio.triggerInstrumentNote(midi, "piano", 0.8, 0);
-  };
+  return <PianoRoll key={track.id} track={track} onChange={(midiNotes) => onUpdateTrack({ midiNotes })} />;
+}
 
+function PianoRoll({ track, onChange }: { track: DawTrack; onChange: (notes: MidiNote[]) => void }) {
+  const notes = track.midiNotes ?? [];
+  const [fold, setFold] = useState(false);
+  const [grid, setGrid] = useState(1);
+  const [velocity, setVelocity] = useState(100);
+  const [mode, setMode] = useState<"Pencil" | "Pointer">("Pencil");
+  const [selection, setSelection] = useState<MidiNote | null>(null);
+  const [draft, setDraft] = useState<MidiNote | null>(null);
+  const selected = notes.find((note) => note.step === selection?.step && note.midi === selection.midi);
+  const used = new Set(notes.map((note) => note.midi));
+  const rows = fold && used.size ? [...used].sort((a,b) => b-a) : Array.from({ length: 128 }, (_, i) => 127 - i);
+  const gridRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (gridRef.current && !fold) gridRef.current.scrollTop = (127 - 64) * 20;
+  }, [fold]);
+
+  function audition(note: MidiNote) {
+    yartAudio.triggerInstrumentNote(note.midi, instrumentVoice(track.instrumentPatchId),
+      (note.velocity ?? 1) * track.volume, track.pan, track.fxChain, track.autoPitch);
+  }
+
+  function commit(note: MidiNote, original?: MidiNote) {
+    const remaining = notes.filter((n) => n !== original && !(n.step === note.step && n.midi === note.midi));
+    onChange([...remaining, note]);
+    setSelection(note);
+    audition(note);
+  }
+
+  function beginEdit(event: React.PointerEvent<HTMLDivElement>, midi: number, note?: MidiNote) {
+    if (event.button !== 0) return;
+    if (!note && mode === "Pointer") {
+      setSelection(null);
+      return;
+    }
+    const lane = event.currentTarget;
+    const bounds = lane.getBoundingClientRect();
+    const stepWidth = bounds.width / 16;
+    const start = Math.max(0, Math.min(16 - grid, Math.floor((event.clientX - bounds.left) / (stepWidth * grid)) * grid));
+    const first = note ?? { midi, step: start, durationSteps: grid, velocity: velocity / 127 };
+    const resizing = !note || (event.target as HTMLElement).hasAttribute("data-resize");
+    const pointerId = event.pointerId;
+    const originX = event.clientX;
+    const originY = event.clientY;
+    let candidate = first;
+    lane.setPointerCapture(pointerId);
+    setSelection(first);
+    setDraft(first);
+    function move(e: PointerEvent) {
+      const dx = Math.round((e.clientX - originX) / stepWidth / grid) * grid;
+      const dy = Math.round((e.clientY - originY) / 20);
+      if (dx === 0 && dy === 0) {
+        candidate = first;
+      } else if (resizing) {
+        const durationSteps = Math.max(1, Math.min(16 - first.step, (first.durationSteps ?? 1) + dx));
+        candidate = { ...first, durationSteps };
+      } else {
+        const step = Math.max(0, Math.min(16 - (first.durationSteps ?? 1), first.step + dx));
+        candidate = { ...first, step, midi: rows[rows.indexOf(midi) + dy] ?? midi };
+      }
+      setDraft(candidate);
+    }
+    function finish(e: PointerEvent) {
+      lane.removeEventListener("pointermove", move);
+      lane.removeEventListener("pointerup", finish);
+      lane.removeEventListener("pointercancel", finish);
+      setDraft(null);
+      if (e.type === "pointercancel") return;
+      if (note && candidate === note) audition(note);
+      else commit(candidate, note);
+    }
+    lane.addEventListener("pointermove", move);
+    lane.addEventListener("pointerup", finish);
+    lane.addEventListener("pointercancel", finish);
+  }
+
+  const button = "wl-bevel shrink-0 cursor-pointer rounded px-2 py-1 disabled:opacity-40 disabled:cursor-default aria-pressed:text-[var(--wl-accent)]";
+  const visible = draft ? [...notes.filter(n => n !== selected), draft] : notes;
   return (
-    <div className="flex h-full flex-col gap-1 overflow-auto">
-      <div className="flex items-center justify-between text-[11px]">
-        <span className="font-bold text-[var(--wl-accent)]">Note Editor · {track.name} (1/16 grid)</span>
-        <button
-          type="button"
-          onClick={() => onUpdateTrack({ midiNotes: [] })}
-          className="rounded border border-[var(--wl-border)] bg-[var(--wl-panel)] px-2 py-0.5 text-[10px] hover:border-rose-400 cursor-pointer"
-        >
-          Clear notes
-        </button>
-      </div>
-      <div className="flex-1 overflow-y-auto border border-[var(--wl-border)]/70 rounded">
-        {rows.map((midi) => (
-          <div key={midi} className="flex h-5 border-b border-[var(--wl-border)]/30">
-            <div className="w-10 shrink-0 bg-[var(--wl-bar)] px-1 text-[9px] font-mono text-[var(--wl-text-muted)] flex items-center border-r border-[var(--wl-border)]/60">
-              {noteName(midi)}
-            </div>
-            <div className="grid flex-1 grid-cols-16">
-              {Array.from({ length: 16 }, (_, step) => {
-                const active = notes.some((n) => n.step === step && n.midi === midi);
-                return (
-                  <button
-                    key={step}
-                    type="button"
-                    onClick={() => toggleNote(step, midi)}
-                    className={`border-r border-[var(--wl-border)]/25 cursor-pointer ${
-                      active ? "bg-[var(--wl-accent)]" : step % 4 === 0 ? "bg-[var(--wl-panel)]/50" : "bg-transparent hover:bg-[var(--wl-panel)]/40"
-                    }`}
-                  />
-                );
-              })}
-            </div>
-          </div>
+    <div className="flex h-full min-h-0 flex-col gap-1.5 text-[11px]">
+      <div className="flex shrink-0 items-center gap-1 overflow-x-auto whitespace-nowrap">
+        {(["Pointer","Pencil"] as const).map(tool => (
+          <button key={tool} type="button" className={button} aria-pressed={mode === tool} onClick={() => setMode(tool)}>{tool}</button>
         ))}
+        <select aria-label="Note grid" value={grid} onChange={e => setGrid(Number(e.target.value))} className="rounded bg-[var(--wl-panel)] p-1">
+          {[1,2,4].map(step => <option key={step} value={step}>1/{16 / step}</option>)}
+        </select>
+        <button type="button" className={button} disabled={!notes.length} onClick={() => {
+          const snapped = new Map<string, MidiNote>();
+          for (const note of notes) {
+            const step = Math.min(16-grid, Math.round(note.step/grid)*grid);
+            snapped.set(note.midi + "-" + step, { ...note, step, durationSteps: Math.min(note.durationSteps ?? 1, 16-step) });
+          }
+          onChange([...snapped.values()]);
+          setSelection(null);
+        }}>Quantize</button>
+        <label className="mx-2 flex items-center gap-1">
+          Velocity
+          <input className="wl-slider w-20" type="range" min={1} max={127} value={selected ? Math.round((selected.velocity ?? 1)*127) : velocity}
+            onChange={e => {
+              const next = Number(e.target.value);
+              setVelocity(next);
+              if (selected) onChange(notes.map(n => n === selected ? { ...n, velocity: next / 127 } : n));
+            }} />
+          <span className="w-6 font-mono">{selected ? Math.round((selected.velocity ?? 1)*127) : velocity}</span>
+        </label>
+        {[-12,-1,1,12].map(offset => (
+          <button key={offset} type="button" className={button} title="Transpose all notes" disabled={!notes.length || notes.some(n => n.midi + offset < 0 || n.midi + offset > 127)}
+            onClick={() => {
+              onChange(notes.map(n => ({ ...n, midi: n.midi + offset })));
+              if (selected) setSelection({ ...selected, midi: selected.midi + offset });
+              if (gridRef.current && !fold) gridRef.current.scrollTop -= offset * 20;
+            }}>{offset > 0 ? "+" : ""}{offset}</button>
+        ))}
+        <button type="button" className={button} aria-pressed={fold} onClick={() => setFold(!fold)}>Fold</button>
+        <button type="button" className={button} disabled={!selected} onClick={() => onChange(notes.filter(n => n !== selected))}>Delete</button>
+        <button type="button" className={button} disabled={!notes.length} onClick={() => onChange([])}>Clear notes</button>
+      </div>
+      <div ref={gridRef} className="min-h-0 flex-1 overflow-auto rounded border border-[var(--wl-border)]">
+        {rows.map(midi => {
+          const name = KEYS[midi % 12] + (Math.floor(midi / 12)-1);
+          const black = name.includes("#");
+          return (
+            <div key={midi} className="flex h-5 min-w-[410px]">
+              <button type="button" className={`sticky left-0 z-10 w-12 shrink-0 border-b border-black/60 pr-1 text-right font-mono text-[10px] active:bg-cyan-400 ${black ? "bg-slate-950 text-slate-200" : "bg-slate-200 text-slate-900"}`}
+                onClick={() => audition({midi, step:0, velocity:velocity/127})}>{name}</button>
+              <div className={`relative flex flex-1 touch-none border-b border-[var(--wl-border)]/30 ${black ? "bg-black/25" : "bg-[var(--wl-panel)]/50"}`}
+                onPointerDown={event => {
+                  const target = (event.target as HTMLElement).closest<HTMLElement>("[data-note]");
+                  beginEdit(event, midi, target ? notes[Number(target.dataset.note)] : undefined);
+                }}>
+                {Array.from({length:16/grid}, (_, i) => <div key={i} className={`flex-1 border-l ${i*grid%4 === 0 ? "border-[var(--wl-border)]" : "border-[var(--wl-border)]/20"}`} />)}
+                {visible.filter(n => n.midi === midi).map(n => (
+                  <button type="button" key={n.step} data-note={notes.indexOf(n)} aria-label={name + ", step " + (n.step+1)}
+                    title="Drag to move, drag right edge to resize, right-click to delete"
+                    onContextMenu={e => { e.preventDefault(); onChange(notes.filter(note => note !== n)); }}
+                    onClick={e => { if (e.detail === 0) { setSelection(n); audition(n); } }}
+                    className={`absolute inset-y-px cursor-grab rounded-sm border text-left text-[9px] text-slate-950 ${n === selected || n === draft ? "border-white bg-amber-300" : "border-cyan-100/60 bg-[var(--wl-accent)]"}`}
+                    style={{ left: n.step * 6.25 + "%", width: (n.durationSteps ?? 1) * 6.25 + "%" }}>
+                    <span className="pl-1">{name}</span>
+                    <span data-resize className="absolute inset-y-0 right-0 w-2 cursor-ew-resize border-l border-black/30" />
+                  </button>
+                ))}
+              </div>
+            </div>
+          );
+        })}
       </div>
     </div>
   );

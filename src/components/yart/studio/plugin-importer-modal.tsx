@@ -15,7 +15,7 @@ import {
 } from "lucide-react";
 import {
   inspectAndImportPluginFile,
-  parseBandLabPresetInput,
+  parsePresetInput,
   saveUserPlugin,
   saveUserPreset,
   deleteUserPlugin,
@@ -26,23 +26,23 @@ import {
 } from "@/lib/plugins-and-presets";
 import { yartAudio } from "@/lib/audio-engine";
 
-const SAMPLE_BANDLAB_CHAINS = [
+const SAMPLE_CHAINS = [
   {
-    name: "Yeat / Rage Vocal (BandLab Transfer)",
+    name: "Yeat / Rage Vocal",
     chain: "Noise Gate -42dB -> BL 1176 -> Graphic EQ -> Exciter -> DeEsser -> Ping Pong Delay 22% -> Studio Reverb 24%",
   },
   {
-    name: "Clean Pop Vocal (BandLab Transfer)",
+    name: "Clean Pop Vocal",
     chain: "Noise Gate -46dB -> TecLab BA-2A -> EQ3-M -> DeEsser -> Studio Reverb 20%",
   },
   {
-    name: "Lo-Fi Radio Ad-Libs (BandLab Transfer)",
+    name: "Lo-Fi Radio Ad-Libs",
     chain: "Multi Filter 1800Hz -> Overdrive -> AutoPan -> Space Maker 40%",
   },
 ];
 
 interface PluginImporterPanelProps {
-  initialTab?: "bandlab" | "vst" | "builder";
+  initialTab?: "presets" | "vst" | "builder";
   userPlugins: FxPluginDef[];
   userPresets: FxPreset[];
   onPluginImported: (plugin: FxPluginDef) => void;
@@ -54,7 +54,7 @@ interface PluginImporterPanelProps {
 }
 
 export function PluginImporterPanel({
-  initialTab = "bandlab",
+  initialTab = "presets",
   userPlugins,
   userPresets,
   onPluginImported,
@@ -64,12 +64,12 @@ export function PluginImporterPanel({
   onClose,
   isModal = false,
 }: PluginImporterPanelProps) {
-  const [tab, setTab] = useState<"bandlab" | "vst" | "builder">(initialTab);
+  const [tab, setTab] = useState<"presets" | "vst" | "builder">(initialTab);
   const idCounterRef = useRef(100);
 
-  // Tab 1: BandLab Preset Transfer
+  // Tab 1: Local preset import
   const [presetName, setPresetName] = useState("");
-  const [bandlabInput, setBandlabInput] = useState(SAMPLE_BANDLAB_CHAINS[0].chain);
+  const [presetInput, setPresetInput] = useState(SAMPLE_CHAINS[0].chain);
   const [transferReport, setTransferReport] = useState<string | null>(null);
 
   // Tab 2: VST / Plugin Upload
@@ -88,67 +88,16 @@ export function PluginImporterPanel({
 
   const allPlugins = getAllFxPlugins();
 
-  const [transferBusy, setTransferBusy] = useState(false);
-
-  const handleTransferBandLab = async (applyNow: boolean) => {
-    const raw = bandlabInput.trim();
+  const importPreset = (applyNow: boolean) => {
+    const raw = presetInput.trim();
     if (!raw) return;
 
-    // If user pasted a BandLab preset URL, fetch its real metadata & effects server-side first!
     if (/^https?:\/\//i.test(raw)) {
-      setTransferBusy(true);
-      setTransferReport("Fetching BandLab preset link...");
-      try {
-        const resp = await fetch("/api/bandlab-import", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ url: raw, mode: "preset" }),
-        });
-        const data = (await resp.json()) as {
-          ok?: boolean;
-          error?: string;
-          title?: string;
-          author?: string;
-          description?: string;
-          effects?: Array<{ slug: string; params?: Record<string, number>; bypass?: boolean }>;
-        };
-        if (!resp.ok || !data.ok) {
-          setTransferReport(data.error || "Could not read BandLab preset link. Paste the effect list or JSON instead.");
-          return;
-        }
-        const finalName = presetName.trim() || data.title || "BandLab Preset";
-        let parseSource = raw;
-        if (data.effects && data.effects.length > 0) {
-          parseSource = JSON.stringify({
-            name: finalName,
-            effects: data.effects.map((e) => ({
-              slug: e.slug,
-              enabled: !e.bypass,
-              params: e.params ?? {},
-            })),
-          });
-        } else {
-          // Combine real fetched BandLab title + description so our parser maps the exact style & effects
-          parseSource = `${finalName} ${data.description ?? ""}`.trim();
-        }
-        const res = parseBandLabPresetInput(parseSource, finalName);
-        res.preset.sourceUrl = raw;
-        res.preset.author = data.author || "BandLab Creator";
-        saveUserPreset(res.preset);
-        onPresetImported(res.preset, applyNow);
-        setTransferReport(`Imported "${res.preset.name}" from BandLab link (${res.preset.modules.length} effects)!`);
-      } catch {
-        const res = parseBandLabPresetInput(raw, presetName);
-        saveUserPreset(res.preset);
-        onPresetImported(res.preset, applyNow);
-        setTransferReport(`${res.summary} Saved "${res.preset.name}" to your Presets.`);
-      } finally {
-        setTransferBusy(false);
-      }
+      setTransferReport("Paste the list of effects or import a local JSON preset.");
       return;
     }
 
-    const res = parseBandLabPresetInput(raw, presetName);
+    const res = parsePresetInput(raw, presetName);
     saveUserPreset(res.preset);
     onPresetImported(res.preset, applyNow);
     setTransferReport(`${res.summary} Saved "${res.preset.name}" to your Presets.`);
@@ -158,10 +107,10 @@ export function PluginImporterPanel({
     const file = e.target.files?.[0];
     if (!file) return;
     const text = await file.text();
-    const cleanName = file.name.replace(/\.(yartpreset|blpreset|json|txt)$/i, "");
+    const cleanName = file.name.replace(/\.(yartpreset|json|txt)$/i, "");
     setPresetName(cleanName);
-    setBandlabInput(text);
-    const res = parseBandLabPresetInput(text, cleanName);
+    setPresetInput(text);
+    const res = parsePresetInput(text, cleanName);
     saveUserPreset(res.preset);
     onPresetImported(res.preset, true);
     setTransferReport(`Imported file "${file.name}" — ${res.summary}`);
@@ -214,7 +163,7 @@ export function PluginImporterPanel({
       category: "Custom / VST",
       accent: "#a855f7",
       description: `Mounted ${format} DSP plugin wrapper — ready to insert on any track in Studio.`,
-      bandlabAliases: [name.toLowerCase()],
+      aliases: [name.toLowerCase()],
       dspKind,
       params: paramsByKind[dspKind] ?? paramsByKind.overdrive,
       isUserPlugin: true,
@@ -239,7 +188,7 @@ export function PluginImporterPanel({
       category: "Custom / VST",
       accent: customAccent,
       description: customDesc.trim() || "Custom Web Audio DSP plugin created in YartStudio.",
-      bandlabAliases: [title.toLowerCase()],
+      aliases: [title.toLowerCase()],
       dspKind: customDsp,
       params:
         customDsp === "reverb"
@@ -286,10 +235,10 @@ export function PluginImporterPanel({
       >
         <div>
           <h2 className={`text-base font-semibold ${isModal ? "text-white" : "text-[#222529]"}`}>
-            BandLab Preset Transfer &amp; VST / Custom Plugin Manager
+            Local preset import &amp; VST / Custom Plugin Manager
           </h2>
           <p className={`text-xs mt-0.5 ${isModal ? "text-[#8e95a3]" : "text-[#5d646e]"}`}>
-            Transfer your BandLab FX chains over to YartStudio, upload VST3 / AU / DLL / FXP / JS plugins, or build your own.
+            Import local FX chains, upload VST3 / AU / DLL / FXP / JS plugins, or build your own.
           </p>
         </div>
         {onClose && (
@@ -312,7 +261,7 @@ export function PluginImporterPanel({
       >
         {(
           [
-            { id: "bandlab", label: "Transfer BandLab Presets", icon: Sparkles },
+            { id: "presets", label: "Import presets", icon: Sparkles },
             { id: "vst", label: "Upload VST / Audio Plugins", icon: Cpu },
             { id: "builder", label: "Custom Plugin Builder (JS)", icon: Code2 },
           ] as const
@@ -341,7 +290,7 @@ export function PluginImporterPanel({
 
       {/* BODY */}
       <div className="flex-1 overflow-y-auto p-5 space-y-5">
-        {tab === "bandlab" && (
+        {tab === "presets" && (
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
             <div className="lg:col-span-7 space-y-3.5">
               <div>
@@ -350,7 +299,7 @@ export function PluginImporterPanel({
                   type="text"
                   value={presetName}
                   onChange={(e) => setPresetName(e.target.value)}
-                  placeholder="e.g. My Main BandLab Vocal Preset"
+                  placeholder="e.g. My Main Vocal Preset"
                   className={`w-full rounded-lg border px-3 py-2 text-xs focus:border-[#a855f7] focus:outline-none ${
                     isModal
                       ? "border-[#2c303d] bg-[#0e1015] text-white"
@@ -361,13 +310,13 @@ export function PluginImporterPanel({
 
               <div>
                 <label className="block text-xs font-semibold mb-1">
-                  Paste BandLab Preset Link, Pedal Chain, or JSON
+                  Paste a pedal chain or JSON
                 </label>
                 <textarea
                   rows={4}
-                  value={bandlabInput}
-                  onChange={(e) => setBandlabInput(e.target.value)}
-                  placeholder="Paste https://www.bandlab.com/effect-presets/... OR a chain like: Noise Gate -45dB -> BL 1176 -> EQ3-M -> DeEsser -> Studio Reverb 25%"
+                  value={presetInput}
+                  onChange={(e) => setPresetInput(e.target.value)}
+                  placeholder="Noise Gate -45dB -> BL 1176 -> EQ3-M -> DeEsser -> Studio Reverb 25%"
                   className={`w-full rounded-lg border p-3 font-mono text-xs focus:border-[#a855f7] focus:outline-none ${
                     isModal
                       ? "border-[#2c303d] bg-[#0e1015] text-white"
@@ -379,14 +328,14 @@ export function PluginImporterPanel({
               <div className="flex flex-wrap items-center gap-2">
                 <button
                   type="button"
-                  onClick={() => handleTransferBandLab(true)}
+                  onClick={() => importPreset(true)}
                   className="inline-flex h-9 items-center gap-1.5 rounded-full bg-[#a855f7] px-5 text-xs font-semibold text-white hover:bg-[#7c3aed] cursor-pointer"
                 >
                   Transfer &amp; Apply Now <ArrowRight className="h-3.5 w-3.5" />
                 </button>
                 <button
                   type="button"
-                  onClick={() => handleTransferBandLab(false)}
+                  onClick={() => importPreset(false)}
                   className={`inline-flex h-9 items-center gap-1.5 rounded-full border px-4 text-xs font-semibold cursor-pointer ${
                     isModal
                       ? "border-[#313646] bg-[#1a1d26] text-white hover:border-[#a855f7]"
@@ -402,8 +351,8 @@ export function PluginImporterPanel({
                       : "border-[#a855f7] text-[#a855f7] hover:bg-[#a855f7]/5"
                   }`}
                 >
-                  <FileJson className="h-3.5 w-3.5" /> Upload .json / .blpreset
-                  <input type="file" accept=".json,.blpreset,.txt" onChange={handleUploadPresetFile} className="sr-only" />
+                  <FileJson className="h-3.5 w-3.5" /> Upload .json / .yartpreset
+                  <input type="file" accept=".json,.yartpreset,.txt" onChange={handleUploadPresetFile} className="sr-only" />
                 </label>
               </div>
 
@@ -415,15 +364,15 @@ export function PluginImporterPanel({
               )}
 
               <div className="space-y-1.5 pt-1">
-                <div className="text-[11px] font-semibold opacity-70">Quick-Test Popular BandLab Chains:</div>
+                <div className="text-[11px] font-semibold opacity-70">Quick-Test Popular Chains:</div>
                 <div className="flex flex-wrap gap-1.5">
-                  {SAMPLE_BANDLAB_CHAINS.map((sample) => (
+                  {SAMPLE_CHAINS.map((sample) => (
                     <button
                       key={sample.name}
                       type="button"
                       onClick={() => {
                         setPresetName(sample.name);
-                        setBandlabInput(sample.chain);
+                        setPresetInput(sample.chain);
                       }}
                       className={`rounded-full px-3 py-1 text-[11px] font-medium cursor-pointer ${
                         isModal
@@ -449,7 +398,7 @@ export function PluginImporterPanel({
                     isModal ? "border-[#2c303d]" : "border-[#d5dce3]"
                   }`}
                 >
-                  No transferred presets yet. Paste a BandLab chain or link on the left to convert it in 1 click.
+                  Paste a pedal chain or upload a local preset to get started.
                 </div>
               ) : (
                 <div className="space-y-2 max-h-[290px] overflow-y-auto pr-1">

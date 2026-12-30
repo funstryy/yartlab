@@ -51,7 +51,7 @@ export default function PluginsHubPage() {
       return (
         p.name.toLowerCase().includes(q) ||
         p.description.toLowerCase().includes(q) ||
-        p.bandlabAliases.some((a) => a.includes(q))
+        p.aliases.some((a) => a.includes(q))
       );
     });
   }, [cat, query]);
@@ -63,13 +63,13 @@ export default function PluginsHubPage() {
         <div className="mx-auto max-w-[1280px] px-5 sm:px-8 flex flex-col gap-5 lg:flex-row lg:items-end lg:justify-between">
           <div className="space-y-2.5 max-w-2xl">
             <span className="inline-flex items-center gap-1.5 rounded-full bg-[#7c3aed]/20 border border-[#7c3aed]/40 px-3 py-1 text-xs font-semibold text-[#9bb0ff]">
-              <Cpu className="h-3.5 w-3.5" /> 100% Free Plugins, VSTs &amp; BandLab Preset Transfer
+              <Cpu className="h-3.5 w-3.5" /> Plugins &amp; FX presets
             </span>
             <h1 className="text-[32px] leading-[40px] sm:text-[42px] sm:leading-[50px] font-medium tracking-[-0.025em]">
-              Every Studio Plugin — Plus Your Own VSTs &amp; BandLab Presets
+              Studio plugins and custom presets
             </h1>
             <p className="text-sm text-white/75">
-              All {BUILTIN_FX_PLUGINS.length} built-in FX pedals, AutoPitch, 16-Pad Sampler, Chromatic Tuner, and 17 Virtual Instruments come unlocked for free. Bring your BandLab preset chains or upload VST3 / AU / DLL / FXP / JS plugins right below.
+              All {BUILTIN_FX_PLUGINS.length} built-in FX pedals, AutoPitch, 16-Pad Sampler, Chromatic Tuner, and 17 Virtual Instruments come unlocked for free. Import local preset chains or upload VST3 / AU / DLL / FXP / JS plugins right below.
             </p>
           </div>
           <Link
@@ -89,9 +89,9 @@ export default function PluginsHubPage() {
           </div>
         )}
 
-        {/* INTERACTIVE BANDLAB PRESET TRANSFER & VST UPLOADER */}
+        {/* LOCAL PRESET AND PLUGIN IMPORT */}
         <PluginImporterPanel
-          initialTab="bandlab"
+          initialTab="presets"
           userPlugins={userPlugins}
           userPresets={userPresets}
           onPluginImported={(plugin) => {

@@ -62,16 +62,16 @@ export default function ExplorePage() {
           </div>
           <div className="flex flex-wrap gap-2.5 shrink-0">
             <Link
-              href="/feed"
+              href="/library"
               className="inline-flex h-10 items-center gap-1.5 rounded-full bg-white px-5 text-xs font-semibold text-[#111214] hover:bg-[#e5e9ee]"
             >
-              For You Feed
+              Library
             </Link>
             <Link
               href="/plugins"
               className="inline-flex h-10 items-center gap-1.5 rounded-full bg-[#3b5bff] px-5 text-xs font-semibold text-white hover:bg-[#2947e6]"
             >
-              <Cpu className="h-3.5 w-3.5" /> Plugins &amp; BandLab Transfer
+              <Cpu className="h-3.5 w-3.5" /> Plugins &amp; Presets
             </Link>
           </div>
         </section>

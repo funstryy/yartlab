@@ -8,6 +8,7 @@ import {
 export type TrackKind = "drums" | "synth" | "bass" | "audio" | "sampler" | "guitar";
 
 export interface TimelineClip {
+  audioKey?: string;
   id: string;
   name: string;
   startBar: number;
@@ -24,6 +25,8 @@ export interface TimelineClip {
 }
 
 export interface DrumRows {
+  cymbal?: boolean[];
+  tom?: boolean[];
   kick: boolean[];
   snare: boolean[];
   hihat: boolean[];
@@ -35,9 +38,12 @@ export interface DrumRows {
 export interface MidiNote {
   step: number;
   midi: number;
+  durationSteps?: number;
+  velocity?: number;
 }
 
 export interface DawTrack {
+  samplerPads?: { blobKey?: string; name: string; gain: number; pitch: number; peaks?: number[] }[];
   id: string;
   name: string;
   kind: TrackKind;
@@ -67,23 +73,6 @@ export interface DawTrack {
   liveProgressBars?: number;
 }
 
-export interface Collaborator {
-  id: string;
-  name: string;
-  handle: string;
-  role: "Owner" | "Producer" | "Vocalist" | "Bassist" | "Mix Engineer";
-  color: string;
-  online: boolean;
-}
-
-export interface CollabComment {
-  id: string;
-  author: string;
-  bar: number;
-  text: string;
-  time: string;
-}
-
 export interface ProjectRevision {
   id: string;
   version: number;
@@ -98,29 +87,14 @@ export interface ProjectRevision {
 export interface SavedProject {
   id: string;
   name: string;
-  collabCode: string;
   bpm: number;
   musicalKey: string;
   genre: string;
   updatedAt: string;
-  isFork?: boolean;
-  collaborators: Collaborator[];
-  comments: CollabComment[];
+  timeSig?: string;
+  notes?: string;
   revisions: ProjectRevision[];
   tracks: DawTrack[];
-}
-
-export interface BandRoom {
-  id: string;
-  name: string;
-  collabCode: string;
-  genre: string;
-  bpm: number;
-  description: string;
-  members: Collaborator[];
-  revisionCount: number;
-  lastActive: string;
-  openToJoin: boolean;
 }
 
 export const DEFAULT_FX: TrackFxSettings = {
@@ -249,163 +223,24 @@ export function createStarterTracks(): DawTrack[] {
   ];
 }
 
-export const DEFAULT_COLLABORATORS: Collaborator[] = [
-  { id: "col-1", name: "You", handle: "@yart_creator", role: "Owner", color: "#3b5bff", online: true },
-  { id: "col-2", name: "Mila Vance", handle: "@milavance", role: "Producer", color: "#a855f7", online: true },
-  { id: "col-3", name: "Kora Analog", handle: "@koraanalog", role: "Bassist", color: "#10b981", online: true },
-];
-
-export const DEFAULT_COMMENTS: CollabComment[] = [
-  {
-    id: "cm-1",
-    author: "@milavance",
-    bar: 1,
-    text: "Tightened the 808 kick swing on Bar 1 — ready for a vocal hook.",
-    time: "12m ago",
-  },
-  {
-    id: "cm-2",
-    author: "@koraanalog",
-    bar: 5,
-    text: "Dropped the sub bass octave at Bar 5 for the chorus lift.",
-    time: "4m ago",
-  },
-];
-
-export const INITIAL_BAND_ROOMS: BandRoom[] = [
-  {
-    id: "band-1",
-    name: "Midnight Cobalt Collective",
-    collabCode: "YART-4920",
-    genre: "Hip-Hop / Electronic",
-    bpm: 120,
-    description: "Open beatmaking & vocal toplining room. Drop stems, fork revisions, and bounce clean WAVs together.",
-    members: DEFAULT_COLLABORATORS,
-    revisionCount: 14,
-    lastActive: "Active now",
-    openToJoin: true,
-  },
-  {
-    id: "band-2",
-    name: "Lo-Fi Tape Sessions",
-    collabCode: "YART-8831",
-    genre: "Lo-Fi / Neo-Soul",
-    bpm: 86,
-    description: "Late-night Rhodes chords, vinyl drums, and live guitar takes.",
-    members: [
-      { id: "b2-1", name: "Kora Analog", handle: "@koraanalog", role: "Owner", color: "#10b981", online: true },
-      { id: "b2-2", name: "Dario K", handle: "@dariok_beats", role: "Producer", color: "#f59e0b", online: false },
-    ],
-    revisionCount: 9,
-    lastActive: "18m ago",
-    openToJoin: true,
-  },
-  {
-    id: "band-3",
-    name: "Hardware House Lab",
-    collabCode: "YART-3104",
-    genre: "House / Club",
-    bpm: 126,
-    description: "909 drums, rolling basslines, and live synth jam revisions.",
-    members: [
-      { id: "b3-1", name: "Nox Collective", handle: "@noxcollective", role: "Owner", color: "#3b5bff", online: true },
-      { id: "b3-2", name: "Sora Lind", handle: "@soralind", role: "Mix Engineer", color: "#ec4899", online: true },
-    ],
-    revisionCount: 22,
-    lastActive: "3m ago",
-    openToJoin: true,
-  },
-];
-
 const PROJECTS_KEY = "yartstudio_projects_v1";
-const BANDS_KEY = "yartstudio_bands_v1";
-
-export function createDefaultProjects(): SavedProject[] {
-  const starterTracks = createStarterTracks();
-  return [
-    {
-      id: "proj-cobalt",
-      name: "Cobalt Session",
-      collabCode: "YART-4920",
-      bpm: 120,
-      musicalKey: "C Minor",
-      genre: "Hip-Hop",
-      updatedAt: "Just now",
-      collaborators: DEFAULT_COLLABORATORS,
-      comments: DEFAULT_COMMENTS,
-      tracks: starterTracks,
-      revisions: [
-        {
-          id: "rev-2",
-          version: 2,
-          note: "Added Cobalt Keys arp + sub bass drop on Bar 5",
-          author: "@milavance",
-          createdAt: "10m ago",
-          bpm: 120,
-          musicalKey: "C Minor",
-          tracks: starterTracks,
-        },
-        {
-          id: "rev-1",
-          version: 1,
-          note: "Initial 808 drum skeleton",
-          author: "@yart_creator",
-          createdAt: "42m ago",
-          bpm: 120,
-          musicalKey: "C Minor",
-          tracks: starterTracks.slice(0, 2),
-        },
-      ],
-    },
-    {
-      id: "proj-lofi",
-      name: "Warm Tape Sketch",
-      collabCode: "YART-8831",
-      bpm: 86,
-      musicalKey: "A Minor",
-      genre: "Lo-Fi",
-      updatedAt: "2h ago",
-      isFork: true,
-      collaborators: DEFAULT_COLLABORATORS.slice(0, 2),
-      comments: [],
-      tracks: starterTracks.slice(0, 3),
-      revisions: [
-        {
-          id: "rev-lofi-1",
-          version: 1,
-          note: "Forked from @koraanalog & slowed to 86 BPM",
-          author: "@yart_creator",
-          createdAt: "2h ago",
-          bpm: 86,
-          musicalKey: "A Minor",
-          tracks: starterTracks.slice(0, 3),
-        },
-      ],
-    },
-  ];
-}
-
 export function loadSavedProjects(): SavedProject[] {
-  if (typeof window === "undefined") return createDefaultProjects();
+  if (typeof window === "undefined") return [];
   try {
     const raw = window.localStorage.getItem(PROJECTS_KEY);
-    if (!raw) return createDefaultProjects();
+    if (!raw) return [];
     const parsed = JSON.parse(raw) as SavedProject[];
-    return Array.isArray(parsed) && parsed.length > 0 ? parsed : createDefaultProjects();
+    return Array.isArray(parsed) && parsed.length > 0 ? parsed : [];
   } catch {
-    return createDefaultProjects();
+    return [];
   }
 }
 
 export function saveProjectToStore(project: SavedProject): SavedProject[] {
   const existing = loadSavedProjects();
-  const next = [project, ...existing.filter((p) => p.id !== project.id && p.collabCode !== project.collabCode)];
+  const next = [project, ...existing.filter((p) => p.id !== project.id)];
   if (typeof window !== "undefined") {
-    try {
-      window.localStorage.setItem(PROJECTS_KEY, JSON.stringify(next));
-    } catch {
-      // ignore quota error
-    }
+    window.localStorage.setItem(PROJECTS_KEY, JSON.stringify(next));
   }
   return next;
 }
@@ -421,202 +256,5 @@ export function deleteProjectFromStore(projectId: string): SavedProject[] {
     }
   }
   return next;
-}
-
-export function loadBandRooms(): BandRoom[] {
-  if (typeof window === "undefined") return INITIAL_BAND_ROOMS;
-  try {
-    const raw = window.localStorage.getItem(BANDS_KEY);
-    if (!raw) return INITIAL_BAND_ROOMS;
-    const parsed = JSON.parse(raw) as BandRoom[];
-    return Array.isArray(parsed) && parsed.length > 0 ? parsed : INITIAL_BAND_ROOMS;
-  } catch {
-    return INITIAL_BAND_ROOMS;
-  }
-}
-
-export function saveBandRoom(room: BandRoom): BandRoom[] {
-  const existing = loadBandRooms();
-  const next = [room, ...existing.filter((r) => r.id !== room.id)];
-  if (typeof window !== "undefined") {
-    try {
-      window.localStorage.setItem(BANDS_KEY, JSON.stringify(next));
-    } catch {
-      // ignore
-    }
-  }
-  return next;
-}
-
-const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-
-export async function fetchCloudProjects(): Promise<SavedProject[]> {
-  const { getSupabaseClient } = await import("@/lib/supabase");
-  const supabase = getSupabaseClient();
-  if (!supabase) return loadSavedProjects();
-  const { data: authData } = await supabase.auth.getUser();
-  if (!authData.user) return loadSavedProjects();
-
-  const { data: rows, error } = await supabase
-    .from("projects")
-    .select("id, name, collab_code, bpm, musical_key, data, updated_at")
-    .not("collab_code", "like", "SOCIAL-%")
-    .not("collab_code", "like", "FRIEND-%")
-    .not("collab_code", "like", "POST-%")
-    .order("updated_at", { ascending: false })
-    .limit(50);
-
-  if (error || !rows || rows.length === 0) return loadSavedProjects();
-
-  const cloudProjects: SavedProject[] = rows.map((row) => {
-    const payload = (row.data ?? {}) as Partial<SavedProject>;
-    return {
-      id: row.id as string,
-      name: (row.name as string) || payload.name || "Untitled Project",
-      collabCode: (row.collab_code as string) || payload.collabCode || "YART-0000",
-      bpm: Number(row.bpm) || payload.bpm || 120,
-      musicalKey: (row.musical_key as string) || payload.musicalKey || "C min",
-      genre: payload.genre || "Other",
-      updatedAt: new Date(row.updated_at as string).toLocaleDateString(),
-      collaborators: Array.isArray(payload.collaborators) ? payload.collaborators : DEFAULT_COLLABORATORS,
-      comments: Array.isArray(payload.comments) ? payload.comments : [],
-      revisions: Array.isArray(payload.revisions) ? payload.revisions : [],
-      tracks: Array.isArray(payload.tracks) && payload.tracks.length > 0 ? payload.tracks : createStarterTracks(),
-    };
-  });
-
-  const local = loadSavedProjects();
-  const cloudIds = new Set(cloudProjects.map((p) => p.id));
-  const merged = [...cloudProjects, ...local.filter((p) => !cloudIds.has(p.id))];
-  if (typeof window !== "undefined") {
-    try {
-      window.localStorage.setItem(PROJECTS_KEY, JSON.stringify(merged));
-    } catch {
-      // ignore
-    }
-  }
-  return merged;
-}
-
-export async function fetchCloudProjectById(projectId: string): Promise<SavedProject | null> {
-  if (!UUID_RE.test(projectId)) return null;
-  const { getSupabaseClient } = await import("@/lib/supabase");
-  const supabase = getSupabaseClient();
-  if (!supabase) return null;
-
-  const { data: row, error } = await supabase
-    .from("projects")
-    .select("id, name, collab_code, bpm, musical_key, data, updated_at")
-    .eq("id", projectId)
-    .maybeSingle();
-
-  if (error || !row) return null;
-  const payload = (row.data ?? {}) as Partial<SavedProject>;
-  return {
-    id: row.id as string,
-    name: (row.name as string) || payload.name || "Untitled Project",
-    collabCode: (row.collab_code as string) || payload.collabCode || "YART-0000",
-    bpm: Number(row.bpm) || payload.bpm || 120,
-    musicalKey: (row.musical_key as string) || payload.musicalKey || "C min",
-    genre: payload.genre || "Other",
-    updatedAt: new Date(row.updated_at as string).toLocaleDateString(),
-    collaborators: Array.isArray(payload.collaborators) ? payload.collaborators : DEFAULT_COLLABORATORS,
-    comments: Array.isArray(payload.comments) ? payload.comments : [],
-    revisions: Array.isArray(payload.revisions) ? payload.revisions : [],
-    tracks: Array.isArray(payload.tracks) ? payload.tracks : [],
-  };
-}
-
-export async function syncProjectToCloud(project: SavedProject): Promise<string | null> {
-  const { getSupabaseClient } = await import("@/lib/supabase");
-  const supabase = getSupabaseClient();
-  if (!supabase) return null;
-  const { data: authData } = await supabase.auth.getUser();
-  if (!authData.user) return null;
-
-  const userId = authData.user.id;
-  const payloadData = {
-    genre: project.genre,
-    collaborators: project.collaborators,
-    comments: project.comments,
-    revisions: project.revisions.slice(0, 10),
-    tracks: project.tracks,
-  };
-  const nowIso = new Date().toISOString();
-
-  // 1) If project.id is already a valid UUID, try updating that row directly (owner or invited editor)
-  if (UUID_RE.test(project.id)) {
-    const { data: updated, error: updErr } = await supabase
-      .from("projects")
-      .update({
-        name: project.name,
-        bpm: project.bpm,
-        musical_key: project.musicalKey,
-        data: payloadData,
-        updated_at: nowIso,
-      })
-      .eq("id", project.id)
-      .select("id")
-      .maybeSingle();
-    if (!updErr && updated?.id) return updated.id as string;
-  }
-
-  // 2) Check if this user already owns a project with this collab_code
-  if (project.collabCode) {
-    const { data: ownedByCode } = await supabase
-      .from("projects")
-      .select("id")
-      .eq("collab_code", project.collabCode)
-      .eq("owner_id", userId)
-      .maybeSingle();
-    if (ownedByCode?.id) {
-      await supabase
-        .from("projects")
-        .update({
-          name: project.name,
-          bpm: project.bpm,
-          musical_key: project.musicalKey,
-          data: payloadData,
-          updated_at: nowIso,
-        })
-        .eq("id", ownedByCode.id);
-      return ownedByCode.id as string;
-    }
-  }
-
-  // 3) Insert a new project row owned by this user; if collab_code collides with another user, generate a unique one
-  const candidateCode =
-    project.collabCode || `YART-${Math.random().toString(36).slice(2, 8).toUpperCase()}`;
-  const attemptInsert = async (code: string) =>
-    supabase
-      .from("projects")
-      .insert({
-        owner_id: userId,
-        name: project.name || "Untitled Project",
-        collab_code: code,
-        bpm: project.bpm || 120,
-        musical_key: project.musicalKey || "C min",
-        data: payloadData,
-        updated_at: nowIso,
-      })
-      .select("id")
-      .maybeSingle();
-
-  let { data, error } = await attemptInsert(candidateCode);
-  if (error && (error.code === "23505" || /duplicate key/i.test(error.message))) {
-    const freshCode = `YART-${Math.random().toString(36).slice(2, 8).toUpperCase()}`;
-    ({ data, error } = await attemptInsert(freshCode));
-  }
-
-  if (error || !data?.id) return null;
-  return data.id as string;
-}
-
-export async function deleteProjectFromCloud(projectId: string): Promise<void> {
-  if (!UUID_RE.test(projectId)) return;
-  const { getSupabaseClient } = await import("@/lib/supabase");
-  const supabase = getSupabaseClient();
-  if (!supabase) return;
-  await supabase.from("projects").delete().eq("id", projectId);
 }
 
