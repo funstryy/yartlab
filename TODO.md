@@ -1,8 +1,8 @@
 # DAW Studio Clone — TODO
 
 ## 1. Branding & Cleanup
-- [ ] Replace all original branding/names/logos with clean editable placeholders (`[DAW_NAME]` in `src/config/brand.ts` + `/public/logo-placeholder.svg`)
-- [ ] Remove all social links (Discord, Instagram, Ko-fi) and bottom ad banner
+- [x] Centralize the studio and library branding in `src/config/brand.ts` and use the supplied YartLab logo (`public/images/yartlabs.webp`)
+- [x] Studio and Library omit the reference app’s social links (Discord, Instagram, Ko-fi) and bottom ad banner
 - [ ] Remove all BandLab import hooks, `/api/bandlab-import`, BandLab modal, menu entries, and BandLab guide
 - [ ] Remove all authentication (login, sign-up, account/profile modals, auth-gated routes, Supabase calls)
 - [ ] Remove all multiplayer/collab features (collab link generation, live session syncing, collaborator UI panels, presence, live-rec broadcast)

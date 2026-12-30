@@ -1,6 +1,7 @@
 /* eslint-disable @next/next/no-img-element */
 "use client";
 
+import { DAW_LOGO, DAW_NAME } from "@/config/brand";
 import React, { useState } from "react";
 import {
   Check,
@@ -135,7 +136,7 @@ export function WitaneSettingsMenu({
           <span>How to bring in FL Studio projects</span>
         </button>
         <button type="button" className={itemCls} onClick={() => { onClose(); onOpenModal("about"); }}>
-          <span>About YartLab</span>
+          <span>About {DAW_NAME}</span>
           <span className="text-[10px] text-[var(--wl-accent)]">v3.0.0</span>
         </button>
       </div>
@@ -206,7 +207,7 @@ export function WitaneSettingsModalHost({
               {modal === "shortcuts" && "Keyboard shortcuts"}
               {modal === "bandlab-guide" && "How to bring in BandLab projects"}
               {modal === "fl-guide" && "How to bring in FL Studio projects"}
-              {modal === "about" && "About YartLab"}
+              {modal === "about" && `About ${DAW_NAME}`}
             </span>
           </div>
           <button
@@ -398,7 +399,7 @@ export function WitaneSettingsModalHost({
                 />
                 <button
                   type="button"
-                  onClick={() => setScanMsg("All 10 built-in YartLab DSP modules verified & ready (desktop VST3 scanner available in Cashout Studio 3.0).")}
+                  onClick={() => setScanMsg("All 10 built-in DSP modules verified and ready. Desktop VST3 plug-ins use the desktop scanner.")}
                   className="inline-flex items-center gap-1.5 rounded-md border border-[var(--wl-border)] bg-[var(--wl-panel-alt)] px-3 py-1.5 font-semibold hover:border-[var(--wl-accent)] cursor-pointer"
                 >
                   <RefreshCw className="h-3.5 w-3.5" /> Look again
@@ -424,7 +425,7 @@ export function WitaneSettingsModalHost({
               </div>
               <div className="flex items-center justify-between text-[11px] text-[var(--wl-text-dim)]">
                 <span className="inline-flex items-center gap-1.5">
-                  <FolderPlus className="h-3.5 w-3.5" /> Desktop VST3 hosting included in Cashout Studio 3.0
+                  <FolderPlus className="h-3.5 w-3.5" /> VST3 hosting requires the desktop edition
                 </span>
               </div>
             </div>
@@ -462,12 +463,12 @@ export function WitaneSettingsModalHost({
           {modal === "bandlab-guide" && (
             <div className="space-y-3 text-[var(--wl-text-muted)] leading-relaxed">
               <p className="text-[var(--wl-text)] font-semibold">
-                Bring your BandLab projects straight into YartLab with 1 click:
+                Bring your BandLab projects straight into {DAW_NAME} with 1 click:
               </p>
               <ol className="list-decimal pl-4 space-y-1.5">
                 <li>Click <strong>Import from BandLab</strong> in the Library sidebar or <strong>File → Import from BandLab</strong> in Studio.</li>
                 <li>Sign in with your BandLab account (or paste a BandLab session token) to list all your BandLab projects automatically.</li>
-                <li>Click any song — YartLab pulls the latest revision, real BPM, track order, colors, FX chains, and every vocal take in its exact timeline spot.</li>
+                <li>Click any song — {DAW_NAME} pulls the latest revision, real BPM, track order, colors, FX chains, and every vocal take in its exact timeline spot.</li>
               </ol>
               {onOpenBandLabImport && (
                 <button
@@ -483,10 +484,10 @@ export function WitaneSettingsModalHost({
 
           {modal === "fl-guide" && (
             <div className="space-y-2.5 text-[var(--wl-text-muted)] leading-relaxed">
-              <p className="text-[var(--wl-text)] font-semibold">Bring FL Studio tracks into YartLab:</p>
+              <p className="text-[var(--wl-text)] font-semibold">Bring FL Studio tracks into {DAW_NAME}:</p>
               <ol className="list-decimal pl-4 space-y-1.5">
                 <li>In FL Studio, choose <strong>File → Export → Wave file</strong> and check <strong>Split mixer tracks</strong>.</li>
-                <li>Drag & drop the exported WAV/MP3 stems straight onto the YartLab timeline or use <strong>File → Add audio files</strong>.</li>
+                <li>Drag & drop the exported WAV/MP3 stems straight onto the {DAW_NAME} timeline or use <strong>File → Add audio files</strong>.</li>
                 <li>Enable <strong>FL style keys and mouse</strong> in Settings for familiar navigation.</li>
               </ol>
             </div>
@@ -495,23 +496,23 @@ export function WitaneSettingsModalHost({
           {modal === "about" && (
             <div className="flex flex-col items-center text-center space-y-3 py-2">
               <img
-                src="/images/yartlab-mark.png"
-                alt="YartLab"
+                src={DAW_LOGO}
+                alt={DAW_NAME}
                 className="h-16 w-16 rounded-2xl object-contain"
               />
               <div>
                 <div className="text-lg font-bold text-[var(--wl-text)]">
-                  Yart<span className="text-[var(--wl-accent)]">Lab</span>
+                  {DAW_NAME}
                 </div>
                 <div className="text-[11px] font-mono text-[var(--wl-accent)]">
-                  Cashout Studio Version 3.0.0 · Web DAW
+                  Web DAW
                 </div>
               </div>
               <p className="text-[var(--wl-text-muted)] max-w-sm leading-relaxed">
                 Free multitrack browser & desktop studio. Record vocals, tune with In Tune, shape tracks with studio FX, build beats on the Drum Machine & Sampler, mix, master, import BandLab sessions, and collaborate live.
               </p>
               <div className="text-[10px] text-[var(--wl-text-dim)]">
-                100% Free · No paywalls · Cloud sync powered by YartLab
+                100% Free · No paywalls · Cloud sync powered by {DAW_NAME}
               </div>
             </div>
           )}

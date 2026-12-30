@@ -51,7 +51,7 @@
   }
 }
 
-/* Exact WitAnE-Studio hardware bevel surfaces */
+/* Studio hardware bevel surfaces */
 .wl-bar-grad {
   background: linear-gradient(180deg, color-mix(in srgb, var(--wl-panel) 88%, #1e4bb8) 0%, var(--wl-bar) 100%);
 }

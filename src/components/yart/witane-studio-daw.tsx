@@ -1,6 +1,7 @@
 /* eslint-disable @next/next/no-img-element */
 "use client";
 
+import { DAW_LOGO, DAW_NAME } from "@/config/brand";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
@@ -1245,13 +1246,13 @@ export function WitaneStudioDaw() {
         }}
       />
 
-      {/* 1. TOP MENU BAR (Exact WitAnE-Studio Bar) */}
+      {/* 1. TOP MENU BAR (Studio header) */}
       <header className="wl-bar-grad relative z-40 flex h-9 shrink-0 items-center justify-between border-b border-[var(--wl-border)] px-2 text-[12px]">
         <div className="flex items-center gap-1">
-          <Link href="/" className="flex items-center gap-1.5 pr-2 font-bold">
-            <img src="/images/yartlab-mark.png" alt="YartLab" className="h-6 w-6 rounded object-contain" />
+          <Link href="/" aria-label={`${DAW_NAME} Library`} className="flex items-center gap-1.5 pr-2 font-bold">
+            <img src={DAW_LOGO} alt="" className="h-6 w-6 rounded object-contain" />
             <span className="hidden sm:inline text-[14px]">
-              Yart<span className="text-[var(--wl-accent)]">Lab</span>
+              {DAW_NAME}
             </span>
           </Link>
 
@@ -2032,7 +2033,7 @@ export function WitaneStudioDaw() {
                       Coming from BandLab? File → Import from BandLab brings your full songs in.
                     </div>
                   </div>
-                  <img src="/images/yartlab-mark.png" alt="YartLab" className="h-14 w-14 rounded-xl object-contain opacity-90" />
+                  <img src={DAW_LOGO} alt={DAW_NAME} className="h-14 w-14 rounded-xl object-contain opacity-90" />
                 </div>
               )}
             </div>

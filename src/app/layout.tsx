@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { Fira_Sans, JetBrains_Mono } from "next/font/google";
+import { DAW_LOGO, DAW_NAME } from "@/config/brand";
 import "./globals.css";
 import { AppShell } from "@/components/yart/app-shell";
 
@@ -17,11 +18,12 @@ const jetbrainsMono = JetBrains_Mono({
 
 export const metadata: Metadata = {
   title: {
-    default: "YartLab — Cashout Studio 3.0",
-    template: "%s | YartLab",
+    default: `${DAW_NAME} — Browser Music Studio`,
+    template: `%s | ${DAW_NAME}`,
   },
   description:
-    "YartLab (Cashout Studio 3.0): browser music studio. Record vocals, tune with In Tune, add effects, build beats with Drum Machine, Sampler and Keyboard, mix, master, import BandLab projects, and collaborate live.",
+    "Record, sequence, edit, mix, and master music in your browser.",
+  icons: { icon: DAW_LOGO },
 };
 
 export default function RootLayout({

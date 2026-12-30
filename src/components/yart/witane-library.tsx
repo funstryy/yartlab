@@ -1,6 +1,7 @@
 /* eslint-disable @next/next/no-img-element */
 "use client";
 
+import { DAW_LOGO, DAW_NAME } from "@/config/brand";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -280,16 +281,16 @@ export function WitaneLibrary() {
         onChange={handleOpenProjectFile}
       />
 
-      {/* TOP HEADER BAR (Exact 1:1 WitAnE-Studio Library bar) */}
+      {/* TOP HEADER BAR (Library header) */}
       <header className="wl-bar-grad flex h-10 shrink-0 items-center justify-between border-b border-[var(--wl-border)] px-3">
         <div className="flex items-center gap-2">
           <img
-            src="/images/yartlab-mark.png"
-            alt="YartLab"
+            src={DAW_LOGO}
+            alt=""
             className="h-7 w-7 rounded object-contain"
           />
           <span className="text-[16px] font-bold tracking-tight">
-            Yart<span className="text-[var(--wl-accent)]">Lab</span>
+            {DAW_NAME}
           </span>
         </div>
 
@@ -342,7 +343,7 @@ export function WitaneLibrary() {
 
       {/* BODY: Desktop Sidebar + Main Content */}
       <div className="flex flex-1 min-h-0">
-        {/* LEFT SIDEBAR (Exact WitAnE-Studio sidebar) */}
+        {/* LEFT SIDEBAR (Library sidebar) */}
         <aside className="hidden sm:flex w-48 shrink-0 flex-col justify-between border-r border-[var(--wl-border)]/70 bg-[var(--wl-bg)] p-2.5">
           <div className="space-y-3">
             <button
@@ -485,8 +486,8 @@ export function WitaneLibrary() {
           {filteredSongs.length === 0 ? (
             <div className="flex flex-1 flex-col items-center justify-center text-center px-4 py-12">
               <img
-                src="/images/yartlab-mark.png"
-                alt="YartLab"
+                src={DAW_LOGO}
+                alt={DAW_NAME}
                 className="h-24 w-24 rounded-2xl object-contain mb-4 drop-shadow-[0_0_24px_rgba(31,216,238,0.28)]"
               />
               <h2 className="text-[18px] font-bold text-[var(--wl-text)]">
@@ -535,7 +536,7 @@ export function WitaneLibrary() {
                     <div className="flex items-start gap-3">
                       <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-lg border border-[var(--wl-border)] bg-[var(--wl-surface)]">
                         <img
-                          src="/images/yartlab-mark.png"
+                          src={DAW_LOGO}
                           alt=""
                           className="h-8 w-8 object-contain"
                         />
@@ -638,7 +639,7 @@ export function WitaneLibrary() {
         </button>
       </div>
 
-      {/* NEW PROJECT MODAL (Matches WitAnE-Studio New Project picker) */}
+      {/* NEW PROJECT MODAL (New Project picker) */}
       {newProjectModalOpen && (
         <div
           className="fixed inset-0 z-[145] flex items-center justify-center bg-black/70 p-4 backdrop-blur-[2px]"
@@ -651,7 +652,7 @@ export function WitaneLibrary() {
             <div className="flex items-center justify-between">
               <div>
                 <h3 className="text-base font-bold text-[var(--wl-text)]">Start a new project</h3>
-                <p className="text-[11px] text-[var(--wl-text-muted)]">Choose your first track in YartLab Studio</p>
+                <p className="text-[11px] text-[var(--wl-text-muted)]">Choose your first track in {DAW_NAME} Studio</p>
               </div>
               <button
                 type="button"

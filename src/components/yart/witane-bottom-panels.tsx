@@ -1,6 +1,7 @@
 /* eslint-disable @next/next/no-img-element */
 "use client";
 
+import { DAW_LOGO } from "@/config/brand";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   ChevronLeft,
@@ -179,7 +180,7 @@ function WitaneVerticalFader({
 }
 
 // =========================================================================
-// 1. IN TUNE PANEL (1:1 WitAnE-Studio step_62_shot_5.png)
+// 1. IN TUNE PANEL
 // =========================================================================
 export function InTunePanel({
   track,
@@ -364,7 +365,7 @@ export function InTunePanel({
         </select>
         <div className="flex flex-1 items-center justify-center rounded border border-[var(--wl-border)]/70 bg-[var(--wl-bg)]/80 px-3 text-center">
           <div className="flex flex-col items-center gap-1">
-            <img src="/images/yartlab-mark.png" alt="" className="h-9 w-9 rounded object-contain opacity-90" />
+            <img src={DAW_LOGO} alt="" className="h-9 w-9 rounded object-contain opacity-90" />
             <div className="text-[11px] font-bold">
               {ap.enabled ? `Locked to ${ap.key} ${ap.scale}` : "Switch In Tune on"}
             </div>
