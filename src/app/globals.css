@@ -224,3 +224,15 @@ input[type="range"].wl-slider::-moz-range-thumb {
   .arrangement-tools > div > div { position: fixed; left: 8px; top: 52px; width: calc(100vw - 16px); }
   .phone-transport button[aria-label="Record"] { background: #d53e46; width: 54px; height: 54px; }
 }
+
+@media (min-width: 768px) and (max-width: 1150px) {
+  .studio-tuning { gap: 8px; }
+  .studio-tuning > :first-child { width: 20vw; }
+  .studio-tuning > :nth-child(2) { min-width: 184px; }
+  .studio-tuning .tune-dial { width: 154px; }
+  .studio-tuning > :last-child { width: 130px; }
+}
+@media (min-width: 768px) and (max-height: 710px) {
+  .studio-dropzone { height: clamp(76px, calc(100dvh - 556px), 150px); gap: 2px; }
+  .studio-dropzone img { max-height: 100%; object-fit: contain; }
+}

@@ -289,7 +289,7 @@ export function InTunePanel({
   const arcOffset = arcTotal * (1 - strength / 100);
 
   return (
-    <div className="flex h-full items-stretch justify-between gap-3 overflow-x-auto snap-x">
+    <div className="studio-tuning flex h-full items-stretch justify-between gap-3 overflow-x-auto snap-x">
       {/* Left column: Input level, Hear me, Count in, Track gain */}
       <div className="flex w-[244px] snap-start shrink-0 flex-col gap-3 border-r border-[var(--wl-border)]/70 px-1 pr-3 text-xs">
         <div className="space-y-1.5">

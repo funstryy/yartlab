@@ -43,6 +43,7 @@ export interface MidiNote {
 }
 
 export interface DawTrack {
+  linearMidi?: boolean;
   samplerPads?: { blobKey?: string; name: string; gain: number; pitch: number; peaks?: number[] }[];
   id: string;
   name: string;

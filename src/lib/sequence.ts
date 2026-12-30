@@ -43,7 +43,7 @@ function scheduleStep(track: DawTrack, index: number, secondsPerBar: number, off
     }
   } else if (track.kind === "synth" || track.kind === "bass" || track.kind === "guitar") {
     for (const note of track.midiNotes ?? []) {
-      if (note.step !== localStep) continue;
+      if (note.step !== (track.linearMidi && clip ? index - Math.round(clip.startBar * 16) : localStep)) continue;
       yartAudio.triggerInstrumentNote(
         note.midi, instrumentVoice(track.instrumentPatchId), track.volume * (note.velocity ?? 1),
         track.pan, track.fxChain, track.autoPitch,

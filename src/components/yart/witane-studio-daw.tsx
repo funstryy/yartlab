@@ -876,8 +876,122 @@ export function WitaneStudioDaw() {
   }, [bpm, quarterNotes, flashBanner, peaksByClip, selectedClip, selectedTrack, updateTrack]);
 
   // Import local audio files
+  const bandDialog = useRef<HTMLDialogElement>(null);
+  const [archive,setArchive] = useState<Awaited<ReturnType<typeof import("@/lib/bandlab").readSongs>>>();
+  const [bandStatus,setBandStatus] = useState("");
+  const [busy,setBusy] = useState(false);
+  const showBand = () => {
+    setAddTrackMenuOpen(false);
+    setOpenTopMenu(null);
+    bandDialog.current?.showModal();
+  };
+  const loadZip = async (file:File) => {
+    showBand();
+    setArchive(undefined);
+    setBusy(true);
+    setBandStatus("Reading archive…");
+    try {
+      const {readSongs}=await import("@/lib/bandlab");
+      const result=await readSongs(file);
+      if(!result.songs.some(song=>song.tracks.length)) throw Error("No tracks found. Choose a song ZIP or exported stems.");
+      setArchive(result);
+      setBandStatus("Choose a song to add its tracks to this session.");
+    } catch(e) { setBandStatus(e instanceof Error?e.message:"Could not open ZIP."); }
+    finally {setBusy(false);}
+  };
+  const bandWindow = useRef<Window | null>(null);
+  const receiveArchive = useRef(loadZip);
+  useEffect(() => { receiveArchive.current = loadZip; });
+  useEffect(() => {
+    const receive = (event: MessageEvent) => {
+      const peer = bandWindow.current;
+      if (!peer || event.source !== peer || event.origin !== "https://www.bandlab.com" ||
+          !bandDialog.current?.open || !event.data?.witane || busy) return;
+      const song = event.data.witane === "song" && event.data.zip instanceof ArrayBuffer;
+      peer.postMessage({witane:"here", got:song ? event.data.id : ""},event.origin);
+      if (song) {
+        bandWindow.current = null;
+        void receiveArchive.current(new File([event.data.zip], "BandLab.zip"));
+      }
+    };
+    window.addEventListener("message", receive);
+    return () => window.removeEventListener("message", receive);
+  }, [busy]);
+  const copySong = async (index:number) => {
+    if(!archive||busy) return;
+    setBusy(true);
+    try {
+      const ctx=yartAudio.ensureContext();
+      if(!ctx) throw Error("Audio is unavailable.");
+      const {midiNotes}=await import("@/lib/bandlab");
+      const {songs,files}=archive;
+      const song=songs[index];
+      const empty=tracks.length===1&&!tracks[0].clips.length&&!tracks[0].midiNotes?.length&&tracks[0].name==="Vocals"&&!tracks[0].fxChain?.length&&projectName==="New project";
+      const tempo=empty?Math.max(40,Math.min(240,Number(song.metronome?.bpm||song.bpm)||bpm)):bpm;
+      const sig=song.metronome?.signature;
+      const meter=empty&&sig&&[2,3,4,6,7].includes(sig.notesCount)?sig.notesCount+" / "+(sig.noteValue===8?8:4):timeSig;
+      const [n,d]=meter.split("/").map(Number);
+      const quarters=n*4/d, seconds=60*quarters/tempo;
+      const added:DawTrack[]=[];
+      const cache=new Map<string,{key:string;buffer:AudioBuffer}>();
+      let missing=0;
+      for(const lane of song.tracks){
+        setBandStatus("Copying "+(lane.name||"track")+"…");
+        let audio:DawTrack|undefined;
+        for(const region of lane.regions??[]){
+          const path=Object.keys(files).find(p=>p===region.sampleId||p.replace(/\.[^.]+$/,"")===song.dir+region.sampleId);
+          if(!path){missing++;continue;}
+          const midi=/\.midi?$/i.test(path);
+          const track=(!midi&&audio)||createTrack(midi?"synth":"audio",added.length+tracks.length,String(lane.name||"Track"));
+          if(!midi) audio=track;
+          track.volume=Math.max(0,Math.min(1.5,Number(lane.volume??1)));
+          track.pan=Math.max(-1,Math.min(1,Number(lane.pan??0)));
+          track.muted=!!lane.muted; track.solo=!!lane.solo;
+          const start=Math.max(0,Number(region.startPosition)||0);
+          const offset=Math.max(0,Number(region.sampleOffset)||0);
+          const id=crypto.randomUUID();
+          let duration=Number(region.endPosition)-start;
+          let audioKey:string|undefined;
+          if(midi){
+            track.midiNotes=midiNotes(files[path],quarters);
+            if(!track.midiNotes.length){missing++;continue;}
+            if(!(duration>0)) duration=track.midiNotes.reduce((end,n)=>Math.max(end,n.step+(n.durationSteps??1)),1)*seconds/16;
+            track.linearMidi=true;
+          }else{
+            let item=cache.get(path);
+            if(!item){
+              const data=new Uint8Array(files[path]);
+              const buffer=await ctx.decodeAudioData(data.slice().buffer);
+              if(!await saveAudioBlob(id,new Blob([data]))) throw Error("Insufficient local audio storage.");
+              item={key:id,buffer};
+              cache.set(path,item);
+            }
+            audioKey=item.key;
+            if(!(duration>0)) duration=item.buffer.duration-offset;
+            clipBuffersRef.current[id]=item.buffer;
+            const peaks=computeBufferPeaks(item.buffer,160);
+            setPeaksByClip(prev=>({...prev,[id]:peaks}));
+          }
+          track.clips.push({id,audioKey,name:track.name,startBar:start/seconds,lengthBars:Math.max(1/64,duration/seconds),sampleOffsetSec:offset});
+          if(!added.includes(track)) added.push(track);
+        }
+      }
+      if(!added.length) throw Error("No matching audio or MIDI files in this project.");
+      stopPlayback();
+      if(empty){setBpm(tempo);setTimeSig(meter);setProjectName(song.name);}
+      mutateTracks(prev=>empty?added:[...prev,...added]);
+      setSelectedTrackId(added[0].id);
+      setSelectedClipId(added[0].clips[0].id);
+      setDockTab(editorFor(added[0].kind));
+      setArchive(undefined);setBandStatus("");bandDialog.current?.close();
+      flashBanner("Copied "+added.length+" tracks from BandLab"+(missing?" · "+missing+" missing regions":""));
+    } catch(e){setBandStatus(e instanceof Error?e.message:"Unable to copy this song.");}
+    finally{setBusy(false);}
+  };
+
   const handleAudioFiles = async (files: FileList | null) => {
     if (!files || files.length === 0) return;
+    if (/\.zip$/i.test(files[0].name)) return loadZip(files[0]);
     const ctx = yartAudio.ensureContext();
     const secPerBar = (60 / Math.max(40, bpm)) * quarterNotes;
 
@@ -914,6 +1028,7 @@ export function WitaneStudioDaw() {
   // Global keyboard shortcuts
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      if (bandDialog.current?.open) return;
       const tag = (e.target as HTMLElement | null)?.tagName;
       if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
 
@@ -1046,11 +1161,31 @@ export function WitaneStudioDaw() {
         <div className="witane-scanlines pointer-events-none fixed inset-0 z-[120] opacity-40" />
       )}
 
+      <dialog ref={bandDialog} aria-label="Import from BandLab" onClose={()=>{bandWindow.current=null;setArchive(undefined);setBandStatus("");}} onCancel={e=>{if(busy)e.preventDefault();}}
+        className="m-auto w-[min(440px,94vw)] rounded-lg border border-[var(--wl-border)] bg-[var(--wl-surface)] text-[var(--wl-text)] shadow-2xl backdrop:bg-black/60">
+        <div className="wl-bar-grad flex items-center justify-between px-4 py-2 font-bold">Import from BandLab
+          <button disabled={busy} aria-label="Close" onClick={()=>bandDialog.current?.close()}><X size={18}/></button>
+        </div>
+        <div className="space-y-3 p-4 text-sm">
+          <p>Choose a BandLab helper ZIP or a ZIP of stems exported from the same start time. Files stay on this device.</p>
+          <div className="flex gap-2">
+            <button type="button" className="wl-bevel px-3 py-2" disabled={busy} onClick={()=>{
+              bandWindow.current=window.open("https://www.bandlab.com/library/projects","_blank");
+              setBandStatus(bandWindow.current?"Use your BandLab helper in the new tab or choose the downloaded ZIP here.":"Allow pop-ups or choose a downloaded ZIP.");
+            }}>Open BandLab</button>
+            <label className="wl-bevel cursor-pointer px-3 py-2">Choose ZIP…
+              <input type="file" className="sr-only" disabled={busy} accept=".zip" onChange={e=>{const f=e.target.files?.[0];if(f)void loadZip(f);e.target.value="";}}/>
+            </label>
+          </div>
+          <p role="status">{bandStatus}</p>
+          {archive?.songs.map((song,i)=><button key={i} disabled={busy} onClick={()=>void copySong(i)} className="wl-bevel flex w-full justify-between gap-3 p-2"><span className="truncate">{song.name}</span><span>{song.tracks.length} tracks</span></button>)}
+        </div>
+      </dialog>
       <input
         ref={audioUploadRef}
         type="file"
         multiple
-        accept="audio/*"
+        accept="audio/*,.zip"
         className="hidden"
         onChange={(e) => {
           void handleAudioFiles(e.target.files);
@@ -1091,6 +1226,7 @@ export function WitaneStudioDaw() {
                         <button type="button" onClick={() => { setOpenTopMenu(null); router.push("/library"); }} className="flex w-full justify-between px-3 py-1.5 text-left hover:bg-[var(--wl-panel-alt)] cursor-pointer"><span>Library...</span></button>
                         <button type="button" onClick={() => { setOpenTopMenu(null); handleSaveProject(); }} className="flex w-full justify-between px-3 py-1.5 text-left hover:bg-[var(--wl-panel-alt)] cursor-pointer"><span>Save</span><span className="text-[10px] text-[var(--wl-text-dim)]">Ctrl+S</span></button>
                         <div className="my-1 border-t border-[var(--wl-border)]/40" />
+                        <button type="button" onClick={showBand} className="block w-full px-3 py-1.5 text-left hover:bg-[var(--wl-panel-alt)]">Copy from BandLab…</button>
                         <button type="button" onClick={() => { setOpenTopMenu(null); audioUploadRef.current?.click(); }} className="flex w-full justify-between px-3 py-1.5 text-left hover:bg-[var(--wl-panel-alt)] cursor-pointer"><span>Add audio files...</span></button>
                         <div className="my-1 border-t border-[var(--wl-border)]/40" />
                         <button type="button" className="block w-full px-3 py-1.5 text-left hover:bg-[var(--wl-panel-alt)]" onClick={() => { setOpenTopMenu(null); handleSaveProject(true); }}>Export project JSON…</button>
@@ -1406,6 +1542,7 @@ export function WitaneStudioDaw() {
                     { id: "drums", label: "Drum machine", sub: "Build beats step by step", icon: Disc3, color: "#F97316" },
                     { id: "sampler", label: "Sampler", sub: "Play your own sounds on pads", icon: Grid2x2, color: "#C084FC" },
                     { id: "guitar", label: "Guitar or bass", sub: "Plug in and play through an amp", icon: Music, color: "#84CC16" },
+                    { id: "bandlab", label: "From BandLab", sub: "Project ZIP or stems", icon: Music, color: "#ff5055" },
                     { id: "upload", label: "Import audio", sub: "WAV, MP3, M4A, FLAC", icon: FileAudio, color: "#22C55E" },
                   ] as const
                 ).map((opt) => {
@@ -1420,6 +1557,7 @@ export function WitaneStudioDaw() {
                         else if (opt.id === "drums") handleAddTrack("drums", "Drums");
                         else if (opt.id === "sampler") handleAddTrack("sampler", "Sampler");
                         else if (opt.id === "guitar") handleAddTrack("guitar", "Guitar / Bass");
+                        else if (opt.id === "bandlab") showBand();
                         else if (opt.id === "upload") openAudioUploadPicker();
                       }}
                       className="flex w-full items-center gap-2.5 rounded-md px-2 py-1.5 text-left hover:bg-[var(--wl-panel-alt)] cursor-pointer"

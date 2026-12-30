@@ -3,7 +3,8 @@
 ## 1. Branding & Cleanup
 - [x] Centralize the studio and library branding in `src/config/brand.ts` and use the supplied YartLab logo (`public/images/yartlabs.webp`)
 - [x] Studio and Library omit the reference app’s social links (Discord, Instagram, Ko-fi) and bottom ad banner
-- [x] Remove all BandLab import hooks, `/api/bandlab-import`, BandLab modal, menu entries, and BandLab guide
+- [x] Replace legacy BandLab login proxy with local song ZIP and stem import
+- [ ] Verify direct transfer from a signed-in BandLab browser session
 - [x] Remove all authentication (login, sign-up, account/profile modals, auth-gated routes, Supabase calls)
 - [x] Remove all multiplayer/collab features (collab link generation, live session syncing, collaborator UI panels, presence, live-rec broadcast)
 - [x] Boot directly into the active studio workspace at `/` (with local Library accessible from the top menu)
