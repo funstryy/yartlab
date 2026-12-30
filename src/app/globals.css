@@ -8,30 +8,30 @@
 
 :root {
   --wl-bg: #020B1F;
-  --wl-bar: #061945;
-  --wl-panel: #08205A;
-  --wl-panel-alt: #0B286D;
-  --wl-surface: #041232;
-  --wl-border: #2A5BC4;
+  --wl-bar: #061A48;
+  --wl-panel: #0B2562;
+  --wl-panel-alt: #133582;
+  --wl-surface: #041335;
+  --wl-border: #2E60CC;
   --wl-accent: #1FD8EE;
-  --wl-accent-strong: #19B8CC;
+  --wl-accent-strong: #19A8C4;
   --wl-accent-ink: #02122B;
   --wl-text: #F0F5FF;
   --wl-text-muted: #A9BDEB;
-  --wl-text-dim: #7F98CC;
-  --wl-grid-line: rgba(42, 91, 196, 0.20);
-  --wl-grid-bar: rgba(42, 91, 196, 0.48);
+  --wl-text-dim: #7492CC;
+  --wl-grid-line: rgba(46, 96, 204, 0.22);
+  --wl-grid-bar: rgba(64, 122, 240, 0.52);
 
   --yart-black: #020B1F;
-  --yart-surface: #08205A;
-  --yart-surface-hover: #0B286D;
+  --yart-surface: #0B2562;
+  --yart-surface-hover: #133582;
   --yart-ink: #F0F5FF;
   --yart-muted: #A9BDEB;
   --yart-white: #ffffff;
   --yart-accent: #1FD8EE;
-  --yart-accent-hover: #19B8CC;
+  --yart-accent-hover: #19A8C4;
   --yart-accent-glow: #1FD8EE;
-  --yart-border: rgba(42, 91, 196, 0.55);
+  --yart-border: rgba(46, 96, 204, 0.65);
 }
 
 @layer base {
@@ -51,57 +51,93 @@
   }
 }
 
+/* Exact WitAnE-Studio hardware bevel surfaces */
+.wl-bar-grad {
+  background: linear-gradient(180deg, color-mix(in srgb, var(--wl-panel) 88%, #1e4bb8) 0%, var(--wl-bar) 100%);
+}
+
+.wl-bevel {
+  background: linear-gradient(180deg, color-mix(in srgb, var(--wl-panel-alt) 92%, #2959c8) 0%, var(--wl-panel) 100%);
+  border: 1px solid var(--wl-border);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14), 0 1px 2px rgba(0, 0, 0, 0.45);
+  border-radius: 4px;
+}
+
+.wl-bevel:hover {
+  border-color: color-mix(in srgb, var(--wl-accent) 75%, white);
+  filter: brightness(1.08);
+}
+
+.wl-bevel-cyan {
+  background: linear-gradient(180deg, color-mix(in srgb, var(--wl-accent) 88%, #ffffff) 0%, var(--wl-accent-strong) 100%);
+  border: 1px solid color-mix(in srgb, var(--wl-accent) 85%, white);
+  color: #ffffff;
+  text-shadow: 0 1px 1px rgba(0, 0, 0, 0.35);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.32), 0 1px 3px rgba(0, 0, 0, 0.45);
+  border-radius: 4px;
+}
+
+.wl-bevel-cyan:hover {
+  filter: brightness(1.08);
+}
+
+.wl-inset {
+  background: var(--wl-bg);
+  border: 1px solid color-mix(in srgb, var(--wl-border) 80%, transparent);
+  box-shadow: inset 0 1px 4px rgba(0, 0, 0, 0.65);
+  border-radius: 4px;
+}
+
 .witane-scanlines {
   background-image: repeating-linear-gradient(
     to bottom,
     rgba(0, 0, 0, 0) 0px,
     rgba(0, 0, 0, 0) 2px,
-    rgba(0, 0, 0, 0.14) 3px,
-    rgba(0, 0, 0, 0.14) 4px
+    rgba(0, 0, 0, 0.13) 3px,
+    rgba(0, 0, 0, 0.13) 4px
   );
 }
 
 input[type="range"].wl-slider {
   -webkit-appearance: none;
   appearance: none;
-  height: 5px;
+  height: 4px;
   border-radius: 999px;
-  background: var(--wl-panel-alt);
+  background: var(--wl-accent);
   outline: none;
 }
 
 input[type="range"].wl-slider::-webkit-slider-thumb {
   -webkit-appearance: none;
   appearance: none;
-  width: 14px;
-  height: 14px;
+  width: 13px;
+  height: 13px;
   border-radius: 999px;
   background: #ffffff;
-  border: 2px solid var(--wl-accent);
+  border: 2px solid #08205A;
   cursor: pointer;
-  box-shadow: 0 0 6px rgba(31, 216, 238, 0.45);
+  box-shadow: 0 0 5px rgba(31, 216, 238, 0.55);
 }
 
 input[type="range"].wl-slider::-moz-range-thumb {
-  width: 14px;
-  height: 14px;
+  width: 13px;
+  height: 13px;
   border-radius: 999px;
   background: #ffffff;
-  border: 2px solid var(--wl-accent);
+  border: 2px solid #08205A;
   cursor: pointer;
 }
 
-/* Crisp custom scrollbars for DAW timeline & panels */
 ::-webkit-scrollbar {
   width: 8px;
   height: 8px;
 }
 ::-webkit-scrollbar-track {
-  background: var(--wl-surface);
+  background: var(--wl-bg);
 }
 ::-webkit-scrollbar-thumb {
   background: var(--wl-border);
-  border-radius: 4px;
+  border-radius: 3px;
 }
 ::-webkit-scrollbar-thumb:hover {
   background: var(--wl-accent);

@@ -280,27 +280,24 @@ export function WitaneLibrary() {
         onChange={handleOpenProjectFile}
       />
 
-      {/* TOP HEADER BAR (Matches WitAnE-Studio Library bar) */}
-      <header className="flex h-11 shrink-0 items-center justify-between border-b border-[var(--wl-border)]/70 bg-[var(--wl-bar)] px-3">
-        <div className="flex items-center gap-2.5">
+      {/* TOP HEADER BAR (Exact 1:1 WitAnE-Studio Library bar) */}
+      <header className="wl-bar-grad flex h-10 shrink-0 items-center justify-between border-b border-[var(--wl-border)] px-3">
+        <div className="flex items-center gap-2">
           <img
             src="/images/yartlab-mark.png"
             alt="YartLab"
-            className="h-7 w-7 rounded-md object-contain"
+            className="h-7 w-7 rounded object-contain"
           />
           <span className="text-[16px] font-bold tracking-tight">
             Yart<span className="text-[var(--wl-accent)]">Lab</span>
           </span>
-          <span className="hidden sm:inline-flex items-center rounded border border-[var(--wl-border)] bg-[var(--wl-surface)] px-1.5 py-0.5 font-mono text-[10px] text-[var(--wl-accent)]">
-            Cashout Studio 3.0
-          </span>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-1.5">
           {isAdmin && (
             <Link
               href="/admin"
-              className="inline-flex items-center gap-1 rounded-md border border-amber-400/60 bg-amber-500/15 px-2.5 py-1 text-[11px] font-bold text-amber-300 hover:bg-amber-500/25 transition"
+              className="wl-bevel inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-bold text-amber-300"
             >
               <Shield className="h-3.5 w-3.5" />
               Admin
@@ -308,12 +305,12 @@ export function WitaneLibrary() {
           )}
           <Link
             href="/studio"
-            className="inline-flex items-center gap-1.5 rounded-md bg-[var(--wl-accent)] px-3 py-1 text-[12px] font-bold text-[var(--wl-accent-ink)] hover:brightness-110 transition sm:hidden"
+            className="wl-bevel-cyan inline-flex items-center gap-1.5 px-3 py-1 text-[11px] font-bold sm:hidden"
           >
             <Play className="h-3 w-3 fill-current" /> Studio
           </Link>
-          {user && (
-            <div className="hidden sm:flex items-center gap-2 rounded-md border border-[var(--wl-border)]/70 bg-[var(--wl-surface)] px-2.5 py-1 text-[11px]">
+          {user ? (
+            <div className="wl-bevel hidden sm:flex items-center gap-2 px-2.5 py-1 text-[11px]">
               <span className="font-semibold text-[var(--wl-text)]">@{user.handle}</span>
               <button
                 type="button"
@@ -324,12 +321,19 @@ export function WitaneLibrary() {
                 <LogOut className="h-3.5 w-3.5" />
               </button>
             </div>
+          ) : (
+            <Link
+              href="/login"
+              className="wl-bevel hidden sm:inline-flex items-center gap-1.5 px-3 py-1 text-[11px] font-semibold text-[var(--wl-text)]"
+            >
+              Sign in (Collab & Cloud)
+            </Link>
           )}
           <button
             type="button"
             onClick={() => setSettingsOpen((v) => !v)}
             aria-label="Settings"
-            className="flex h-8 w-8 items-center justify-center rounded-md border border-[var(--wl-border)] bg-[var(--wl-panel)] text-[var(--wl-text)] hover:border-[var(--wl-accent)] hover:text-[var(--wl-accent)] transition cursor-pointer"
+            className="wl-bevel flex h-7 w-7 items-center justify-center text-[var(--wl-text)] cursor-pointer"
           >
             <Settings className="h-4 w-4" />
           </button>
@@ -338,13 +342,13 @@ export function WitaneLibrary() {
 
       {/* BODY: Desktop Sidebar + Main Content */}
       <div className="flex flex-1 min-h-0">
-        {/* LEFT SIDEBAR (Desktop) */}
-        <aside className="hidden sm:flex w-52 shrink-0 flex-col justify-between border-r border-[var(--wl-border)]/60 bg-[var(--wl-surface)] p-3">
-          <div className="space-y-4">
+        {/* LEFT SIDEBAR (Exact WitAnE-Studio sidebar) */}
+        <aside className="hidden sm:flex w-48 shrink-0 flex-col justify-between border-r border-[var(--wl-border)]/70 bg-[var(--wl-bg)] p-2.5">
+          <div className="space-y-3">
             <button
               type="button"
               onClick={() => setNewProjectModalOpen(true)}
-              className="flex h-10 w-full items-center justify-center gap-2 rounded-lg bg-[var(--wl-accent)] text-[13px] font-bold text-[var(--wl-accent-ink)] shadow-[0_0_18px_rgba(31,216,238,0.28)] hover:brightness-110 transition cursor-pointer"
+              className="wl-bevel-cyan flex h-9 w-full items-center justify-center gap-2 text-[13px] font-bold cursor-pointer"
             >
               <Plus className="h-4 w-4 stroke-[2.8]" /> New project
             </button>
@@ -362,10 +366,10 @@ export function WitaneLibrary() {
                     key={item.id}
                     type="button"
                     onClick={() => setActiveTab(item.id)}
-                    className={`flex w-full items-center gap-2.5 rounded-md px-3 py-2 text-[12px] font-semibold transition cursor-pointer ${
+                    className={`flex w-full items-center gap-2.5 px-2.5 py-1.5 text-[12px] font-semibold transition cursor-pointer ${
                       active
-                        ? "border border-[var(--wl-accent)]/70 bg-[var(--wl-panel)] text-[var(--wl-text)]"
-                        : "border border-transparent text-[var(--wl-text-muted)] hover:bg-[var(--wl-panel)]/50 hover:text-[var(--wl-text)]"
+                        ? "wl-bevel text-[var(--wl-text)]"
+                        : "rounded text-[var(--wl-text-muted)] hover:bg-[var(--wl-panel)]/40 hover:text-[var(--wl-text)]"
                     }`}
                   >
                     <Icon className="h-4 w-4 text-[var(--wl-accent)]" />
@@ -379,7 +383,7 @@ export function WitaneLibrary() {
               <button
                 type="button"
                 onClick={() => setBandLabOpen(true)}
-                className="flex w-full items-center gap-2.5 rounded-md px-3 py-1.5 text-[12px] text-[var(--wl-text-muted)] hover:bg-[var(--wl-panel)]/60 hover:text-[var(--wl-text)] transition cursor-pointer"
+                className="flex w-full items-center gap-2.5 rounded px-2.5 py-1.5 text-[12px] text-[var(--wl-text-muted)] hover:bg-[var(--wl-panel)]/50 hover:text-[var(--wl-text)] transition cursor-pointer"
               >
                 <CloudUpload className="h-4 w-4 text-[var(--wl-accent)]" />
                 <span>Import from BandLab</span>
@@ -387,7 +391,7 @@ export function WitaneLibrary() {
               <button
                 type="button"
                 onClick={() => fileInputRef.current?.click()}
-                className="flex w-full items-center gap-2.5 rounded-md px-3 py-1.5 text-[12px] text-[var(--wl-text-muted)] hover:bg-[var(--wl-panel)]/60 hover:text-[var(--wl-text)] transition cursor-pointer"
+                className="flex w-full items-center gap-2.5 rounded px-2.5 py-1.5 text-[12px] text-[var(--wl-text-muted)] hover:bg-[var(--wl-panel)]/50 hover:text-[var(--wl-text)] transition cursor-pointer"
               >
                 <FolderOpen className="h-4 w-4 text-[var(--wl-accent)]" />
                 <span>Open a project file</span>
@@ -395,7 +399,7 @@ export function WitaneLibrary() {
               <button
                 type="button"
                 onClick={() => setActiveModal("fl-guide")}
-                className="flex w-full items-center gap-2.5 rounded-md px-3 py-1.5 text-[12px] text-[var(--wl-text-muted)] hover:bg-[var(--wl-panel)]/60 hover:text-[var(--wl-text)] transition cursor-pointer"
+                className="flex w-full items-center gap-2.5 rounded px-2.5 py-1.5 text-[12px] text-[var(--wl-text-muted)] hover:bg-[var(--wl-panel)]/50 hover:text-[var(--wl-text)] transition cursor-pointer"
               >
                 <Music className="h-4 w-4 text-[var(--wl-accent)]" />
                 <span>From FL Studio</span>
@@ -403,7 +407,7 @@ export function WitaneLibrary() {
               <button
                 type="button"
                 onClick={() => setCollabModalOpen(true)}
-                className="flex w-full items-center gap-2.5 rounded-md px-3 py-1.5 text-[12px] text-[var(--wl-text-muted)] hover:bg-[var(--wl-panel)]/60 hover:text-[var(--wl-text)] transition cursor-pointer"
+                className="flex w-full items-center gap-2.5 rounded px-2.5 py-1.5 text-[12px] text-[var(--wl-text-muted)] hover:bg-[var(--wl-panel)]/50 hover:text-[var(--wl-text)] transition cursor-pointer"
               >
                 <Link2 className="h-4 w-4 text-[var(--wl-accent)]" />
                 <span>Open a collab link</span>
@@ -411,17 +415,14 @@ export function WitaneLibrary() {
             </div>
           </div>
 
-          <div className="space-y-1.5 pt-4 border-t border-[var(--wl-border)]/40">
+          <div className="space-y-1.5 pt-3 border-t border-[var(--wl-border)]/40">
             <Link
               href="/studio"
-              className="flex w-full items-center justify-center gap-2 rounded-md border border-[var(--wl-border)] bg-[var(--wl-panel)] py-2 text-[12px] font-semibold text-[var(--wl-text)] hover:border-[var(--wl-accent)] transition"
+              className="wl-bevel flex w-full items-center justify-center gap-2 py-1.5 text-[12px] font-semibold text-[var(--wl-text)]"
             >
               <Sliders className="h-3.5 w-3.5 text-[var(--wl-accent)]" />
-              Open Studio DAW
+              Open Studio
             </Link>
-            <div className="text-center text-[10px] text-[var(--wl-text-dim)]">
-              YartLab · Cashout Studio 3.0.0
-            </div>
           </div>
         </aside>
 

@@ -564,10 +564,10 @@ export function InstrumentPanel({
   const [pressedMidi, setPressedMidi] = useState<number | null>(null);
 
   const patchId = track?.instrumentPatchId ?? "piano";
-  const octaves = [2 + octaveOffset, 3 + octaveOffset, 4 + octaveOffset, 5 + octaveOffset];
+  const octaves = [1 + octaveOffset, 2 + octaveOffset, 3 + octaveOffset, 4 + octaveOffset, 5 + octaveOffset];
   const typingWhite: Record<string, string> = {
     "3-C": "A", "3-D": "S", "3-E": "D", "3-F": "F", "3-G": "G", "3-A": "H", "3-B": "J",
-    "4-C": "K", "4-D": "L", "4-E": ";",
+    "4-C": "K", "4-D": "L", "4-E": ";", "4-F": "'",
   };
   const typingBlack: Record<string, string> = {
     "3-C#": "W", "3-D#": "E", "3-F#": "T", "3-G#": "Y", "3-A#": "U",
@@ -648,9 +648,9 @@ export function InstrumentPanel({
             { semi: 8, name: "G#", left: 68 },
             { semi: 10, name: "A#", left: 82.2 },
           ];
-          const relOct = 2 + octIdx;
+          const relOct = 1 + octIdx;
           return (
-            <div key={oct} className="relative flex flex-1 min-w-[230px] h-full">
+            <div key={oct} className="relative flex flex-1 min-w-[205px] h-full">
               {whiteOffsets.map((semi, wi) => {
                 const midi = baseMidi + semi;
                 const noteName = WHITE_KEYS[wi];

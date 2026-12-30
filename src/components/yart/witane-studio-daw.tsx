@@ -1246,7 +1246,7 @@ export function WitaneStudioDaw() {
       />
 
       {/* 1. TOP MENU BAR (Exact WitAnE-Studio Bar) */}
-      <header className="relative z-40 flex h-9 shrink-0 items-center justify-between border-b border-[var(--wl-border)]/80 bg-[var(--wl-bar)] px-2 text-[12px]">
+      <header className="wl-bar-grad relative z-40 flex h-9 shrink-0 items-center justify-between border-b border-[var(--wl-border)] px-2 text-[12px]">
         <div className="flex items-center gap-1">
           <Link href="/" className="flex items-center gap-1.5 pr-2 font-bold">
             <img src="/images/yartlab-mark.png" alt="YartLab" className="h-6 w-6 rounded object-contain" />
@@ -2188,7 +2188,7 @@ export function WitaneStudioDaw() {
         </div>
 
         {/* Bottom Dock Tab Strip */}
-        <div className="hidden md:flex h-9 shrink-0 items-center justify-between border-t border-[var(--wl-border)]/80 bg-[var(--wl-bar)] px-2 text-[11px]">
+        <div className="wl-bar-grad hidden md:flex h-9 shrink-0 items-center justify-between border-t border-[var(--wl-border)] px-2 text-[11px]">
           <div className="flex items-center gap-1">
             {[
               { id: "intune" as const, label: "In Tune", icon: Sparkles },
@@ -2207,10 +2207,8 @@ export function WitaneStudioDaw() {
                   key={tab.id}
                   type="button"
                   onClick={() => setDockTab(tab.id)}
-                  className={`inline-flex h-7 items-center gap-1.5 rounded border px-2.5 font-semibold transition cursor-pointer ${
-                    active
-                      ? "border-[var(--wl-accent)] bg-[var(--wl-accent)] text-[var(--wl-accent-ink)]"
-                      : "border-[var(--wl-border)] bg-[var(--wl-panel)] text-[var(--wl-text)] hover:border-[var(--wl-accent)]"
+                  className={`inline-flex h-7 items-center gap-1.5 px-2.5 font-semibold transition cursor-pointer ${
+                    active ? "wl-bevel-cyan" : "wl-bevel text-[var(--wl-text)]"
                   }`}
                 >
                   <Icon className="h-3.5 w-3.5" />
@@ -2220,19 +2218,19 @@ export function WitaneStudioDaw() {
             })}
           </div>
 
-          <div className="flex items-center gap-2">
-            <span className="font-mono text-[10px] text-[var(--wl-text-dim)]">48 kHz, 12 ms · CPU 2%</span>
+          <div className="flex items-center gap-1.5">
+            <span className="font-mono text-[10px] text-[var(--wl-text-dim)] mr-1">48 kHz, 12 ms · CPU 2%</span>
             <button
               type="button"
               onClick={() => setNotesOpen((v) => !v)}
-              className="inline-flex h-7 items-center gap-1 rounded border border-[var(--wl-border)] bg-[var(--wl-panel)] px-2.5 font-semibold hover:border-[var(--wl-accent)] cursor-pointer"
+              className="wl-bevel inline-flex h-7 items-center gap-1 px-2.5 font-semibold cursor-pointer"
             >
               <StickyNote className="h-3.5 w-3.5 text-[var(--wl-accent)]" /> Notes
             </button>
             <button
               type="button"
               onClick={() => setSettingsModal("shortcuts")}
-              className="inline-flex h-7 items-center gap-1 rounded border border-[var(--wl-border)] bg-[var(--wl-panel)] px-2.5 font-semibold hover:border-[var(--wl-accent)] cursor-pointer"
+              className="wl-bevel inline-flex h-7 items-center gap-1 px-2.5 font-semibold cursor-pointer"
             >
               <Keyboard className="h-3.5 w-3.5 text-[var(--wl-accent)]" /> Shortcuts
             </button>
