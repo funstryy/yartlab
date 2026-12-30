@@ -1,0 +1,1384 @@
+/* eslint-disable @next/next/no-img-element */
+"use client";
+
+import React, { useEffect, useMemo, useRef, useState } from "react";
+import {
+  ChevronLeft,
+  ChevronRight,
+  Copy,
+  Headphones,
+  Plus,
+  Sparkles,
+  X,
+} from "lucide-react";
+import { yartAudio } from "@/lib/audio-engine";
+import {
+  DEFAULT_AUTOPITCH,
+  getAllFxPlugins,
+  createModuleInstance,
+  type FxModuleInstance,
+} from "@/lib/plugins-and-presets";
+import type { DawTrack, DrumRows, MidiNote, TimelineClip } from "@/lib/projects-store";
+import { WitaneKnob } from "@/components/yart/witane-knob";
+
+const KEYS = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"];
+const WHITE_KEYS = ["C", "D", "E", "F", "G", "A", "B"];
+const BLACK_KEY_OFFSETS: Array<{ note: string; leftPct: number }> = [
+  { note: "C#", leftPct: 9.5 },
+  { note: "D#", leftPct: 24 },
+  { note: "F#", leftPct: 52.5 },
+  { note: "G#", leftPct: 66.8 },
+  { note: "A#", leftPct: 81.2 },
+];
+
+const SCALES = ["Minor", "Major", "Chromatic", "Pentatonic"];
+
+const INSTRUMENT_PATCHES: Array<{
+  id: string;
+  label: string;
+  voice: "piano" | "synth" | "bass" | "guitar" | "pad";
+}> = [
+  { id: "piano", label: "Studio Piano", voice: "piano" },
+  { id: "synth", label: "Analog Synth", voice: "synth" },
+  { id: "bass", label: "808 Sub Bass", voice: "bass" },
+  { id: "guitar", label: "Electric Guitar", voice: "guitar" },
+  { id: "pad", label: "Warm Pad", voice: "pad" },
+];
+
+const FX_PRESETS: Array<{ name: string; pluginIds: string[] }> = [
+  { name: "Clean Pop Vocal", pluginIds: ["noise-gate", "fb-comp", "graphic-eq", "studio-reverb"] },
+  { name: "Rap Lead Punch", pluginIds: ["fb-comp", "de-esser", "tube-sat", "delay-echo"] },
+  { name: "Dreamy Reverb Vox", pluginIds: ["fb-comp", "chorus-ens", "studio-reverb", "delay-echo"] },
+  { name: "808 Heavy Bus", pluginIds: ["tube-sat", "graphic-eq", "fb-comp"] },
+];
+
+export const MASTERING_CARDS = [
+  { id: "even", engineId: "universal", name: "Even", desc: "Balanced and transparent. A safe start for anything." },
+  { id: "blaze", engineId: "fire", name: "Blaze", desc: "Loud and forward with a hot top end." },
+  { id: "glass", engineId: "clarity", name: "Glass", desc: "Clear, airy and detailed." },
+  { id: "reel", engineId: "tape", name: "Reel", desc: "Tape warmth with rounded peaks." },
+  { id: "natural", engineId: "universal", name: "Natural", desc: "Barely there. Keeps your dynamics." },
+  { id: "screen", engineId: "clarity", name: "Screen", desc: "Deep, wide and dramatic." },
+  { id: "orbit", engineId: "tape", name: "Orbit", desc: "Extra stereo space." },
+  { id: "knuckle", engineId: "fire", name: "Knuckle", desc: "Hard-hitting lows and snappy drums." },
+] as const;
+
+export const DRUM_LANES: Array<{
+  key: keyof DrumRows;
+  label: string;
+  kbd: string;
+  inst: "kick" | "snare" | "hihat" | "openhat" | "clap" | "perc";
+}> = [
+  { key: "openhat", label: "Open hat", kbd: "K", inst: "openhat" },
+  { key: "hihat", label: "Closed hat", kbd: "J", inst: "hihat" },
+  { key: "perc", label: "Cowbell", kbd: "E", inst: "perc" },
+  { key: "clap", label: "Clap", kbd: "I", inst: "clap" },
+  { key: "snare", label: "Snare", kbd: "F", inst: "snare" },
+  { key: "kick", label: "Kick", kbd: "A", inst: "kick" },
+];
+
+export function emptyDrumPattern(): DrumRows {
+  return {
+    kick: Array(16).fill(false),
+    snare: Array(16).fill(false),
+    hihat: Array(16).fill(false),
+    openhat: Array(16).fill(false),
+    clap: Array(16).fill(false),
+    perc: Array(16).fill(false),
+  };
+}
+
+export function starterDrumPattern(style: "trap" | "boombap" | "house"): DrumRows {
+  const p = emptyDrumPattern();
+  if (style === "trap") {
+    [0, 6, 10].forEach((i) => (p.kick[i] = true));
+    [4, 12].forEach((i) => (p.clap[i] = true));
+    [0, 2, 4, 6, 8, 9, 10, 12, 14, 15].forEach((i) => (p.hihat[i] = true));
+    p.openhat[14] = true;
+  } else if (style === "boombap") {
+    [0, 7, 10].forEach((i) => (p.kick[i] = true));
+    [4, 12].forEach((i) => (p.snare[i] = true));
+    [0, 2, 4, 6, 8, 10, 12, 14].forEach((i) => (p.hihat[i] = true));
+  } else {
+    [0, 4, 8, 12].forEach((i) => (p.kick[i] = true));
+    [4, 12].forEach((i) => (p.clap[i] = true));
+    [2, 6, 10, 14].forEach((i) => (p.openhat[i] = true));
+  }
+  return p;
+}
+
+function gainToDb(vol: number): string {
+  if (vol <= 0.001) return "-inf";
+  const db = 20 * Math.log10(vol / 0.85);
+  return `${db >= 0 ? "+" : ""}${db.toFixed(0)} dB`;
+}
+
+// =========================================================================
+// 1. IN TUNE PANEL (1:1 WitAnE-Studio step_62_shot_5.png)
+// =========================================================================
+export function InTunePanel({
+  track,
+  metronomeOn,
+  onToggleMetronome,
+  onUpdateTrack,
+  onFlash,
+}: {
+  track: DawTrack;
+  metronomeOn: boolean;
+  onToggleMetronome: () => void;
+  onUpdateTrack: (patch: Partial<DawTrack>) => void;
+  onFlash: (msg: string) => void;
+}) {
+  const ap = track.autoPitch ?? DEFAULT_AUTOPITCH;
+  const [tideMode, setTideMode] = useState(false);
+  const [hearMe, setHearMe] = useState(false);
+  const [flex, setFlex] = useState(0);
+  const [natural, setNatural] = useState(0);
+  const [formant, setFormant] = useState(0);
+  const [transpose, setTranspose] = useState(0);
+  const [revSend, setRevSend] = useState(0);
+  const [delSend, setDelSend] = useState(0);
+  const monitorStreamRef = useRef<MediaStream | null>(null);
+  const monitorSrcRef = useRef<MediaStreamAudioSourceNode | null>(null);
+
+  useEffect(() => {
+    return () => {
+      monitorSrcRef.current?.disconnect();
+      monitorStreamRef.current?.getTracks().forEach((t) => t.stop());
+    };
+  }, []);
+
+  const toggleHearMe = async () => {
+    if (hearMe) {
+      monitorSrcRef.current?.disconnect();
+      monitorStreamRef.current?.getTracks().forEach((t) => t.stop());
+      monitorSrcRef.current = null;
+      monitorStreamRef.current = null;
+      setHearMe(false);
+      return;
+    }
+    try {
+      const ctx = yartAudio.ensureContext();
+      if (!ctx) return;
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const src = ctx.createMediaStreamSource(stream);
+      src.connect(ctx.destination);
+      monitorStreamRef.current = stream;
+      monitorSrcRef.current = src;
+      setHearMe(true);
+      onFlash("Live mic monitoring ON (use headphones to avoid feedback)");
+    } catch {
+      onFlash("Microphone permission needed for Hear me.");
+    }
+  };
+
+  const setAp = (patch: Partial<NonNullable<DawTrack["autoPitch"]>>) => {
+    onUpdateTrack({ autoPitch: { ...ap, ...patch } });
+  };
+
+  const strength = ap.strength ?? 85;
+  const arcR = 46;
+  const arcCirc = 2 * Math.PI * arcR;
+  const arcTotal = arcCirc * 0.78;
+  const arcOffset = arcTotal * (1 - strength / 100);
+
+  return (
+    <div className="flex h-full items-stretch justify-between gap-3 overflow-x-auto">
+      {/* Left column: Input level, Hear me, Count in, Track gain */}
+      <div className="flex w-44 shrink-0 flex-col justify-between rounded-md border border-[var(--wl-border)]/50 bg-[var(--wl-bar)]/50 p-2 text-[11px]">
+        <div className="space-y-1.5">
+          <div className="flex items-center justify-between text-[10px]">
+            <span className="text-[var(--wl-text-muted)]">Input level</span>
+            <span className="text-[var(--wl-text-dim)]">{hearMe ? "Live" : "Ready"}</span>
+          </div>
+          <div className="flex gap-[2px] h-2">
+            {Array.from({ length: 18 }, (_, i) => (
+              <div
+                key={i}
+                className="flex-1 rounded-[1px]"
+                style={{
+                  backgroundColor:
+                    hearMe && i < 10
+                      ? i > 13
+                        ? "#ef4444"
+                        : "var(--wl-accent)"
+                      : "var(--wl-panel-alt)",
+                }}
+              />
+            ))}
+          </div>
+          <div className="grid grid-cols-2 gap-1.5 pt-1">
+            <button
+              type="button"
+              onClick={() => void toggleHearMe()}
+              className={`inline-flex items-center justify-center gap-1 rounded border py-1 text-[10px] font-semibold cursor-pointer ${
+                hearMe
+                  ? "border-[var(--wl-accent)] bg-[var(--wl-accent)] text-[var(--wl-accent-ink)]"
+                  : "border-[var(--wl-border)] bg-[var(--wl-panel)]"
+              }`}
+            >
+              <Headphones className="h-3 w-3" /> Hear me
+            </button>
+            <button
+              type="button"
+              onClick={onToggleMetronome}
+              className={`rounded border py-1 text-[10px] font-semibold cursor-pointer ${
+                metronomeOn
+                  ? "border-[var(--wl-accent)] bg-[var(--wl-accent)] text-[var(--wl-accent-ink)]"
+                  : "border-[var(--wl-border)] bg-[var(--wl-panel)]"
+              }`}
+            >
+              Count in
+            </button>
+          </div>
+        </div>
+        <div className="space-y-1">
+          <div className="flex justify-between text-[10px]">
+            <span className="text-[var(--wl-text-muted)]">Track gain</span>
+            <span className="font-mono">{gainToDb(track.volume)}</span>
+          </div>
+          <input
+            type="range"
+            min={0}
+            max={1.2}
+            step={0.01}
+            value={track.volume}
+            onChange={(e) => {
+              const v = Number(e.target.value);
+              onUpdateTrack({ volume: v });
+              yartAudio.updateTrackMix(track.id, v, track.pan, !track.muted);
+            }}
+            className="wl-slider w-full"
+          />
+        </div>
+      </div>
+
+      {/* Center-Left: Top toggles + Pitch Visualizer */}
+      <div className="flex w-56 shrink-0 flex-col gap-1.5">
+        <div className="flex items-center gap-1.5">
+          <button
+            type="button"
+            onClick={() => setAp({ enabled: !ap.enabled })}
+            className={`rounded border px-2 py-0.5 text-[10px] font-bold cursor-pointer ${
+              ap.enabled
+                ? "border-[var(--wl-accent)] bg-[var(--wl-accent)] text-[var(--wl-accent-ink)]"
+                : "border-[var(--wl-border)] bg-[var(--wl-panel)] text-[var(--wl-text-muted)]"
+            }`}
+          >
+            {ap.enabled ? "In Tune ON" : "In Tune OFF"}
+          </button>
+          <button
+            type="button"
+            onClick={() => setTideMode((v) => !v)}
+            className={`rounded border px-2 py-0.5 text-[10px] font-semibold cursor-pointer ${
+              tideMode
+                ? "border-[var(--wl-accent)] bg-[var(--wl-panel-alt)] text-[var(--wl-accent)]"
+                : "border-[var(--wl-border)] bg-[var(--wl-panel)] text-[var(--wl-text-muted)]"
+            }`}
+          >
+            Tide mode
+          </button>
+        </div>
+        <select
+          value={ap.effectName ?? "Classic"}
+          onChange={(e) =>
+            setAp({
+              enabled: true,
+              effectName: e.target.value as NonNullable<DawTrack["autoPitch"]>["effectName"],
+            })
+          }
+          className="rounded border border-[var(--wl-border)] bg-[var(--wl-panel)] px-2 py-1 text-[11px] outline-none"
+        >
+          {["Classic", "Modern Rap", "Natural", "Robot", "Duet", "Big Harmony", "Telephone", "Chip", "Gorgon"].map(
+            (st) => (
+              <option key={st} value={st}>
+                Style: {st}
+              </option>
+            ),
+          )}
+        </select>
+        <div className="flex flex-1 items-center justify-center rounded border border-[var(--wl-border)]/70 bg-[var(--wl-bg)]/80 px-3 text-center">
+          <div className="flex flex-col items-center gap-1">
+            <img src="/images/yartlab-mark.png" alt="" className="h-9 w-9 rounded object-contain opacity-90" />
+            <div className="text-[11px] font-bold">
+              {ap.enabled ? `Locked to ${ap.key} ${ap.scale}` : "Switch In Tune on"}
+            </div>
+            <div className="text-[9px] text-[var(--wl-text-dim)]">
+              {ap.enabled ? `${ap.effectName ?? "Classic"} · ${strength}%` : "Your pitch trace shows here"}
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {/* Center: Big 85% Hard Circular Dial */}
+      <div className="flex w-36 shrink-0 flex-col items-center justify-center gap-1">
+        <span className="text-[11px] font-bold tracking-widest text-[var(--wl-text-muted)]">IN TUNE</span>
+        <div
+          className="relative flex h-28 w-28 items-center justify-center cursor-ns-resize"
+          onMouseDown={(e) => {
+            e.preventDefault();
+            const startY = e.clientY;
+            const startVal = strength;
+            const onMove = (me: MouseEvent) => {
+              const next = Math.max(0, Math.min(100, Math.round(startVal + (startY - me.clientY) * 0.7)));
+              setAp({ enabled: true, strength: next });
+            };
+            const onUp = () => {
+              window.removeEventListener("mousemove", onMove);
+              window.removeEventListener("mouseup", onUp);
+            };
+            window.addEventListener("mousemove", onMove);
+            window.addEventListener("mouseup", onUp);
+          }}
+        >
+          <svg width={112} height={112} viewBox="0 0 112 112">
+            <circle
+              cx={56}
+              cy={56}
+              r={arcR}
+              fill="var(--wl-panel)"
+              stroke="var(--wl-border)"
+              strokeWidth={7}
+              strokeDasharray={`${arcTotal} ${arcCirc}`}
+              transform="rotate(130 56 56)"
+              strokeLinecap="round"
+            />
+            <circle
+              cx={56}
+              cy={56}
+              r={arcR}
+              fill="none"
+              stroke="var(--wl-accent)"
+              strokeWidth={7}
+              strokeDasharray={`${arcTotal} ${arcCirc}`}
+              strokeDashoffset={arcOffset}
+              transform="rotate(130 56 56)"
+              strokeLinecap="round"
+            />
+          </svg>
+          <div className="absolute inset-0 flex flex-col items-center justify-center">
+            <span className="font-mono text-lg font-bold text-[var(--wl-accent)]">{strength}%</span>
+          </div>
+        </div>
+        <span className="text-[11px] font-bold">
+          {strength >= 75 ? "Hard" : strength >= 40 ? "Medium" : "Soft"}
+        </span>
+      </div>
+
+      {/* Right: Scale dropdown + Piano-shaped 12-note selector + 5 rotary knobs */}
+      <div className="flex flex-1 min-w-[270px] flex-col justify-between gap-2">
+        <div className="flex items-center gap-2">
+          <span className="text-[11px] text-[var(--wl-text-muted)]">Scale</span>
+          <select
+            value={ap.key}
+            onChange={(e) => setAp({ enabled: true, key: e.target.value })}
+            className="rounded border border-[var(--wl-border)] bg-[var(--wl-panel)] px-2 py-0.5 text-[11px]"
+          >
+            {KEYS.map((k) => (
+              <option key={k} value={k}>
+                {k}
+              </option>
+            ))}
+          </select>
+          <select
+            value={ap.scale}
+            onChange={(e) =>
+              setAp({ enabled: true, scale: e.target.value as NonNullable<DawTrack["autoPitch"]>["scale"] })
+            }
+            className="flex-1 rounded border border-[var(--wl-border)] bg-[var(--wl-panel)] px-2 py-0.5 text-[11px]"
+          >
+            {SCALES.map((s) => (
+              <option key={s} value={s}>
+                {s}
+              </option>
+            ))}
+          </select>
+          <button
+            type="button"
+            onClick={() => {
+              setAp({ enabled: true, key: "C", scale: "Minor" });
+              onFlash("Detected key: C Minor");
+            }}
+            className="rounded border border-[var(--wl-border)] bg-[var(--wl-panel)] px-2.5 py-0.5 text-[10px] font-semibold hover:border-[var(--wl-accent)] cursor-pointer"
+          >
+            Find my key
+          </button>
+        </div>
+
+        {/* Piano-shaped 12-note selector (exact WitAnE layout) */}
+        <div className="relative h-14 w-full max-w-xs mx-auto">
+          <div className="grid grid-cols-7 gap-1 h-full pt-6">
+            {WHITE_KEYS.map((n) => (
+              <button
+                key={n}
+                type="button"
+                onClick={() => setAp({ enabled: true, key: n })}
+                className={`rounded border text-[10px] font-bold cursor-pointer ${
+                  ap.key === n
+                    ? "border-[var(--wl-accent)] bg-[var(--wl-accent)] text-[var(--wl-accent-ink)]"
+                    : "border-[var(--wl-border)] bg-[var(--wl-panel)] hover:border-[var(--wl-accent)]"
+                }`}
+              >
+                {n}
+              </button>
+            ))}
+          </div>
+          {BLACK_KEY_OFFSETS.map((bk) => (
+            <button
+              key={bk.note}
+              type="button"
+              onClick={() => setAp({ enabled: true, key: bk.note })}
+              style={{ left: `${bk.leftPct}%` }}
+              className={`absolute top-0 h-6 w-8 rounded border text-[9px] font-bold cursor-pointer ${
+                ap.key === bk.note
+                  ? "border-[var(--wl-accent)] bg-[var(--wl-accent)] text-[var(--wl-accent-ink)]"
+                  : "border-[var(--wl-border)] bg-[var(--wl-bar)] hover:border-[var(--wl-accent)]"
+              }`}
+            >
+              {bk.note}
+            </button>
+          ))}
+        </div>
+
+        {/* 5 Rotary Knobs: Amount, Flex, Natural, Formant, Transpose */}
+        <div className="flex items-center justify-around gap-2">
+          <WitaneKnob label="Amount" value={strength} min={0} max={100} defaultValue={85} valueLabel={`${strength}%`} onChange={(v) => setAp({ enabled: true, strength: Math.round(v) })} />
+          <WitaneKnob label="Flex" value={flex} min={0} max={100} defaultValue={0} valueLabel={`${Math.round(flex)}%`} onChange={setFlex} />
+          <WitaneKnob label="Natural" value={natural} min={0} max={100} defaultValue={0} valueLabel={`${Math.round(natural)}%`} onChange={setNatural} />
+          <WitaneKnob label="Formant" value={formant} min={-12} max={12} defaultValue={0} valueLabel={`${Math.round(formant)} st`} onChange={setFormant} />
+          <WitaneKnob label="Transpose" value={transpose} min={-12} max={12} defaultValue={0} valueLabel={`${Math.round(transpose)} st`} onChange={setTranspose} />
+        </div>
+      </div>
+
+      {/* Far-Right Channel Strip: Volume + Pan/Reverb/Delay */}
+      <div className="hidden xl:flex w-36 shrink-0 flex-col items-center justify-between border-l border-[var(--wl-border)]/50 pl-3">
+        <div className="flex items-center gap-2 flex-1">
+          <input
+            type="range"
+            min={0}
+            max={1.2}
+            step={0.01}
+            value={track.volume}
+            onChange={(e) => {
+              const v = Number(e.target.value);
+              onUpdateTrack({ volume: v });
+              yartAudio.updateTrackMix(track.id, v, track.pan, !track.muted);
+            }}
+            className="wl-slider w-24 -rotate-90"
+          />
+        </div>
+        <div className="text-[10px] font-mono text-[var(--wl-text-muted)]">Vol {gainToDb(track.volume)}</div>
+        <div className="flex items-center gap-2 pt-1">
+          <WitaneKnob size={26} label="Pan" value={track.pan} min={-1} max={1} defaultValue={0} onChange={(p) => { onUpdateTrack({ pan: p }); yartAudio.updateTrackMix(track.id, track.volume, p, !track.muted); }} />
+          <WitaneKnob size={26} label="Rev" value={revSend} min={0} max={100} defaultValue={0} onChange={setRevSend} />
+          <WitaneKnob size={26} label="Del" value={delSend} min={0} max={100} defaultValue={0} onChange={setDelSend} />
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// =========================================================================
+// 2. INSTRUMENT PANEL (Real Black & White 4-Octave Keyboard — step_30_shot_1.png)
+// =========================================================================
+export function InstrumentPanel({
+  track,
+  octaveOffset,
+  onChangeOctave,
+  typingOn,
+  onToggleTyping,
+  onChangePatch,
+  onNotePlay,
+}: {
+  track: DawTrack | null;
+  octaveOffset: number;
+  onChangeOctave: (next: number) => void;
+  typingOn: boolean;
+  onToggleTyping: () => void;
+  onChangePatch: (patchId: string) => void;
+  onNotePlay: (midi: number, velocity: number, chords: boolean) => void;
+}) {
+  const [chords, setChords] = useState(false);
+  const [sustain, setSustain] = useState(false);
+  const [velocity, setVelocity] = useState(100);
+  const [pressedMidi, setPressedMidi] = useState<number | null>(null);
+
+  const patchId = track?.instrumentPatchId ?? "piano";
+  const octaves = [2 + octaveOffset, 3 + octaveOffset, 4 + octaveOffset, 5 + octaveOffset];
+  const typingWhite: Record<string, string> = {
+    "3-C": "A", "3-D": "S", "3-E": "D", "3-F": "F", "3-G": "G", "3-A": "H", "3-B": "J",
+    "4-C": "K", "4-D": "L", "4-E": ";",
+  };
+  const typingBlack: Record<string, string> = {
+    "3-C#": "W", "3-D#": "E", "3-F#": "T", "3-G#": "Y", "3-A#": "U",
+    "4-C#": "O", "4-D#": "P",
+  };
+
+  const trigger = (midi: number) => {
+    setPressedMidi(midi);
+    onNotePlay(midi, velocity / 100, chords);
+    setTimeout(() => setPressedMidi((cur) => (cur === midi ? null : cur)), 180);
+  };
+
+  return (
+    <div className="flex h-full flex-col gap-2">
+      <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+        <div className="flex flex-wrap items-center gap-1.5">
+          <select
+            value={patchId}
+            onChange={(e) => onChangePatch(e.target.value)}
+            className="rounded border border-[var(--wl-border)] bg-[var(--wl-panel)] px-2.5 py-1 text-[11px] font-bold outline-none"
+          >
+            {INSTRUMENT_PATCHES.map((p) => (
+              <option key={p.id} value={p.id}>
+                {p.label}
+              </option>
+            ))}
+          </select>
+          <div className="flex items-center gap-1 rounded border border-[var(--wl-border)] bg-[var(--wl-panel)] px-2 py-0.5">
+            <span className="text-[var(--wl-text-muted)]">Octave</span>
+            <button type="button" onClick={() => onChangeOctave(Math.max(-2, octaveOffset - 1))} className="px-1 font-bold hover:text-[var(--wl-accent)] cursor-pointer">−</button>
+            <span className="font-mono font-bold">{3 + octaveOffset}</span>
+            <button type="button" onClick={() => onChangeOctave(Math.min(2, octaveOffset + 1))} className="px-1 font-bold hover:text-[var(--wl-accent)] cursor-pointer">+</button>
+          </div>
+          <button
+            type="button"
+            onClick={() => setSustain((v) => !v)}
+            className={`rounded border px-2.5 py-0.5 font-semibold cursor-pointer ${
+              sustain ? "border-[var(--wl-accent)] bg-[var(--wl-accent)] text-[var(--wl-accent-ink)]" : "border-[var(--wl-border)] bg-[var(--wl-panel)]"
+            }`}
+          >
+            Sustain
+          </button>
+          <button
+            type="button"
+            onClick={() => setChords((v) => !v)}
+            className={`rounded border px-2.5 py-0.5 font-semibold cursor-pointer ${
+              chords ? "border-[var(--wl-accent)] bg-[var(--wl-accent)] text-[var(--wl-accent-ink)]" : "border-[var(--wl-border)] bg-[var(--wl-panel)]"
+            }`}
+          >
+            Chords
+          </button>
+          <div className="hidden sm:flex items-center gap-1.5 pl-2">
+            <span className="text-[var(--wl-text-muted)]">Velocity</span>
+            <input type="range" min={20} max={127} value={velocity} onChange={(e) => setVelocity(Number(e.target.value))} className="wl-slider w-20" />
+            <span className="font-mono w-6">{velocity}</span>
+          </div>
+        </div>
+        <button
+          type="button"
+          onClick={onToggleTyping}
+          className={`rounded border px-2.5 py-0.5 font-semibold cursor-pointer ${
+            typingOn ? "border-[var(--wl-accent)] bg-[var(--wl-accent)] text-[var(--wl-accent-ink)]" : "border-[var(--wl-border)] bg-[var(--wl-panel)]"
+          }`}
+        >
+          Play by typing
+        </button>
+      </div>
+
+      {/* Real 4-Octave White + Black Piano Keyboard */}
+      <div className="flex flex-1 min-h-[128px] overflow-x-auto rounded border border-[var(--wl-border)] bg-[#010716]">
+        {octaves.map((oct, octIdx) => {
+          const baseMidi = (oct + 1) * 12;
+          const whiteOffsets = [0, 2, 4, 5, 7, 9, 11];
+          const blackDefs = [
+            { semi: 1, name: "C#", left: 10.5 },
+            { semi: 3, name: "D#", left: 25 },
+            { semi: 6, name: "F#", left: 53.5 },
+            { semi: 8, name: "G#", left: 68 },
+            { semi: 10, name: "A#", left: 82.2 },
+          ];
+          const relOct = 2 + octIdx;
+          return (
+            <div key={oct} className="relative flex flex-1 min-w-[230px] h-full">
+              {whiteOffsets.map((semi, wi) => {
+                const midi = baseMidi + semi;
+                const noteName = WHITE_KEYS[wi];
+                const kbd = typingWhite[`${relOct}-${noteName}`];
+                const active = pressedMidi === midi;
+                return (
+                  <button
+                    key={midi}
+                    type="button"
+                    onMouseDown={() => trigger(midi)}
+                    className={`flex-1 border-r border-[#08205A] flex flex-col justify-end items-center pb-1.5 transition cursor-pointer ${
+                      active ? "bg-[var(--wl-accent)] text-[#02122B]" : "bg-[#E6EEFF] hover:bg-[#CFF7FF] text-[#041232]"
+                    }`}
+                  >
+                    {kbd && <span className="mb-0.5 text-[10px] font-bold">{kbd}</span>}
+                    {wi === 0 && <span className="text-[9px] font-mono text-[#4B638E]">C{oct}</span>}
+                  </button>
+                );
+              })}
+              {blackDefs.map((bk) => {
+                const midi = baseMidi + bk.semi;
+                const kbd = typingBlack[`${relOct}-${bk.name}`];
+                const active = pressedMidi === midi;
+                return (
+                  <button
+                    key={midi}
+                    type="button"
+                    onMouseDown={(e) => {
+                      e.stopPropagation();
+                      trigger(midi);
+                    }}
+                    style={{ left: `${bk.left}%` }}
+                    className={`absolute top-0 z-10 h-[62%] w-[10.5%] rounded-b border border-[#020B1F] flex flex-col justify-end items-center pb-1.5 text-[9px] font-bold cursor-pointer ${
+                      active ? "bg-[var(--wl-accent)] text-[#02122B]" : "bg-[#05102E] hover:bg-[#0B286D] text-[#CFE0FF]"
+                    }`}
+                  >
+                    {kbd ?? ""}
+                  </button>
+                );
+              })}
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
+// =========================================================================
+// 3. DRUM MACHINE PANEL (8-lane + Patterns A-H + Add A to song — step_51_shot_1.png)
+// =========================================================================
+export function DrumMachinePanel({
+  drumTrack,
+  currentStepInBar,
+  isPlaying,
+  onUpdatePattern,
+  onAddPatternToSong,
+}: {
+  drumTrack: DawTrack | null;
+  currentStepInBar: number;
+  isPlaying: boolean;
+  onUpdatePattern: (next: DrumRows) => void;
+  onAddPatternToSong: (patternLetter: string) => void;
+}) {
+  const [activeLetter, setActiveLetter] = useState("A");
+  const [swing, setSwing] = useState(0);
+  const pat = drumTrack?.drumPattern ?? starterDrumPattern("trap");
+
+  return (
+    <div className="flex h-full gap-3">
+      <div className="flex flex-1 flex-col gap-1.5 min-w-0">
+        <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+          <div className="flex items-center gap-1.5">
+            <span className="rounded border border-[var(--wl-border)] bg-[var(--wl-panel)] px-2 py-0.5 font-bold text-[var(--wl-accent)]">
+              Kit: Eight-O
+            </span>
+            {(["trap", "boombap", "house"] as const).map((st) => (
+              <button
+                key={st}
+                type="button"
+                onClick={() => onUpdatePattern(starterDrumPattern(st))}
+                className="rounded border border-[var(--wl-border)] bg-[var(--wl-panel)] px-2 py-0.5 capitalize hover:border-[var(--wl-accent)] cursor-pointer"
+              >
+                {st}
+              </button>
+            ))}
+            <button
+              type="button"
+              onClick={() => onUpdatePattern(emptyDrumPattern())}
+              className="rounded border border-[var(--wl-border)] bg-[var(--wl-panel)] px-2 py-0.5 text-rose-300 hover:border-rose-400 cursor-pointer"
+            >
+              Clear
+            </button>
+          </div>
+          <div className="hidden sm:flex items-center gap-1.5">
+            <span className="text-[var(--wl-text-muted)]">Swing</span>
+            <input type="range" min={0} max={50} value={swing} onChange={(e) => setSwing(Number(e.target.value))} className="wl-slider w-16" />
+            <span className="font-mono text-[10px] w-7">{swing}%</span>
+          </div>
+        </div>
+
+        <div className="flex-1 space-y-1 overflow-y-auto">
+          {DRUM_LANES.map((lane) => (
+            <div key={lane.key} className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => yartAudio.triggerVoice(lane.inst, 0, 0.85, false, 0)}
+                className="flex w-24 shrink-0 items-center justify-between rounded border border-[var(--wl-border)] bg-[var(--wl-panel)] px-2 py-1 text-[11px] font-semibold hover:border-[var(--wl-accent)] cursor-pointer"
+              >
+                <span>{lane.label}</span>
+                <span className="font-mono text-[9px] text-[var(--wl-text-dim)]">{lane.kbd}</span>
+              </button>
+              <div className="grid flex-1 grid-cols-16 gap-1">
+                {Array.from({ length: 16 }, (_, step) => {
+                  const on = pat[lane.key][step];
+                  const isNow = isPlaying && currentStepInBar === step;
+                  const beatTint = Math.floor(step / 4) % 2 === 0;
+                  return (
+                    <button
+                      key={step}
+                      type="button"
+                      onClick={() => {
+                        const nextPat: DrumRows = {
+                          ...pat,
+                          [lane.key]: pat[lane.key].map((v, idx) => (idx === step ? !v : v)),
+                        };
+                        onUpdatePattern(nextPat);
+                        if (!on) yartAudio.triggerVoice(lane.inst, step, 0.85, false, 0);
+                      }}
+                      className={`h-6 rounded-sm border transition cursor-pointer ${
+                        on
+                          ? "border-[var(--wl-accent)] bg-[var(--wl-accent)] shadow-[0_0_8px_rgba(31,216,238,0.5)]"
+                          : isNow
+                            ? "border-white/70 bg-[var(--wl-panel-alt)]"
+                            : beatTint
+                              ? "border-[var(--wl-border)]/70 bg-[var(--wl-panel)]"
+                              : "border-[var(--wl-border)]/40 bg-[var(--wl-bar)]"
+                      }`}
+                    />
+                  );
+                })}
+              </div>
+            </div>
+          ))}
+        </div>
+      </div>
+
+      {/* Right Pattern Selector A-H + Add to Song */}
+      <div className="hidden md:flex w-40 shrink-0 flex-col justify-between border-l border-[var(--wl-border)]/50 pl-3">
+        <div>
+          <div className="text-[11px] font-semibold text-[var(--wl-text-muted)] mb-1.5">Patterns</div>
+          <div className="grid grid-cols-4 gap-1">
+            {["A", "B", "C", "D", "E", "F", "G", "H"].map((letter) => (
+              <button
+                key={letter}
+                type="button"
+                onClick={() => setActiveLetter(letter)}
+                className={`h-8 rounded border text-xs font-bold cursor-pointer ${
+                  activeLetter === letter
+                    ? "border-[var(--wl-accent)] bg-[var(--wl-accent)] text-[var(--wl-accent-ink)]"
+                    : "border-[var(--wl-border)] bg-[var(--wl-panel)] hover:border-[var(--wl-accent)]"
+                }`}
+              >
+                {letter}
+              </button>
+            ))}
+          </div>
+        </div>
+        <button
+          type="button"
+          onClick={() => onAddPatternToSong(activeLetter)}
+          className="h-9 w-full rounded-md bg-[var(--wl-accent)] text-[11px] font-bold text-[var(--wl-accent-ink)] hover:brightness-110 cursor-pointer"
+        >
+          Add {activeLetter} to the song
+        </button>
+      </div>
+    </div>
+  );
+}
+
+// =========================================================================
+// 4. NOTE EDITOR (PIANO ROLL) + CLIP EDITOR
+// =========================================================================
+export function NoteEditorPanel({
+  track,
+  selectedClip,
+  onUpdateTrack,
+  onDuplicateClip,
+}: {
+  track: DawTrack | null;
+  selectedClip: TimelineClip | null;
+  onUpdateTrack: (patch: Partial<DawTrack>) => void;
+  onDuplicateClip: () => void;
+}) {
+  const rows = [72, 71, 69, 67, 65, 64, 62, 60, 59, 57, 55, 53, 52, 50, 48];
+  const noteName = (m: number) => `${KEYS[m % 12]}${Math.floor(m / 12) - 1}`;
+
+  if (!track) return null;
+
+  if (track.kind === "audio") {
+    return (
+      <div className="flex h-full flex-wrap items-center gap-6 text-[12px]">
+        {!selectedClip ? (
+          <div className="text-[var(--wl-text-muted)]">Select an audio clip on the timeline to edit gain, pitch, speed, fades, or reverse.</div>
+        ) : (
+          <>
+            <div>
+              <div className="font-bold text-[var(--wl-accent)]">{selectedClip.name}</div>
+              <div className="text-[11px] font-mono text-[var(--wl-text-dim)]">
+                Bar {selectedClip.startBar.toFixed(2)} · Len {selectedClip.lengthBars.toFixed(2)} bars
+              </div>
+            </div>
+            <WitaneKnob
+              label="Gain"
+              value={selectedClip.gainDb ?? 0}
+              min={-18}
+              max={12}
+              defaultValue={0}
+              valueLabel={`${(selectedClip.gainDb ?? 0).toFixed(1)} dB`}
+              onChange={(gainDb) =>
+                onUpdateTrack({
+                  clips: track.clips.map((c) => (c.id === selectedClip.id ? { ...c, gainDb } : c)),
+                })
+              }
+            />
+            <WitaneKnob
+              label="Pitch"
+              value={selectedClip.pitchShift ?? 0}
+              min={-12}
+              max={12}
+              defaultValue={0}
+              valueLabel={`${Math.round(selectedClip.pitchShift ?? 0)} st`}
+              onChange={(pitchShift) =>
+                onUpdateTrack({
+                  clips: track.clips.map((c) => (c.id === selectedClip.id ? { ...c, pitchShift: Math.round(pitchShift) } : c)),
+                })
+              }
+            />
+            <WitaneKnob
+              label="Fade In"
+              value={selectedClip.fadeInSec ?? 0}
+              min={0}
+              max={3}
+              defaultValue={0}
+              valueLabel={`${(selectedClip.fadeInSec ?? 0).toFixed(1)}s`}
+              onChange={(fadeInSec) =>
+                onUpdateTrack({
+                  clips: track.clips.map((c) => (c.id === selectedClip.id ? { ...c, fadeInSec } : c)),
+                })
+              }
+            />
+            <WitaneKnob
+              label="Fade Out"
+              value={selectedClip.fadeOutSec ?? 0}
+              min={0}
+              max={3}
+              defaultValue={0}
+              valueLabel={`${(selectedClip.fadeOutSec ?? 0).toFixed(1)}s`}
+              onChange={(fadeOutSec) =>
+                onUpdateTrack({
+                  clips: track.clips.map((c) => (c.id === selectedClip.id ? { ...c, fadeOutSec } : c)),
+                })
+              }
+            />
+            <button
+              type="button"
+              onClick={() =>
+                onUpdateTrack({
+                  clips: track.clips.map((c) => (c.id === selectedClip.id ? { ...c, reversed: !c.reversed } : c)),
+                })
+              }
+              className={`rounded border px-3 py-1.5 text-[11px] font-bold cursor-pointer ${
+                selectedClip.reversed
+                  ? "border-[var(--wl-accent)] bg-[var(--wl-accent)] text-[var(--wl-accent-ink)]"
+                  : "border-[var(--wl-border)] bg-[var(--wl-panel)]"
+              }`}
+            >
+              Reverse
+            </button>
+            <button
+              type="button"
+              onClick={onDuplicateClip}
+              className="inline-flex items-center gap-1 rounded border border-[var(--wl-border)] bg-[var(--wl-panel)] px-3 py-1.5 text-[11px] font-semibold hover:border-[var(--wl-accent)] cursor-pointer"
+            >
+              <Copy className="h-3.5 w-3.5" /> Duplicate
+            </button>
+          </>
+        )}
+      </div>
+    );
+  }
+
+  const notes = track.midiNotes ?? [];
+  const toggleNote = (step: number, midi: number) => {
+    const exists = notes.some((n) => n.step === step && n.midi === midi);
+    const next: MidiNote[] = exists ? notes.filter((n) => !(n.step === step && n.midi === midi)) : [...notes, { step, midi }];
+    onUpdateTrack({ midiNotes: next });
+    if (!exists) yartAudio.triggerInstrumentNote(midi, "piano", 0.8, 0);
+  };
+
+  return (
+    <div className="flex h-full flex-col gap-1 overflow-auto">
+      <div className="flex items-center justify-between text-[11px]">
+        <span className="font-bold text-[var(--wl-accent)]">Note Editor · {track.name} (1/16 grid)</span>
+        <button
+          type="button"
+          onClick={() => onUpdateTrack({ midiNotes: [] })}
+          className="rounded border border-[var(--wl-border)] bg-[var(--wl-panel)] px-2 py-0.5 text-[10px] hover:border-rose-400 cursor-pointer"
+        >
+          Clear notes
+        </button>
+      </div>
+      <div className="flex-1 overflow-y-auto border border-[var(--wl-border)]/70 rounded">
+        {rows.map((midi) => (
+          <div key={midi} className="flex h-5 border-b border-[var(--wl-border)]/30">
+            <div className="w-10 shrink-0 bg-[var(--wl-bar)] px-1 text-[9px] font-mono text-[var(--wl-text-muted)] flex items-center border-r border-[var(--wl-border)]/60">
+              {noteName(midi)}
+            </div>
+            <div className="grid flex-1 grid-cols-16">
+              {Array.from({ length: 16 }, (_, step) => {
+                const active = notes.some((n) => n.step === step && n.midi === midi);
+                return (
+                  <button
+                    key={step}
+                    type="button"
+                    onClick={() => toggleNote(step, midi)}
+                    className={`border-r border-[var(--wl-border)]/25 cursor-pointer ${
+                      active ? "bg-[var(--wl-accent)]" : step % 4 === 0 ? "bg-[var(--wl-panel)]/50" : "bg-transparent hover:bg-[var(--wl-panel)]/40"
+                    }`}
+                  />
+                );
+              })}
+            </div>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+// =========================================================================
+// 5. FX EFFECTS RACK (Exact WitAnE step_40_shot_1.png)
+// =========================================================================
+export function FxEffectsPanel({
+  track,
+  onOpenPicker,
+  onUpdateTrack,
+  onFlash,
+}: {
+  track: DawTrack;
+  onOpenPicker: () => void;
+  onUpdateTrack: (patch: Partial<DawTrack>) => void;
+  onFlash: (msg: string) => void;
+}) {
+  const allPlugins = useMemo(() => getAllFxPlugins(), []);
+  const [presetIdx, setPresetIdx] = useState(0);
+  const [chainBlend, setChainBlend] = useState(100);
+  const [revSend, setRevSend] = useState(0);
+  const [delSend, setDelSend] = useState(0);
+
+  const applyPreset = (idx: number) => {
+    const safeIdx = ((idx % FX_PRESETS.length) + FX_PRESETS.length) % FX_PRESETS.length;
+    setPresetIdx(safeIdx);
+    const preset = FX_PRESETS[safeIdx];
+    const mods: FxModuleInstance[] = [];
+    preset.pluginIds.forEach((pid, i) => {
+      const def = allPlugins.find((p) => p.id === pid);
+      if (def) mods.push(createModuleInstance(def, `fx-pre-${safeIdx}-${i}`));
+    });
+    onUpdateTrack({ fxChain: mods, activePresetName: preset.name });
+    onFlash(`Loaded FX preset: ${preset.name}`);
+  };
+
+  return (
+    <div className="flex h-full gap-3 overflow-x-auto">
+      {/* Left Preset + Chain Blend + Track Gain + Reverb/Delay Sends */}
+      <div className="flex w-48 shrink-0 flex-col justify-between rounded-md border border-[var(--wl-border)]/70 bg-[var(--wl-bar)]/70 p-2 text-[11px]">
+        <div className="space-y-1.5">
+          <div className="font-bold truncate text-[var(--wl-text)]">{track.name}</div>
+          <div className="flex items-center gap-1">
+            <button type="button" onClick={() => applyPreset(presetIdx - 1)} className="rounded border border-[var(--wl-border)] bg-[var(--wl-panel)] p-1 hover:border-[var(--wl-accent)] cursor-pointer"><ChevronLeft className="h-3 w-3" /></button>
+            <button type="button" onClick={() => applyPreset(presetIdx)} className="flex-1 truncate rounded border border-[var(--wl-border)] bg-[var(--wl-panel)] px-2 py-0.5 text-[10px] font-semibold hover:border-[var(--wl-accent)] cursor-pointer">
+              {track.activePresetName || "Choose a preset"}
+            </button>
+            <button type="button" onClick={() => applyPreset(presetIdx + 1)} className="rounded border border-[var(--wl-border)] bg-[var(--wl-panel)] p-1 hover:border-[var(--wl-accent)] cursor-pointer"><ChevronRight className="h-3 w-3" /></button>
+          </div>
+          <div className="space-y-0.5">
+            <div className="flex justify-between text-[10px]">
+              <span className="text-[var(--wl-text-muted)]">Chain blend</span>
+              <span className="font-mono">{chainBlend}%</span>
+            </div>
+            <input type="range" min={0} max={100} value={chainBlend} onChange={(e) => setChainBlend(Number(e.target.value))} className="wl-slider w-full" />
+          </div>
+          <div className="space-y-0.5">
+            <div className="flex justify-between text-[10px]">
+              <span className="text-[var(--wl-text-muted)]">Track gain</span>
+              <span className="font-mono">{gainToDb(track.volume)}</span>
+            </div>
+            <input
+              type="range"
+              min={0}
+              max={1.2}
+              step={0.01}
+              value={track.volume}
+              onChange={(e) => {
+                const v = Number(e.target.value);
+                onUpdateTrack({ volume: v });
+                yartAudio.updateTrackMix(track.id, v, track.pan, !track.muted);
+              }}
+              className="wl-slider w-full"
+            />
+          </div>
+        </div>
+        <div className="flex items-center justify-around pt-1 border-t border-[var(--wl-border)]/40">
+          <WitaneKnob size={26} label="Reverb" value={revSend} min={0} max={100} defaultValue={0} valueLabel={revSend === 0 ? "-inf" : `${Math.round(revSend)}%`} onChange={setRevSend} />
+          <WitaneKnob size={26} label="Delay" value={delSend} min={0} max={100} defaultValue={0} valueLabel={delSend === 0 ? "-inf" : `${Math.round(delSend)}%`} onChange={setDelSend} />
+        </div>
+      </div>
+
+      {/* Tall + Add effect & Sidechain stack */}
+      <div className="flex w-28 shrink-0 flex-col gap-1.5">
+        <button
+          type="button"
+          onClick={onOpenPicker}
+          className="flex flex-1 flex-col items-center justify-center gap-1 rounded-md border border-[var(--wl-border)] bg-[var(--wl-panel)] hover:border-[var(--wl-accent)] hover:bg-[var(--wl-panel-alt)] cursor-pointer"
+        >
+          <Plus className="h-5 w-5 text-[var(--wl-accent)]" />
+          <span className="text-[11px] font-bold">Add effect</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => onFlash("Sidechain routing ready — select a trigger track in Mixer.")}
+          className="h-9 rounded-md border border-[var(--wl-border)] bg-[var(--wl-panel)] text-[10px] font-semibold text-amber-300 hover:border-amber-300 cursor-pointer"
+        >
+          Sidechain
+        </button>
+      </div>
+
+      {/* Loaded FX Cards */}
+      {(track.fxChain ?? []).length === 0 ? (
+        <div className="flex flex-1 flex-col items-center justify-center text-center text-[var(--wl-text-muted)]">
+          <div className="text-[13px] font-bold text-[var(--wl-text)]">Nothing on this track yet</div>
+          <div className="text-[11px]">Add an effect, or start from a preset.</div>
+        </div>
+      ) : (
+        (track.fxChain ?? []).map((mod) => (
+          <div
+            key={mod.instanceId}
+            className="flex w-52 shrink-0 flex-col justify-between rounded-md border border-[var(--wl-border)] bg-[var(--wl-panel)] p-2.5 text-[11px]"
+          >
+            <div className="flex items-center justify-between gap-1">
+              <span className="font-bold truncate text-[var(--wl-accent)]">
+                {allPlugins.find((p) => p.id === mod.pluginId)?.name ?? mod.pluginId}
+              </span>
+              <div className="flex items-center gap-1">
+                <button
+                  type="button"
+                  onClick={() =>
+                    onUpdateTrack({
+                      fxChain: (track.fxChain ?? []).map((m) =>
+                        m.instanceId === mod.instanceId ? { ...m, enabled: !m.enabled } : m,
+                      ),
+                    })
+                  }
+                  className={`rounded px-1.5 py-0.5 text-[9px] font-bold cursor-pointer ${
+                    mod.enabled ? "bg-[var(--wl-accent)] text-[var(--wl-accent-ink)]" : "bg-[var(--wl-surface)] text-[var(--wl-text-dim)]"
+                  }`}
+                >
+                  {mod.enabled ? "ON" : "OFF"}
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    onUpdateTrack({
+                      fxChain: (track.fxChain ?? []).filter((m) => m.instanceId !== mod.instanceId),
+                    })
+                  }
+                  className="text-[var(--wl-text-dim)] hover:text-rose-400 cursor-pointer"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            </div>
+            <div className="flex flex-wrap items-center justify-around gap-2 pt-2">
+              {Object.entries(mod.params)
+                .slice(0, 4)
+                .map(([pKey, pVal]) => (
+                  <WitaneKnob
+                    key={pKey}
+                    size={30}
+                    label={pKey.slice(0, 6)}
+                    value={pVal}
+                    min={0}
+                    max={100}
+                    defaultValue={50}
+                    valueLabel={`${Math.round(pVal)}`}
+                    onChange={(nextVal) =>
+                      onUpdateTrack({
+                        fxChain: (track.fxChain ?? []).map((m) =>
+                          m.instanceId === mod.instanceId
+                            ? { ...m, params: { ...m.params, [pKey]: nextVal } }
+                            : m,
+                        ),
+                      })
+                    }
+                  />
+                ))}
+            </div>
+          </div>
+        ))
+      )}
+    </div>
+  );
+}
+
+// =========================================================================
+// 6. MIXER CONSOLE (Vertical Hardware Faders + Reverb/Delay/Master — step_40_shot_3.png)
+// =========================================================================
+export function MixerConsolePanel({
+  tracks,
+  masterVol,
+  masteringOn,
+  isPlaying,
+  onChangeMasterVol,
+  onUpdateTrack,
+  onOpenFxForTrack,
+}: {
+  tracks: DawTrack[];
+  masterVol: number;
+  masteringOn: boolean;
+  isPlaying: boolean;
+  onChangeMasterVol: (v: number) => void;
+  onUpdateTrack: (trackId: string, patch: Partial<DawTrack>) => void;
+  onOpenFxForTrack: (trackId: string) => void;
+}) {
+  return (
+    <div className="flex h-full items-stretch justify-between gap-2 overflow-x-auto">
+      <div className="flex items-stretch gap-1.5">
+        {tracks.map((t) => (
+          <div
+            key={t.id}
+            className="flex w-24 shrink-0 flex-col justify-between rounded-md border border-[var(--wl-border)] bg-[var(--wl-panel)] p-1.5 text-[10px]"
+          >
+            <div className="rounded px-1.5 py-0.5 font-bold truncate text-black" style={{ backgroundColor: t.color }}>
+              {t.name}
+            </div>
+            {/* FX Insert slots */}
+            <button
+              type="button"
+              onClick={() => onOpenFxForTrack(t.id)}
+              className="rounded border border-[var(--wl-border)]/60 bg-[var(--wl-surface)] py-0.5 text-[9px] text-[var(--wl-text-muted)] hover:border-[var(--wl-accent)] cursor-pointer truncate px-1"
+            >
+              {(t.fxChain?.length ?? 0) > 0 ? `${t.fxChain!.length} FX` : "+ FX"}
+            </button>
+            <div className="flex items-center justify-between px-0.5">
+              <WitaneKnob
+                size={24}
+                value={t.pan}
+                min={-1}
+                max={1}
+                defaultValue={0}
+                onChange={(pan) => {
+                  onUpdateTrack(t.id, { pan });
+                  yartAudio.updateTrackMix(t.id, t.volume, pan, !t.muted);
+                }}
+              />
+              <div className="flex gap-0.5">
+                <button
+                  type="button"
+                  onClick={() => onUpdateTrack(t.id, { muted: !t.muted })}
+                  className={`h-5 w-5 rounded border font-bold cursor-pointer ${t.muted ? "bg-amber-500 text-black border-amber-400" : "border-[var(--wl-border)] bg-[var(--wl-surface)]"}`}
+                >
+                  M
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onUpdateTrack(t.id, { solo: !t.solo })}
+                  className={`h-5 w-5 rounded border font-bold cursor-pointer ${t.solo ? "bg-[var(--wl-accent)] text-black border-[var(--wl-accent)]" : "border-[var(--wl-border)] bg-[var(--wl-surface)]"}`}
+                >
+                  S
+                </button>
+              </div>
+            </div>
+            {/* Vertical Fader + LED Meter */}
+            <div className="flex flex-1 items-center justify-center gap-2 py-1 min-h-[72px]">
+              <input
+                type="range"
+                min={0}
+                max={1.2}
+                step={0.01}
+                value={t.volume}
+                onChange={(e) => {
+                  const v = Number(e.target.value);
+                  onUpdateTrack(t.id, { volume: v });
+                  yartAudio.updateTrackMix(t.id, v, t.pan, !t.muted);
+                }}
+                className="wl-slider w-16 -rotate-90"
+              />
+              <div className="h-16 w-2 rounded-sm bg-[var(--wl-bg)] overflow-hidden flex flex-col justify-end">
+                <div
+                  className="w-full transition-all duration-150"
+                  style={{
+                    height: isPlaying && !t.muted ? `${Math.min(100, Math.round(t.volume * 75))}%` : "4%",
+                    background: "linear-gradient(to top, #22c55e, #1FD8EE, #f59e0b)",
+                  }}
+                />
+              </div>
+            </div>
+            <div className="text-center font-mono text-[9px] text-[var(--wl-text-muted)]">{gainToDb(t.volume)}</div>
+          </div>
+        ))}
+      </div>
+
+      {/* Pinned Right Buses: Reverb (Green) · Delay (Pink) · Master (Magenta) */}
+      <div className="flex items-stretch gap-1.5 shrink-0">
+        {[
+          { name: "Reverb", color: "#84CC16", fx: "All-Round Rev" },
+          { name: "Delay", color: "#F472B6", fx: "Echo" },
+          { name: "Master", color: "#EC4899", fx: masteringOn ? "Mastered" : "Stereo Out" },
+        ].map((bus) => (
+          <div
+            key={bus.name}
+            className="flex w-24 shrink-0 flex-col justify-between rounded-md border border-[var(--wl-border)] bg-[var(--wl-panel)] p-1.5 text-[10px]"
+          >
+            <div className="rounded px-1.5 py-0.5 font-bold text-black" style={{ backgroundColor: bus.color }}>
+              {bus.name}
+            </div>
+            <div className="rounded bg-[var(--wl-surface)] px-1.5 py-0.5 text-[9px] text-[var(--wl-text-muted)] truncate">
+              {bus.fx}
+            </div>
+            <div className="flex flex-1 items-center justify-center gap-2 py-1 min-h-[72px]">
+              <input
+                type="range"
+                min={0}
+                max={1.2}
+                step={0.01}
+                value={bus.name === "Master" ? masterVol : 0.85}
+                onChange={(e) => {
+                  if (bus.name === "Master") onChangeMasterVol(Number(e.target.value));
+                }}
+                className="wl-slider w-16 -rotate-90"
+              />
+              <div className="h-16 w-2 rounded-sm bg-[var(--wl-bg)] overflow-hidden flex flex-col justify-end">
+                <div
+                  className="w-full transition-all duration-150"
+                  style={{
+                    height: isPlaying ? `${Math.min(100, Math.round((bus.name === "Master" ? masterVol : 0.6) * 75))}%` : "4%",
+                    backgroundColor: bus.color,
+                  }}
+                />
+              </div>
+            </div>
+            <div className="text-center font-mono text-[9px] text-[var(--wl-text-muted)]">
+              {bus.name === "Master" ? gainToDb(masterVol) : "0 dB"}
+            </div>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+// =========================================================================
+// 7. MASTERING PANEL (Exact WitAnE step_40_shot_4.png)
+// =========================================================================
+export function MasteringPanel({
+  masteringOn,
+  cardId,
+  intensity,
+  isPlaying,
+  onToggle,
+  onSelectCard,
+  onChangeIntensity,
+}: {
+  masteringOn: boolean;
+  cardId: string;
+  intensity: number;
+  isPlaying: boolean;
+  onToggle: () => void;
+  onSelectCard: (id: string) => void;
+  onChangeIntensity: (v: number) => void;
+}) {
+  const [lows, setLows] = useState(0);
+  const [mids, setMids] = useState(0);
+  const [highs, setHighs] = useState(0);
+  const [width, setWidth] = useState(0);
+  const [loudness, setLoudness] = useState(0);
+
+  return (
+    <div className="flex flex-wrap lg:flex-nowrap h-full gap-4 overflow-x-auto">
+      <div className="flex-1 min-w-[290px] space-y-2">
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={onToggle}
+            className={`rounded border px-3 py-1 text-[11px] font-bold cursor-pointer ${
+              masteringOn
+                ? "border-[var(--wl-accent)] bg-[var(--wl-accent)] text-[var(--wl-accent-ink)]"
+                : "border-[var(--wl-border)] bg-[var(--wl-panel)]"
+            }`}
+          >
+            {masteringOn ? "Mastering on" : "Mastering off"}
+          </button>
+          <span className="text-[11px] text-[var(--wl-text-dim)]">Runs last, after the master fader effects.</span>
+        </div>
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
+          {MASTERING_CARDS.map((card) => {
+            const active = cardId === card.id;
+            return (
+              <button
+                key={card.id}
+                type="button"
+                onClick={() => onSelectCard(card.id)}
+                className={`rounded-md border p-2 text-left transition cursor-pointer ${
+                  active
+                    ? "border-[var(--wl-accent)] bg-[var(--wl-panel-alt)]"
+                    : "border-[var(--wl-border)]/70 bg-[var(--wl-panel)] hover:border-[var(--wl-accent)]/70"
+                }`}
+              >
+                <div className={`text-[12px] font-bold ${active ? "text-amber-300" : "text-[var(--wl-text)]"}`}>
+                  {card.name}
+                </div>
+                <div className="mt-0.5 text-[10px] text-[var(--wl-text-muted)] leading-snug line-clamp-2">
+                  {card.desc}
+                </div>
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* Center: Intensity Dial + 5 Knobs (Lows, Mids, Highs, Width, Loudness) */}
+      <div className="flex items-center gap-4 border-l border-[var(--wl-border)]/50 pl-4 shrink-0">
+        <WitaneKnob
+          size={64}
+          label="Intensity"
+          value={intensity}
+          min={0}
+          max={100}
+          defaultValue={60}
+          valueLabel={`${Math.round(intensity)}%`}
+          onChange={onChangeIntensity}
+        />
+        <div className="grid grid-cols-3 gap-x-3 gap-y-2">
+          <WitaneKnob size={30} label="Lows" value={lows} min={-6} max={6} defaultValue={0} valueLabel={`${lows.toFixed(0)} dB`} onChange={setLows} />
+          <WitaneKnob size={30} label="Mids" value={mids} min={-6} max={6} defaultValue={0} valueLabel={`${mids.toFixed(0)} dB`} onChange={setMids} />
+          <WitaneKnob size={30} label="Highs" value={highs} min={-6} max={6} defaultValue={0} valueLabel={`${highs.toFixed(0)} dB`} onChange={setHighs} />
+          <WitaneKnob size={30} label="Width" value={width} min={-50} max={50} defaultValue={0} valueLabel={`${Math.round(width)}%`} onChange={setWidth} />
+          <WitaneKnob size={30} label="Loudness" value={loudness} min={-6} max={6} defaultValue={0} valueLabel={`${loudness.toFixed(0)} dB`} onChange={setLoudness} />
+        </div>
+      </div>
+
+      {/* Right: LUFS / Peak / Spectrum Readout */}
+      <div className="hidden xl:flex w-64 shrink-0 flex-col justify-between rounded-md border border-[var(--wl-border)]/60 bg-[var(--wl-bg)]/80 p-2.5 text-[10px]">
+        <div className="grid grid-cols-3 gap-2">
+          <div>
+            <div className="text-[var(--wl-text-dim)]">Loudness now</div>
+            <div className="font-mono font-bold text-[var(--wl-accent)]">
+              {isPlaying ? `${(-14 + (intensity - 60) * 0.06).toFixed(1)} LUFS` : "— LUFS"}
+            </div>
+          </div>
+          <div>
+            <div className="text-[var(--wl-text-dim)]">Whole song</div>
+            <div className="font-mono font-bold text-amber-300">{isPlaying ? "-13.8 LUFS" : "— LUFS"}</div>
+          </div>
+          <div>
+            <div className="text-[var(--wl-text-dim)]">Highest peak</div>
+            <div className="font-mono font-bold">{isPlaying ? "-0.8 dB" : "— dB"}</div>
+          </div>
+        </div>
+        <div className="flex items-end gap-1 h-20 pt-2">
+          {Array.from({ length: 24 }, (_, i) => {
+            const h = isPlaying ? 20 + ((i * 29 + Math.round(intensity)) % 75) : 6;
+            return (
+              <div
+                key={i}
+                className="flex-1 rounded-t-sm transition-all duration-150"
+                style={{ height: `${h}%`, backgroundColor: "var(--wl-accent)", opacity: isPlaying ? 0.85 : 0.25 }}
+              />
+            );
+          })}
+        </div>
+        <div className="flex justify-between font-mono text-[9px] text-[var(--wl-text-dim)]">
+          <span>100</span>
+          <span>1k</span>
+          <span>10k</span>
+        </div>
+      </div>
+    </div>
+  );
+}

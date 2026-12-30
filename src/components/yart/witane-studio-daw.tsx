@@ -7,7 +7,6 @@ import { useRouter, useSearchParams } from "next/navigation";
 import {
   AudioLines,
   CloudUpload,
-  Copy,
   Disc3,
   Download,
   FileAudio,
@@ -36,6 +35,7 @@ import {
   Volume2,
   X,
 } from "lucide-react";
+import { useAuth } from "@/components/yart/auth-provider";
 import { yartAudio, MASTERING_PRESETS } from "@/lib/audio-engine";
 import { loadAudioBlob, saveAudioBlob } from "@/lib/audio-storage";
 import {
@@ -57,6 +57,13 @@ import {
   type FxModuleInstance,
 } from "@/lib/plugins-and-presets";
 import {
+  mergeTrackDelta,
+  openCollabTransport,
+  type CollabSyncEvent,
+  type CollabTransportHandle,
+  type RemotePeerPresence,
+} from "@/lib/collab-sync";
+import {
   DEFAULT_WITANE_PREFS,
   loadWitanePrefs,
   type WitanePrefs,
@@ -67,16 +74,33 @@ import {
   applyWitaneThemeToDom,
   type SettingsModalKind,
 } from "@/components/yart/witane-settings-modals";
+import { WitaneKnob } from "@/components/yart/witane-knob";
+import {
+  DRUM_LANES,
+  DrumMachinePanel,
+  FxEffectsPanel,
+  InTunePanel,
+  InstrumentPanel,
+  MASTERING_CARDS,
+  MasteringPanel,
+  MixerConsolePanel,
+  NoteEditorPanel,
+  starterDrumPattern,
+} from "@/components/yart/witane-bottom-panels";
 import { BandLabImportModal } from "@/components/yart/studio/bandlab-import-modal";
 import { InviteCollaboratorsModal } from "@/components/yart/invite-collaborators-modal";
 
-type DockTab = "intune" | "instrument" | "drums" | "sampler" | "fx" | "clip" | "mixer" | "mastering";
+type DockTab = "intune" | "instrument" | "drums" | "sampler" | "fx" | "note" | "mixer" | "mastering";
 type TopMenu = null | "file" | "edit" | "track" | "tools";
 
 const TOTAL_BARS = 128;
 const TRACK_COLORS = ["#1FD8EE", "#F59E0B", "#F97316", "#C084FC", "#22C55E", "#EC4899", "#38BDF8"];
 const KEYS = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"];
-const SCALES = ["Minor", "Major", "Chromatic", "Pentatonic"];
+
+const KEY_TO_MIDI: Record<string, number> = {
+  a: 48, w: 49, s: 50, e: 51, d: 52, f: 53, t: 54, g: 55, y: 56, h: 57, u: 58, j: 59,
+  k: 60, o: 61, l: 62, p: 63, ";": 64,
+};
 
 function computeBufferPeaks(buffer: AudioBuffer, bars = 160): number[] {
   const ch = buffer.getChannelData(0);
@@ -85,7 +109,8 @@ function computeBufferPeaks(buffer: AudioBuffer, bars = 160): number[] {
   for (let i = 0; i < bars; i++) {
     const start = i * blockSize;
     let peak = 0;
-    for (let j = 0; j < blockSize && start + j < ch.length; j += Math.max(1, Math.floor(blockSize / 32))) {
+    const stride = Math.max(1, Math.floor(blockSize / 32));
+    for (let j = 0; j < blockSize && start + j < ch.length; j += stride) {
       const v = Math.abs(ch[start + j]);
       if (v > peak) peak = v;
     }
@@ -94,107 +119,20 @@ function computeBufferPeaks(buffer: AudioBuffer, bars = 160): number[] {
   return out;
 }
 
-const MASTERING_CARDS: Array<{
-  id: string;
-  engineId: string;
-  name: string;
-  desc: string;
-}> = [
-  { id: "even", engineId: "universal", name: "Even", desc: "Balanced and transparent. A safe start for anything." },
-  { id: "blaze", engineId: "fire", name: "Blaze", desc: "Loud and forward with a hot top end." },
-  { id: "glass", engineId: "clarity", name: "Glass", desc: "Clear, airy and detailed." },
-  { id: "reel", engineId: "tape", name: "Reel", desc: "Tape warmth with rounded peaks." },
-  { id: "natural", engineId: "universal", name: "Natural", desc: "Barely there. Keeps your dynamics." },
-  { id: "screen", engineId: "clarity", name: "Screen", desc: "Deep, wide and dramatic." },
-  { id: "orbit", engineId: "tape", name: "Orbit", desc: "Extra stereo space." },
-  { id: "knuckle", engineId: "fire", name: "Knuckle", desc: "Hard-hitting lows and snappy drums." },
-];
-
-const DRUM_LANES: Array<{ key: keyof DrumRows; label: string; kbd: string; inst: "kick" | "snare" | "hihat" | "openhat" | "clap" | "perc" }> = [
-  { key: "openhat", label: "Open hat", kbd: "K", inst: "openhat" },
-  { key: "hihat", label: "Closed hat", kbd: "J", inst: "hihat" },
-  { key: "perc", label: "Cowbell", kbd: "E", inst: "perc" },
-  { key: "clap", label: "Clap", kbd: "I", inst: "clap" },
-  { key: "snare", label: "Snare", kbd: "F", inst: "snare" },
-  { key: "kick", label: "Kick", kbd: "A", inst: "kick" },
-];
-
-const KEYBOARD_NOTES: Array<{ midi: number; label: string; black: boolean; kbd?: string }> = [
-  { midi: 48, label: "C3", black: false, kbd: "A" },
-  { midi: 49, label: "C#", black: true, kbd: "W" },
-  { midi: 50, label: "D", black: false, kbd: "S" },
-  { midi: 51, label: "D#", black: true, kbd: "E" },
-  { midi: 52, label: "E", black: false, kbd: "D" },
-  { midi: 53, label: "F", black: false, kbd: "F" },
-  { midi: 54, label: "F#", black: true, kbd: "T" },
-  { midi: 55, label: "G", black: false, kbd: "G" },
-  { midi: 56, label: "G#", black: true, kbd: "Y" },
-  { midi: 57, label: "A", black: false, kbd: "H" },
-  { midi: 58, label: "A#", black: true, kbd: "U" },
-  { midi: 59, label: "B", black: false, kbd: "J" },
-  { midi: 60, label: "C4", black: false, kbd: "K" },
-  { midi: 61, label: "C#", black: true, kbd: "O" },
-  { midi: 62, label: "D", black: false, kbd: "L" },
-  { midi: 63, label: "D#", black: true, kbd: "P" },
-  { midi: 64, label: "E", black: false, kbd: ";" },
-  { midi: 65, label: "F", black: false },
-  { midi: 66, label: "F#", black: true },
-  { midi: 67, label: "G", black: false },
-  { midi: 68, label: "G#", black: true },
-  { midi: 69, label: "A", black: false },
-  { midi: 70, label: "A#", black: true },
-  { midi: 71, label: "B", black: false },
-  { midi: 72, label: "C5", black: false },
-];
-
-const KEY_TO_MIDI: Record<string, number> = Object.fromEntries(
-  KEYBOARD_NOTES.filter((n) => n.kbd).map((n) => [n.kbd!.toLowerCase(), n.midi]),
-);
-
-function emptyDrumPattern(): DrumRows {
-  return {
-    kick: Array(16).fill(false),
-    snare: Array(16).fill(false),
-    hihat: Array(16).fill(false),
-    openhat: Array(16).fill(false),
-    clap: Array(16).fill(false),
-    perc: Array(16).fill(false),
-  };
-}
-
-function starterDrumPattern(style: "trap" | "boombap" | "house"): DrumRows {
-  const p = emptyDrumPattern();
-  if (style === "trap") {
-    [0, 6, 10].forEach((i) => (p.kick[i] = true));
-    [4, 12].forEach((i) => (p.clap[i] = true));
-    [0, 2, 4, 6, 8, 9, 10, 12, 14, 15].forEach((i) => (p.hihat[i] = true));
-    p.openhat[14] = true;
-  } else if (style === "boombap") {
-    [0, 7, 10].forEach((i) => (p.kick[i] = true));
-    [4, 12].forEach((i) => (p.snare[i] = true));
-    [0, 2, 4, 6, 8, 10, 12, 14].forEach((i) => (p.hihat[i] = true));
-  } else {
-    [0, 4, 8, 12].forEach((i) => (p.kick[i] = true));
-    [4, 12].forEach((i) => (p.clap[i] = true));
-    [2, 6, 10, 14].forEach((i) => (p.openhat[i] = true));
-  }
-  return p;
-}
-
 function createTrack(kind: TrackKind, index: number, customName?: string): DawTrack {
   const defaultName =
     customName ||
     (kind === "audio"
       ? `Voice ${index + 1}`
       : kind === "drums"
-        ? `Drum Machine`
+        ? "Drums"
         : kind === "sampler"
-          ? `Sampler`
+          ? "Sampler"
           : kind === "bass"
-            ? `808 Bass`
+            ? "808 Bass"
             : kind === "guitar"
-              ? `Guitar`
-              : `Studio Piano`);
+              ? "Guitar / Bass"
+              : "Studio Piano");
   return {
     id: `trk-${Date.now()}-${index}-${Math.random().toString(36).slice(2, 6)}`,
     name: defaultName,
@@ -207,7 +145,9 @@ function createTrack(kind: TrackKind, index: number, customName?: string): DawTr
     fx: { ...DEFAULT_FX },
     fxChain: [],
     autoPitch: { ...DEFAULT_AUTOPITCH },
+    instrumentPatchId: kind === "bass" ? "bass" : kind === "guitar" ? "guitar" : "piano",
     drumPattern: kind === "drums" ? starterDrumPattern("trap") : undefined,
+    midiNotes: [],
     clips:
       kind === "drums"
         ? [{ id: `clip-${Date.now()}-${index}`, name: "Pattern A", startBar: 0, lengthBars: 4 }]
@@ -241,16 +181,19 @@ function gainToDbLabel(vol: number): string {
 export function WitaneStudioDaw() {
   const router = useRouter();
   const searchParams = useSearchParams();
+  const { user } = useAuth();
 
   const [prefs, setPrefs] = useState<WitanePrefs>(DEFAULT_WITANE_PREFS);
   const [projectId, setProjectId] = useState<string>(() => `proj-${Date.now()}`);
   const [projectName, setProjectName] = useState("New project");
   const [lastSavedLabel, setLastSavedLabel] = useState("Never");
   const [bpm, setBpm] = useState(120);
+  const [timeSig, setTimeSig] = useState("4 / 4");
   const [musicalKey, setMusicalKey] = useState("C Minor");
   const [collabCode, setCollabCode] = useState("YART-LIVE");
   const [tracks, setTracks] = useState<DawTrack[]>(() => [createTrack("audio", 0, "Voice 1")]);
   const [selectedTrackId, setSelectedTrackId] = useState<string>("");
+  const [armedTrackId, setArmedTrackId] = useState<string>("");
   const [selectedClipId, setSelectedClipId] = useState<string | null>(null);
   const [dockTab, setDockTab] = useState<DockTab>("intune");
   const [mobileSection, setMobileSection] = useState<"tracks" | "mastering" | "settings">("tracks");
@@ -286,12 +229,13 @@ export function WitaneStudioDaw() {
   const [banner, setBanner] = useState<string | null>(null);
   const [hydratingCount, setHydratingCount] = useState(0);
   const [peaksByClip, setPeaksByClip] = useState<Record<string, number[]>>({});
+  const [remotePeers, setRemotePeers] = useState<RemotePeerPresence[]>([]);
 
   // Undo/Redo history
   const [undoStack, setUndoStack] = useState<DawTrack[][]>([]);
   const [redoStack, setRedoStack] = useState<DawTrack[][]>([]);
 
-  // Refs for rock-solid audio clock & buffers
+  // Refs for rock-solid audio clock & live collab
   const tracksRef = useRef<DawTrack[]>(tracks);
   const bpmRef = useRef(bpm);
   const loopEnabledRef = useRef(loopEnabled);
@@ -299,6 +243,9 @@ export function WitaneStudioDaw() {
   const metronomeRef = useRef(metronomeOn);
   const playheadBarRef = useRef(playheadBar);
   const fxIdCounterRef = useRef(1);
+  const clientTabIdRef = useRef<string>("tab-local");
+  const collabHandleRef = useRef<CollabTransportHandle | null>(null);
+  const localRecTrackIdRef = useRef<string | null>(null);
 
   useEffect(() => {
     tracksRef.current = tracks;
@@ -321,6 +268,8 @@ export function WitaneStudioDaw() {
   const recMetaRef = useRef<{ trackId: string; clipId: string; startBar: number; startedAt: number } | null>(null);
   const audioUploadRef = useRef<HTMLInputElement | null>(null);
 
+  const myHandle = user?.handle ? `@${user.handle}` : "@you";
+
   const flashBanner = useCallback((msg: string) => {
     setBanner(msg);
     setTimeout(() => setBanner((cur) => (cur === msg ? null : cur)), 3200);
@@ -330,6 +279,19 @@ export function WitaneStudioDaw() {
     setUndoStack((prev) => [...prev.slice(-24), snapshot]);
     setRedoStack([]);
   }, []);
+
+  const broadcastTrackUpsert = useCallback(
+    (track: DawTrack) => {
+      collabHandleRef.current?.send({
+        type: "track-upsert",
+        senderId: clientTabIdRef.current,
+        collabCode,
+        sentAt: Date.now(),
+        track: { ...track, updatedAtMs: Date.now(), lastEditedBy: myHandle },
+      });
+    },
+    [collabCode, myHandle],
+  );
 
   const mutateTracks = useCallback(
     (updater: (prev: DawTrack[]) => DawTrack[], recordUndo = true) => {
@@ -341,7 +303,116 @@ export function WitaneStudioDaw() {
     [pushUndo],
   );
 
-  // Load theme & project from URL query (?project=... or ?new=1&track=...)
+  // =========================================================================
+  // LIVE MULTIPLAYER COLLAB TRANSPORT (Supabase Realtime + BroadcastChannel)
+  // =========================================================================
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    if (clientTabIdRef.current === "tab-local") {
+      clientTabIdRef.current = `tab-${Math.random().toString(36).slice(2, 8)}`;
+    }
+    const handle = openCollabTransport(collabCode, clientTabIdRef.current, (ev: CollabSyncEvent) => {
+      if (ev.type === "track-upsert") {
+        setTracks((prev) => mergeTrackDelta(prev, ev.track, localRecTrackIdRef.current));
+        flashBanner(`Synced ${ev.track.lastEditedBy ?? "collab"} → ${ev.track.name}`);
+      } else if (ev.type === "track-delete") {
+        if (localRecTrackIdRef.current === ev.trackId) return;
+        setTracks((prev) => prev.filter((t) => t.id !== ev.trackId));
+      } else if (ev.type === "live-rec-start") {
+        setTracks((prev) =>
+          mergeTrackDelta(
+            prev,
+            {
+              ...ev.track,
+              isLiveRecording: true,
+              recordingBy: ev.authorHandle,
+              livePeaks: ev.track.livePeaks ?? [],
+              liveProgressBars: 0.15,
+            },
+            localRecTrackIdRef.current,
+          ),
+        );
+        flashBanner(`${ev.authorHandle} is laying vocals live (silent until you play)`);
+      } else if (ev.type === "live-rec-chunk") {
+        setTracks((prev) =>
+          prev.map((t) =>
+            t.id === ev.trackId
+              ? {
+                  ...t,
+                  isLiveRecording: true,
+                  recordingBy: ev.authorHandle,
+                  livePeaks: ev.peaks,
+                  liveProgressBars: ev.progressBars,
+                  clips: t.clips.map((c, idx) =>
+                    idx === 0 ? { ...c, lengthBars: Math.max(0.25, ev.progressBars) } : c,
+                  ),
+                }
+              : t,
+          ),
+        );
+      } else if (ev.type === "live-rec-finish") {
+        setTracks((prev) =>
+          prev.map((t) =>
+            t.id === ev.trackId
+              ? {
+                  ...t,
+                  isLiveRecording: false,
+                  recordingBy: undefined,
+                  audioDataUrl: ev.audioDataUrl ?? t.audioDataUrl,
+                  audioUrl: ev.audioDataUrl ?? t.audioUrl,
+                  clips: t.clips.map((c, idx) =>
+                    idx === 0
+                      ? { ...c, lengthBars: Math.max(0.25, ev.lengthBars), audioUrl: ev.audioDataUrl ?? c.audioUrl }
+                      : c,
+                  ),
+                }
+              : t,
+          ),
+        );
+        flashBanner(`${ev.authorHandle} finished vocal take — hit Play to listen`);
+      } else if (ev.type === "presence") {
+        setRemotePeers((prev) => {
+          const filtered = prev.filter((p) => p.senderId !== ev.senderId && Date.now() - p.lastSeen < 14000);
+          return [
+            ...filtered,
+            {
+              senderId: ev.senderId,
+              handle: ev.handle,
+              name: ev.name,
+              color: ev.color,
+              editingTrackId: ev.editingTrackId,
+              isRecording: ev.isRecording,
+              lastSeen: Date.now(),
+            },
+          ];
+        });
+      }
+    });
+    collabHandleRef.current = handle;
+
+    const ping = () => {
+      handle.send({
+        type: "presence",
+        senderId: clientTabIdRef.current,
+        collabCode,
+        handle: myHandle,
+        name: user?.displayName || myHandle,
+        color: "#1FD8EE",
+        editingTrackId: null,
+        isRecording: Boolean(localRecTrackIdRef.current),
+        sentAt: Date.now(),
+      });
+    };
+    ping();
+    const timer = window.setInterval(ping, 4500);
+    return () => {
+      window.clearInterval(timer);
+      handle.close();
+      collabHandleRef.current = null;
+    };
+  }, [collabCode, flashBanner, myHandle]);
+
+  // Load theme & project from URL query
   useEffect(() => {
     let active = true;
     const loadedPrefs = loadWitanePrefs();
@@ -378,6 +449,7 @@ export function WitaneStudioDaw() {
         setProjectName("New project");
         setTracks([firstTrack]);
         setSelectedTrackId(firstTrack.id);
+        setArmedTrackId(firstTrack.id);
         setDockTab(k === "drums" ? "drums" : k === "sampler" ? "sampler" : k === "synth" ? "instrument" : "intune");
       });
       return () => {
@@ -395,8 +467,10 @@ export function WitaneStudioDaw() {
           setBpm(localFound.bpm || 120);
           setMusicalKey(localFound.musicalKey || "C Minor");
           setCollabCode(localFound.collabCode || "YART-LIVE");
-          setTracks(localFound.tracks.length > 0 ? localFound.tracks : [createTrack("audio", 0)]);
-          setSelectedTrackId(localFound.tracks[0]?.id ?? "");
+          const loadedTracks = localFound.tracks.length > 0 ? localFound.tracks : [createTrack("audio", 0)];
+          setTracks(loadedTracks);
+          setSelectedTrackId(loadedTracks[0]?.id ?? "");
+          setArmedTrackId(loadedTracks[0]?.id ?? "");
           setLastSavedLabel(localFound.updatedAt || "Saved");
         });
       } else {
@@ -407,15 +481,19 @@ export function WitaneStudioDaw() {
           setBpm(cloud.bpm || 120);
           setMusicalKey(cloud.musicalKey || "C Minor");
           setCollabCode(cloud.collabCode || "YART-LIVE");
-          setTracks(cloud.tracks.length > 0 ? cloud.tracks : [createTrack("audio", 0)]);
-          setSelectedTrackId(cloud.tracks[0]?.id ?? "");
+          const loadedTracks = cloud.tracks.length > 0 ? cloud.tracks : [createTrack("audio", 0)];
+          setTracks(loadedTracks);
+          setSelectedTrackId(loadedTracks[0]?.id ?? "");
+          setArmedTrackId(loadedTracks[0]?.id ?? "");
           setLastSavedLabel(cloud.updatedAt || "Cloud synced");
         });
       }
     } else {
       void Promise.resolve().then(() => {
         if (!active) return;
-        setSelectedTrackId((cur) => cur || tracksRef.current[0]?.id || "");
+        const firstId = tracksRef.current[0]?.id || "";
+        setSelectedTrackId((cur) => cur || firstId);
+        setArmedTrackId((cur) => cur || firstId);
       });
     }
 
@@ -424,7 +502,7 @@ export function WitaneStudioDaw() {
     };
   }, [searchParams]);
 
-  // Hydrate all clip & track audio buffers in controlled parallel batches of 6
+  // Hydrate all clip & track audio buffers in parallel batches of 6
   useEffect(() => {
     const missingClips: Array<{ trkId: string; clipId: string; url?: string }> = [];
     for (const trk of tracks) {
@@ -483,7 +561,7 @@ export function WitaneStudioDaw() {
                 setPeaksByClip((prev) => (prev[clipId] ? prev : { ...prev, [clipId]: peaks }));
               }
             } catch {
-              // ignore individual undecodable clip
+              // ignore
             }
           }),
         );
@@ -497,7 +575,7 @@ export function WitaneStudioDaw() {
   }, [tracks]);
 
   // =========================================================================
-  // ROCK-SOLID SAMPLE-ACCURATE WEB AUDIO SCHEDULER (NO DROPOUTS / NO BITS & PIECES)
+  // SAMPLE-ACCURATE WEB AUDIO SCHEDULER (ZERO DROPOUTS)
   // =========================================================================
   const scheduleAllAudioFromBar = useCallback((fromBar: number) => {
     const ctx = yartAudio.ensureContext();
@@ -518,7 +596,7 @@ export function WitaneStudioDaw() {
     const gainScale = list.length > 10 ? 6 / list.length : 1;
 
     for (const track of list) {
-      if (track.kind !== "audio") continue;
+      if (track.kind !== "audio" || track.isLiveRecording) continue;
       const audible = anySolo ? track.solo : !track.muted;
       if (!audible) continue;
       const effVol = track.volume * gainScale;
@@ -533,16 +611,13 @@ export function WitaneStudioDaw() {
 
         const sampleBase = Math.max(0, clip.sampleOffsetSec ?? 0);
         if (clipStartSec <= fromSec) {
-          // Starting mid-clip
-          const elapsedInClip = fromSec - clipStartSec;
-          const remaining = clipEndSec - fromSec;
           yartAudio.playAudioBufferClip(
             buf,
             effVol,
             track.pan,
             track.fxChain,
-            sampleBase + elapsedInClip,
-            remaining,
+            sampleBase + (fromSec - clipStartSec),
+            clipEndSec - fromSec,
             track.autoPitch,
             track.id,
             {
@@ -556,16 +631,13 @@ export function WitaneStudioDaw() {
             originCtx,
           );
         } else {
-          // Future clip: schedule at exact sample-accurate Web Audio timestamp!
-          const delaySec = clipStartSec - fromSec;
-          const playDur = clipEndSec - clipStartSec;
           yartAudio.playAudioBufferClip(
             buf,
             effVol,
             track.pan,
             track.fxChain,
             sampleBase,
-            playDur,
+            clipEndSec - clipStartSec,
             track.autoPitch,
             track.id,
             {
@@ -576,7 +648,7 @@ export function WitaneStudioDaw() {
               fadeInSec: clip.fadeInSec,
               fadeOutSec: clip.fadeOutSec,
             },
-            originCtx + delaySec,
+            originCtx + (clipStartSec - fromSec),
           );
         }
       }
@@ -590,7 +662,6 @@ export function WitaneStudioDaw() {
       cancelAnimationFrame(rafRef.current);
       rafRef.current = null;
     }
-    // Also stop recording cleanly if active
     if (mediaRecorderRef.current && mediaRecorderRef.current.state !== "inactive") {
       mediaRecorderRef.current.stop();
     }
@@ -608,14 +679,11 @@ export function WitaneStudioDaw() {
   );
 
   const togglePlayback = useCallback(() => {
-    if (isPlaying) {
-      stopPlayback();
-    } else {
-      startPlayback();
-    }
+    if (isPlaying) stopPlayback();
+    else startPlayback();
   }, [isPlaying, startPlayback, stopPlayback]);
 
-  // 60fps audio-clock-locked playhead + drum/metronome step trigger
+  // 60fps audio-clock-locked playhead + Drum + MIDI Note playback
   useEffect(() => {
     if (!isPlaying) return;
     const ctx = yartAudio.ensureContext();
@@ -642,7 +710,6 @@ export function WitaneStudioDaw() {
       playheadBarRef.current = nextBar;
       setPlayheadBar(nextBar);
 
-      // Trigger drum machine & metronome on exact 16th steps
       const curStep = Math.floor(nextBar * 16);
       if (curStep > lastStepFiredRef.current) {
         for (let s = lastStepFiredRef.current + 1; s <= curStep; s++) {
@@ -654,14 +721,33 @@ export function WitaneStudioDaw() {
           const list = tracksRef.current;
           const anySolo = list.some((t) => t.solo);
           for (const trk of list) {
-            if (trk.kind !== "drums" || !trk.drumPattern) continue;
             const audible = anySolo ? trk.solo : !trk.muted;
             if (!audible) continue;
-            const hasClip = trk.clips.length === 0 || trk.clips.some((c) => barIdx >= c.startBar && barIdx < c.startBar + c.lengthBars);
-            if (!hasClip) continue;
-            for (const lane of DRUM_LANES) {
-              if (trk.drumPattern[lane.key][stepInBar]) {
-                yartAudio.triggerVoice(lane.inst, stepInBar, trk.volume, false, trk.pan);
+            if (trk.kind === "drums" && trk.drumPattern) {
+              const hasClip =
+                trk.clips.length === 0 ||
+                trk.clips.some((c) => barIdx >= c.startBar && barIdx < c.startBar + c.lengthBars);
+              if (!hasClip) continue;
+              for (const lane of DRUM_LANES) {
+                if (trk.drumPattern[lane.key][stepInBar]) {
+                  yartAudio.triggerVoice(lane.inst, stepInBar, trk.volume, false, trk.pan);
+                }
+              }
+            } else if ((trk.kind === "synth" || trk.kind === "bass" || trk.kind === "guitar") && trk.midiNotes?.length) {
+              const voice =
+                trk.instrumentPatchId === "bass"
+                  ? "bass808"
+                  : trk.instrumentPatchId === "guitar"
+                    ? "guitar"
+                    : trk.instrumentPatchId === "synth"
+                      ? "synthLead"
+                      : trk.instrumentPatchId === "pad"
+                        ? "pad"
+                        : "piano";
+              for (const n of trk.midiNotes) {
+                if (n.step === stepInBar) {
+                  yartAudio.triggerInstrumentNote(n.midi, voice, trk.volume, trk.pan, trk.fxChain, trk.autoPitch);
+                }
               }
             }
           }
@@ -695,25 +781,45 @@ export function WitaneStudioDaw() {
   );
 
   const selectedClip = useMemo(() => {
-    if (!selectedTrack || !selectedClipId) return selectedTrack?.clips[0] ?? null;
+    if (!selectedTrack) return null;
     return selectedTrack.clips.find((c) => c.id === selectedClipId) ?? selectedTrack.clips[0] ?? null;
   }, [selectedTrack, selectedClipId]);
 
-  // Recording vocals directly onto selected audio track
+  const updateTrackAndSync = useCallback(
+    (trackId: string, patch: Partial<DawTrack>, recordUndo = false) => {
+      let updated: DawTrack | null = null;
+      mutateTracks(
+        (prev) =>
+          prev.map((t) => {
+            if (t.id !== trackId) return t;
+            updated = { ...t, ...patch };
+            return updated;
+          }),
+        recordUndo,
+      );
+      if (updated) broadcastTrackUpsert(updated);
+    },
+    [broadcastTrackUpsert, mutateTracks],
+  );
+
+  // Live Vocal Recording + Silent Live Collab Broadcast
   const toggleRecord = useCallback(async () => {
     if (isRecording) {
       if (mediaRecorderRef.current && mediaRecorderRef.current.state !== "inactive") {
         mediaRecorderRef.current.stop();
       }
       setIsRecording(false);
+      localRecTrackIdRef.current = null;
       stopPlayback();
       return;
     }
 
+    const armed = tracksRef.current.find((t) => t.id === armedTrackId && t.kind === "audio");
     const targetTrack =
-      selectedTrack && selectedTrack.kind === "audio"
+      armed ??
+      (selectedTrack && selectedTrack.kind === "audio"
         ? selectedTrack
-        : tracksRef.current.find((t) => t.kind === "audio");
+        : tracksRef.current.find((t) => t.kind === "audio"));
     if (!targetTrack) {
       flashBanner("Add a Voice track first to record.");
       return;
@@ -728,6 +834,21 @@ export function WitaneStudioDaw() {
       const clipId = `rec-${Date.now()}`;
       const startBar = Number(playheadBarRef.current.toFixed(3));
       recMetaRef.current = { trackId: targetTrack.id, clipId, startBar, startedAt: performance.now() };
+      localRecTrackIdRef.current = targetTrack.id;
+
+      // Broadcast live-rec-start to collaborators (silent to them until played!)
+      collabHandleRef.current?.send({
+        type: "live-rec-start",
+        senderId: clientTabIdRef.current,
+        collabCode,
+        sentAt: Date.now(),
+        authorHandle: myHandle,
+        startBar,
+        track: {
+          ...targetTrack,
+          clips: [...targetTrack.clips, { id: clipId, name: `${myHandle} Live`, startBar, lengthBars: 0.25 }],
+        },
+      });
 
       rec.ondataavailable = (ev) => {
         if (ev.data.size > 0) recChunksRef.current.push(ev.data);
@@ -736,13 +857,14 @@ export function WitaneStudioDaw() {
         stream.getTracks().forEach((t) => t.stop());
         const meta = recMetaRef.current;
         recMetaRef.current = null;
+        localRecTrackIdRef.current = null;
         setIsRecording(false);
         if (!meta || recChunksRef.current.length === 0) return;
 
         const blob = new Blob(recChunksRef.current, { type: rec.mimeType || "audio/webm" });
         await saveAudioBlob(meta.clipId, blob);
         const ctx = yartAudio.ensureContext();
-        let lengthBars = Math.max(0.5, ((performance.now() - meta.startedAt) / 1000) / ((60 / bpmRef.current) * 4));
+        let lengthBars = Math.max(0.5, (performance.now() - meta.startedAt) / 1000 / ((60 / bpmRef.current) * 4));
         if (ctx) {
           try {
             const decoded = await ctx.decodeAudioData(await blob.arrayBuffer());
@@ -767,19 +889,29 @@ export function WitaneStudioDaw() {
           prev.map((t) => (t.id === meta.trackId ? { ...t, clips: [...t.clips, newClip] } : t)),
         );
         setSelectedClipId(meta.clipId);
+        collabHandleRef.current?.send({
+          type: "live-rec-finish",
+          senderId: clientTabIdRef.current,
+          collabCode,
+          sentAt: Date.now(),
+          trackId: meta.trackId,
+          authorHandle: myHandle,
+          lengthBars,
+          finalPeaks: [],
+        });
         flashBanner(`Recorded take onto ${targetTrack.name}`);
       };
 
       mediaRecorderRef.current = rec;
-      rec.start(100);
+      rec.start(120);
       setIsRecording(true);
       startPlayback(startBar);
     } catch {
       flashBanner("Microphone access denied. Allow mic permission to record.");
     }
-  }, [flashBanner, isRecording, mutateTracks, selectedTrack, startPlayback, stopPlayback]);
+  }, [armedTrackId, flashBanner, isRecording, mutateTracks, myHandle, selectedTrack, startPlayback, stopPlayback]);
 
-  // Save project to local + cloud
+  // Save project
   const handleSaveProject = useCallback(() => {
     const saved: SavedProject = {
       id: projectId,
@@ -855,7 +987,7 @@ export function WitaneStudioDaw() {
     }
   }, [bpm, flashBanner, projectName, tracks]);
 
-  // Slice selected clip at playhead (S)
+  // Slice clip at playhead (S)
   const handleSliceAtPlayhead = useCallback(() => {
     if (!selectedTrack) return;
     const bar = playheadBarRef.current;
@@ -877,33 +1009,25 @@ export function WitaneStudioDaw() {
     if (existingBuf) clipBuffersRef.current[rightId] = existingBuf;
     if (peaksByClip[clip.id]) setPeaksByClip((prev) => ({ ...prev, [rightId]: prev[clip.id] }));
 
-    mutateTracks((prev) =>
-      prev.map((t) =>
-        t.id === selectedTrack.id
-          ? {
-              ...t,
-              clips: t.clips.flatMap((c) =>
-                c.id === clip.id
-                  ? [
-                      { ...c, lengthBars: leftLen },
-                      {
-                        ...c,
-                        id: rightId,
-                        startBar: splitBar,
-                        lengthBars: rightLen,
-                        sampleOffsetSec: (c.sampleOffsetSec ?? 0) + leftLen * secPerBar,
-                      },
-                    ]
-                  : [c],
-              ),
-            }
-          : t,
-      ),
+    const nextClips = selectedTrack.clips.flatMap((c) =>
+      c.id === clip.id
+        ? [
+            { ...c, lengthBars: leftLen },
+            {
+              ...c,
+              id: rightId,
+              startBar: splitBar,
+              lengthBars: rightLen,
+              sampleOffsetSec: (c.sampleOffsetSec ?? 0) + leftLen * secPerBar,
+            },
+          ]
+        : [c],
     );
+    updateTrackAndSync(selectedTrack.id, { clips: nextClips }, true);
     flashBanner("Sliced clip at playhead");
-  }, [bpm, flashBanner, mutateTracks, peaksByClip, selectedClip, selectedTrack]);
+  }, [bpm, flashBanner, peaksByClip, selectedClip, selectedTrack, updateTrackAndSync]);
 
-  // Import local audio file onto new or selected track
+  // Import local audio files
   const handleAudioFiles = async (files: FileList | null) => {
     if (!files || files.length === 0) return;
     const ctx = yartAudio.ensureContext();
@@ -931,13 +1055,14 @@ export function WitaneStudioDaw() {
       newTrack.audioDataUrl = blobUrl;
       newTrack.clips = [{ id: clipId, name: cleanName, startBar: 0, lengthBars, audioUrl: blobUrl }];
       mutateTracks((prev) => [...prev, newTrack]);
+      broadcastTrackUpsert(newTrack);
       setSelectedTrackId(newTrack.id);
       setSelectedClipId(clipId);
     }
     flashBanner(`Imported ${files.length} audio file${files.length === 1 ? "" : "s"}`);
   };
 
-  // Global DAW Keyboard Shortcuts
+  // Global keyboard shortcuts
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       const tag = (e.target as HTMLElement | null)?.tagName;
@@ -993,16 +1118,14 @@ export function WitaneStudioDaw() {
       }
       if ((e.key === "Delete" || e.key === "Backspace") && selectedClip && selectedTrack) {
         e.preventDefault();
-        mutateTracks((prev) =>
-          prev.map((t) =>
-            t.id === selectedTrack.id ? { ...t, clips: t.clips.filter((c) => c.id !== selectedClip.id) } : t,
-          ),
+        updateTrackAndSync(
+          selectedTrack.id,
+          { clips: selectedTrack.clips.filter((c) => c.id !== selectedClip.id) },
+          true,
         );
         setSelectedClipId(null);
         return;
       }
-
-      // Play keyboard by typing when Instrument tab is open
       if (dockTab === "instrument" && typingKbdOn) {
         const midi = KEY_TO_MIDI[k];
         if (midi) {
@@ -1018,7 +1141,6 @@ export function WitaneStudioDaw() {
     handleSaveProject,
     handleSliceAtPlayhead,
     isPlaying,
-    mutateTracks,
     octaveOffset,
     scheduleAllAudioFromBar,
     selectedClip,
@@ -1026,12 +1148,15 @@ export function WitaneStudioDaw() {
     togglePlayback,
     toggleRecord,
     typingKbdOn,
+    updateTrackAndSync,
   ]);
 
   const handleAddTrack = (kind: TrackKind, label?: string) => {
     const newTrk = createTrack(kind, tracks.length, label);
     mutateTracks((prev) => [...prev, newTrk]);
+    broadcastTrackUpsert(newTrk);
     setSelectedTrackId(newTrk.id);
+    if (kind === "audio") setArmedTrackId(newTrk.id);
     setAddTrackMenuOpen(false);
     if (kind === "drums") setDockTab("drums");
     else if (kind === "sampler") setDockTab("sampler");
@@ -1044,9 +1169,7 @@ export function WitaneStudioDaw() {
     const def = getAllFxPlugins().find((p) => p.id === pluginId);
     if (!def) return;
     const mod: FxModuleInstance = createModuleInstance(def, `fx-${fxIdCounterRef.current++}`);
-    mutateTracks((prev) =>
-      prev.map((t) => (t.id === selectedTrack.id ? { ...t, fxChain: [...(t.fxChain ?? []), mod] } : t)),
-    );
+    updateTrackAndSync(selectedTrack.id, { fxChain: [...(selectedTrack.fxChain ?? []), mod] }, true);
     setFxPickerOpen(false);
   };
 
@@ -1079,6 +1202,7 @@ export function WitaneStudioDaw() {
   };
 
   const posDisplay = formatPosition(playheadBar, bpm);
+  const currentStepInBar = Math.floor(playheadBar * 16) % 16;
   const allPlugins = useMemo(() => getAllFxPlugins(), []);
 
   return (
@@ -1106,9 +1230,7 @@ export function WitaneStudioDaw() {
         }}
       />
 
-      {/* ============================================================
-          1. TOP MENU BAR (Exact WitAnE-Studio Bar)
-      ============================================================ */}
+      {/* 1. TOP MENU BAR (Exact WitAnE-Studio Bar) */}
       <header className="relative z-40 flex h-9 shrink-0 items-center justify-between border-b border-[var(--wl-border)]/80 bg-[var(--wl-bar)] px-2 text-[12px]">
         <div className="flex items-center gap-1">
           <Link href="/" className="flex items-center gap-1.5 pr-2 font-bold">
@@ -1118,7 +1240,6 @@ export function WitaneStudioDaw() {
             </span>
           </Link>
 
-          {/* Desktop Menu Items */}
           <div className="hidden md:flex items-center gap-0.5">
             {(["file", "edit", "track", "tools"] as const).map((m) => (
               <div key={m} className="relative">
@@ -1165,7 +1286,23 @@ export function WitaneStudioDaw() {
                         {selectedTrack && tracks.length > 1 && (
                           <>
                             <div className="my-1 border-t border-[var(--wl-border)]/40" />
-                            <button type="button" onClick={() => { setOpenTopMenu(null); mutateTracks((prev) => prev.filter((t) => t.id !== selectedTrack.id)); }} className="flex w-full px-3 py-1.5 text-left text-rose-300 hover:bg-rose-950/50 cursor-pointer">Delete selected track</button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setOpenTopMenu(null);
+                                mutateTracks((prev) => prev.filter((t) => t.id !== selectedTrack.id));
+                                collabHandleRef.current?.send({
+                                  type: "track-delete",
+                                  senderId: clientTabIdRef.current,
+                                  collabCode,
+                                  sentAt: Date.now(),
+                                  trackId: selectedTrack.id,
+                                });
+                              }}
+                              className="flex w-full px-3 py-1.5 text-left text-rose-300 hover:bg-rose-950/50 cursor-pointer"
+                            >
+                              Delete selected track
+                            </button>
                           </>
                         )}
                       </>
@@ -1195,17 +1332,23 @@ export function WitaneStudioDaw() {
           </div>
         </div>
 
-        {/* Center Project Name (Desktop) / Mobile Segmented Pill */}
-        <div className="hidden md:flex items-center gap-1.5">
+        {/* Center Project Name + Live Collab Peer Count */}
+        <div className="hidden md:flex items-center gap-2">
           <input
             type="text"
             value={projectName}
             onChange={(e) => setProjectName(e.target.value)}
-            className="w-52 rounded border border-transparent bg-transparent px-2 py-0.5 text-center text-[12px] font-semibold text-[var(--wl-text)] hover:border-[var(--wl-border)] focus:border-[var(--wl-accent)] focus:bg-[var(--wl-surface)] outline-none"
+            className="w-48 rounded border border-transparent bg-transparent px-2 py-0.5 text-center text-[12px] font-semibold text-[var(--wl-text)] hover:border-[var(--wl-border)] focus:border-[var(--wl-accent)] focus:bg-[var(--wl-surface)] outline-none"
           />
           {hydratingCount > 0 && (
             <span className="rounded bg-[var(--wl-panel-alt)] px-2 py-0.5 text-[10px] font-mono text-[var(--wl-accent)] animate-pulse">
               Loading {hydratingCount} stems…
+            </span>
+          )}
+          {remotePeers.length > 0 && (
+            <span className="inline-flex items-center gap-1 rounded-full border border-emerald-400/50 bg-emerald-500/15 px-2 py-0.5 text-[10px] font-bold text-emerald-300">
+              <span className="h-1.5 w-1.5 rounded-full bg-emerald-400 animate-pulse" />
+              {remotePeers.length + 1} Live
             </span>
           )}
         </div>
@@ -1250,11 +1393,8 @@ export function WitaneStudioDaw() {
         </div>
       </header>
 
-      {/* ============================================================
-          2. TRANSPORT BAR (Desktop)
-      ============================================================ */}
+      {/* 2. TRANSPORT BAR (Desktop) */}
       <div className="hidden md:flex h-11 shrink-0 items-center justify-between gap-2 border-b border-[var(--wl-border)]/80 bg-[var(--wl-surface)] px-2.5">
-        {/* Left: Undo / Redo / Delete / Slice / BPM / Time Sig / Key */}
         <div className="flex items-center gap-1.5">
           <button
             type="button"
@@ -1300,10 +1440,20 @@ export function WitaneStudioDaw() {
               max={240}
               value={bpm}
               onChange={(e) => setBpm(Math.max(40, Math.min(240, Number(e.target.value) || 120)))}
-              className="w-14 bg-transparent px-2 text-center font-mono font-bold outline-none"
+              className="w-12 bg-transparent px-1.5 text-center font-mono font-bold outline-none"
             />
             <span className="pr-2 text-[10px] text-[var(--wl-text-muted)]">bpm</span>
-            <span className="border-l border-[var(--wl-border)] px-2 font-mono text-[11px] text-[var(--wl-text-muted)]">4 / 4</span>
+            <select
+              value={timeSig}
+              onChange={(e) => setTimeSig(e.target.value)}
+              className="h-full border-l border-[var(--wl-border)] bg-[var(--wl-panel)] px-1.5 font-mono text-[11px] outline-none cursor-pointer"
+            >
+              {["2 / 4", "3 / 4", "4 / 4", "6 / 8", "7 / 4"].map((sig) => (
+                <option key={sig} value={sig}>
+                  {sig}
+                </option>
+              ))}
+            </select>
           </div>
 
           <select
@@ -1319,7 +1469,7 @@ export function WitaneStudioDaw() {
           </select>
         </div>
 
-        {/* Center: Play / Return / Record / Loop / Readout */}
+        {/* Center Transport */}
         <div className="flex items-center gap-1.5">
           <div className="flex items-center rounded border border-[var(--wl-border)] bg-[var(--wl-panel)] overflow-hidden">
             <button
@@ -1403,11 +1553,13 @@ export function WitaneStudioDaw() {
             onClick={() => setCollabOpen(true)}
             className="inline-flex h-8 items-center gap-1.5 rounded border border-[var(--wl-border)] bg-[var(--wl-panel)] px-3 text-[11px] font-semibold hover:border-[var(--wl-accent)] cursor-pointer"
           >
-            <Users className="h-3.5 w-3.5 text-[var(--wl-accent)]" /> Collab
+            <Users className="h-3.5 w-3.5 text-[var(--wl-accent)]" />
+            <span>Collab</span>
+            <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
           </button>
         </div>
 
-        {/* Right: Master Volume */}
+        {/* Right Master Volume */}
         <div className="flex items-center gap-2">
           <Volume2 className="h-4 w-4 text-[var(--wl-text-muted)]" />
           <input
@@ -1425,13 +1577,10 @@ export function WitaneStudioDaw() {
         </div>
       </div>
 
-      {/* ============================================================
-          3. TRACKS & TIMELINE AREA
-      ============================================================ */}
+      {/* 3. TRACKS & TIMELINE AREA */}
       <div className={`flex flex-1 min-h-0 flex-col ${mobileSection !== "tracks" ? "hidden md:flex" : "flex"}`}>
-        {/* Sub-toolbar: + Add track | Ruler & Zoom */}
         <div className="flex h-8 shrink-0 items-center border-b border-[var(--wl-border)]/70 bg-[var(--wl-bar)]/80">
-          <div className="relative flex w-44 md:w-56 shrink-0 items-center gap-1.5 border-r border-[var(--wl-border)]/70 px-2">
+          <div className="relative flex w-48 md:w-60 shrink-0 items-center gap-1.5 border-r border-[var(--wl-border)]/70 px-2">
             <button
               type="button"
               onClick={() => setAddTrackMenuOpen((v) => !v)}
@@ -1448,7 +1597,6 @@ export function WitaneStudioDaw() {
               <CloudUpload className="h-3.5 w-3.5" />
             </button>
 
-            {/* Exact WitAnE 10-option Add Track Menu */}
             {addTrackMenuOpen && (
               <div className="absolute left-2 top-full mt-1 w-64 rounded-lg border border-[var(--wl-border)] bg-[var(--wl-panel)] p-1.5 shadow-2xl z-50 space-y-0.5">
                 {(
@@ -1470,7 +1618,7 @@ export function WitaneStudioDaw() {
                       onClick={() => {
                         if (opt.id === "voice") handleAddTrack("audio", `Voice ${tracks.length + 1}`);
                         else if (opt.id === "synth") handleAddTrack("synth", "Studio Piano");
-                        else if (opt.id === "drums") handleAddTrack("drums", "Drum Machine");
+                        else if (opt.id === "drums") handleAddTrack("drums", "Drums");
                         else if (opt.id === "sampler") handleAddTrack("sampler", "Sampler");
                         else if (opt.id === "guitar") handleAddTrack("guitar", "Guitar / Bass");
                         else if (opt.id === "upload") openAudioUploadPicker();
@@ -1498,7 +1646,6 @@ export function WitaneStudioDaw() {
             )}
           </div>
 
-          {/* Right side: Snap & Zoom */}
           <div className="flex flex-1 items-center justify-end gap-2 px-3 text-[11px]">
             <button
               type="button"
@@ -1509,46 +1656,29 @@ export function WitaneStudioDaw() {
                   : "border-[var(--wl-border)] text-[var(--wl-text-dim)]"
               }`}
             >
-              Snap: {snapEnabled ? "Auto" : "Off"}
+              Auto {snapEnabled ? "Snap" : "Off"}
             </button>
-            <button
-              type="button"
-              onClick={() => setZoomBarWidth((w) => Math.max(24, w - 12))}
-              className="px-1.5 font-bold hover:text-[var(--wl-accent)] cursor-pointer"
-            >
-              −
-            </button>
-            <input
-              type="range"
-              min={24}
-              max={180}
-              value={zoomBarWidth}
-              onChange={(e) => setZoomBarWidth(Number(e.target.value))}
-              className="wl-slider w-20"
-            />
-            <button
-              type="button"
-              onClick={() => setZoomBarWidth((w) => Math.min(180, w + 12))}
-              className="px-1.5 font-bold hover:text-[var(--wl-accent)] cursor-pointer"
-            >
-              +
-            </button>
-            <button
-              type="button"
-              onClick={() => setZoomBarWidth(64)}
-              className="text-[var(--wl-text-muted)] hover:text-white cursor-pointer"
-            >
-              Fit
-            </button>
+            <button type="button" onClick={() => setZoomBarWidth((w) => Math.max(24, w - 12))} className="px-1.5 font-bold hover:text-[var(--wl-accent)] cursor-pointer">−</button>
+            <input type="range" min={24} max={180} value={zoomBarWidth} onChange={(e) => setZoomBarWidth(Number(e.target.value))} className="wl-slider w-20" />
+            <button type="button" onClick={() => setZoomBarWidth((w) => Math.min(180, w + 12))} className="px-1.5 font-bold hover:text-[var(--wl-accent)] cursor-pointer">+</button>
+            <button type="button" onClick={() => setZoomBarWidth(64)} className="text-[var(--wl-text-muted)] hover:text-white cursor-pointer">Fit</button>
           </div>
         </div>
 
-        {/* Scrollable Tracks + Timeline Grid */}
-        <div className="flex flex-1 min-h-0 overflow-auto">
-          <div className="flex flex-col" style={{ minWidth: 224 + TOTAL_BARS * zoomBarWidth }}>
-            {/* Bar Ruler Row */}
+        {/* Scrollable Track Rows + Timeline Grid (Pinch/Ctrl-wheel zooms tracks!) */}
+        <div
+          className="flex flex-1 min-h-0 overflow-auto"
+          onWheel={(e) => {
+            if (e.ctrlKey || e.metaKey) {
+              e.preventDefault();
+              setZoomBarWidth((w) => Math.max(24, Math.min(180, Math.round(w - e.deltaY * 0.15))));
+            }
+          }}
+        >
+          <div className="flex flex-col" style={{ minWidth: 240 + TOTAL_BARS * zoomBarWidth }}>
+            {/* Bar Ruler */}
             <div className="sticky top-0 z-20 flex h-6 border-b border-[var(--wl-border)]/70 bg-[var(--wl-surface)]">
-              <div className="sticky left-0 z-30 w-44 md:w-56 shrink-0 border-r border-[var(--wl-border)]/70 bg-[var(--wl-surface)] px-2.5 flex items-center text-[10px] font-mono text-[var(--wl-text-dim)]">
+              <div className="sticky left-0 z-30 w-48 md:w-60 shrink-0 border-r border-[var(--wl-border)]/70 bg-[var(--wl-surface)] px-2.5 flex items-center text-[10px] font-mono text-[var(--wl-text-dim)]">
                 {tracks.length} {tracks.length === 1 ? "TRACK" : "TRACKS"}
               </div>
               <div
@@ -1578,7 +1708,6 @@ export function WitaneStudioDaw() {
                     {bar + 1}
                   </div>
                 ))}
-                {/* Playhead Triangle */}
                 <div
                   className="pointer-events-none absolute top-0 bottom-0 z-20 w-0.5 bg-[var(--wl-accent)]"
                   style={{ left: playheadBar * zoomBarWidth }}
@@ -1592,34 +1721,40 @@ export function WitaneStudioDaw() {
             <div className="relative flex-1">
               {tracks.map((trk, idx) => {
                 const isSelected = selectedTrack?.id === trk.id;
+                const isArmed = armedTrackId === trk.id;
                 return (
                   <div
                     key={trk.id}
                     onClick={() => setSelectedTrackId(trk.id)}
-                    className={`flex h-20 border-b border-[var(--wl-border)]/50 ${
+                    className={`flex h-[84px] border-b border-[var(--wl-border)]/50 ${
                       isSelected ? "bg-[var(--wl-panel)]/35" : "bg-transparent"
                     }`}
                   >
-                    {/* Sticky Left Track Header */}
+                    {/* Sticky Left Track Header (Exact WitAnE Strip: M/S, +Fx, Rec Arm, Pan Knob, Vol Slider) */}
                     <div
-                      className={`sticky left-0 z-20 flex w-44 md:w-56 shrink-0 flex-col justify-between border-r border-[var(--wl-border)]/70 p-2 ${
+                      className={`sticky left-0 z-20 flex w-48 md:w-60 shrink-0 flex-col justify-between border-r border-[var(--wl-border)]/70 p-2 ${
                         isSelected ? "bg-[var(--wl-panel)]" : "bg-[var(--wl-surface)]"
                       }`}
                       style={{ borderLeft: `3px solid ${trk.color}` }}
                     >
                       <div className="flex items-center justify-between gap-1">
-                        <div className="flex items-center gap-1.5 min-w-0">
+                        <div className="flex items-center gap-1 min-w-0">
                           <span className="font-mono text-[10px] text-[var(--wl-text-dim)]">
                             {String(idx + 1).padStart(2, "0")}.
                           </span>
                           <span className="truncate text-[12px] font-bold">{trk.name}</span>
+                          {trk.isLiveRecording && (
+                            <span className="rounded bg-rose-600/80 px-1 text-[8px] font-bold text-white animate-pulse">
+                              LIVE
+                            </span>
+                          )}
                         </div>
-                        <div className="flex items-center gap-1 shrink-0">
+                        <div className="flex items-center gap-0.5 shrink-0">
                           <button
                             type="button"
                             onClick={(e) => {
                               e.stopPropagation();
-                              mutateTracks((prev) => prev.map((t) => (t.id === trk.id ? { ...t, muted: !t.muted } : t)), false);
+                              updateTrackAndSync(trk.id, { muted: !trk.muted });
                             }}
                             className={`h-5 w-5 rounded text-[10px] font-bold border cursor-pointer ${
                               trk.muted
@@ -1633,7 +1768,7 @@ export function WitaneStudioDaw() {
                             type="button"
                             onClick={(e) => {
                               e.stopPropagation();
-                              mutateTracks((prev) => prev.map((t) => (t.id === trk.id ? { ...t, solo: !t.solo } : t)), false);
+                              updateTrackAndSync(trk.id, { solo: !trk.solo });
                             }}
                             className={`h-5 w-5 rounded text-[10px] font-bold border cursor-pointer ${
                               trk.solo
@@ -1649,6 +1784,13 @@ export function WitaneStudioDaw() {
                               onClick={(e) => {
                                 e.stopPropagation();
                                 mutateTracks((prev) => prev.filter((t) => t.id !== trk.id));
+                                collabHandleRef.current?.send({
+                                  type: "track-delete",
+                                  senderId: clientTabIdRef.current,
+                                  collabCode,
+                                  sentAt: Date.now(),
+                                  trackId: trk.id,
+                                });
                               }}
                               title="Delete track"
                               className="h-5 w-5 flex items-center justify-center rounded text-[var(--wl-text-dim)] hover:text-rose-400 cursor-pointer"
@@ -1659,39 +1801,78 @@ export function WitaneStudioDaw() {
                         </div>
                       </div>
 
-                      <div className="flex items-center gap-1.5">
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            setSelectedTrackId(trk.id);
-                            setDockTab("fx");
+                      <div className="flex items-center justify-between gap-1.5">
+                        <div className="flex flex-1 flex-col gap-1">
+                          <div className="flex items-center gap-1">
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setSelectedTrackId(trk.id);
+                                setDockTab("fx");
+                              }}
+                              className="flex-1 rounded border border-[var(--wl-border)] bg-[var(--wl-surface)] px-2 py-0.5 text-[10px] font-semibold text-[var(--wl-text-muted)] hover:border-[var(--wl-accent)] hover:text-[var(--wl-accent)] cursor-pointer"
+                            >
+                              + Fx {(trk.fxChain?.length ?? 0) > 0 ? `(${trk.fxChain!.length})` : ""}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setArmedTrackId(trk.id);
+                                setSelectedTrackId(trk.id);
+                              }}
+                              title="Arm track for recording"
+                              className={`flex h-5 w-5 items-center justify-center rounded border cursor-pointer ${
+                                isArmed
+                                  ? "border-rose-400 bg-rose-600/30"
+                                  : "border-[var(--wl-border)] bg-[var(--wl-surface)]"
+                              }`}
+                            >
+                              <span
+                                className={`h-2.5 w-2.5 rounded-full ${
+                                  isArmed ? "bg-rose-500 shadow-[0_0_6px_#f43f5e]" : "bg-rose-900"
+                                }`}
+                              />
+                            </button>
+                          </div>
+                          <div className="flex items-center gap-1">
+                            <input
+                              type="range"
+                              min={0}
+                              max={1.2}
+                              step={0.01}
+                              value={trk.volume}
+                              onClick={(e) => e.stopPropagation()}
+                              onChange={(e) => {
+                                const vol = Number(e.target.value);
+                                updateTrackAndSync(trk.id, { volume: vol });
+                                yartAudio.updateTrackMix(trk.id, vol, trk.pan, !trk.muted);
+                              }}
+                              className="wl-slider flex-1"
+                            />
+                            <span className="w-8 text-right font-mono text-[9px] text-[var(--wl-text-dim)]">
+                              {gainToDbLabel(trk.volume)}
+                            </span>
+                          </div>
+                        </div>
+
+                        {/* Rotary Pan Knob (L / R) */}
+                        <WitaneKnob
+                          size={28}
+                          value={trk.pan}
+                          min={-1}
+                          max={1}
+                          defaultValue={0}
+                          onChange={(pan) => {
+                            updateTrackAndSync(trk.id, { pan });
+                            yartAudio.updateTrackMix(trk.id, trk.volume, pan, !trk.muted);
                           }}
-                          className="rounded border border-[var(--wl-border)] bg-[var(--wl-surface)] px-2 py-0.5 text-[10px] font-semibold text-[var(--wl-text-muted)] hover:border-[var(--wl-accent)] hover:text-[var(--wl-accent)] cursor-pointer"
-                        >
-                          + Fx {(trk.fxChain?.length ?? 0) > 0 ? `(${trk.fxChain!.length})` : ""}
-                        </button>
-                        <input
-                          type="range"
-                          min={0}
-                          max={1.2}
-                          step={0.01}
-                          value={trk.volume}
-                          onClick={(e) => e.stopPropagation()}
-                          onChange={(e) => {
-                            const vol = Number(e.target.value);
-                            setTracks((prev) => prev.map((t) => (t.id === trk.id ? { ...t, volume: vol } : t)));
-                            yartAudio.updateTrackMix(trk.id, vol, trk.pan, !trk.muted);
-                          }}
-                          className="wl-slider flex-1"
                         />
-                        <span className="w-9 text-right font-mono text-[9px] text-[var(--wl-text-dim)]">
-                          {gainToDbLabel(trk.volume)}
-                        </span>
                       </div>
                     </div>
 
-                    {/* Right Track Lane with Grid + Draggable Clips */}
+                    {/* Right Track Lane with Grid + Draggable & Edge-Resizable Clips + Aligned Playhead */}
                     <div
                       className="relative flex-1"
                       style={{
@@ -1727,6 +1908,8 @@ export function WitaneStudioDaw() {
                               const onUp = () => {
                                 window.removeEventListener("mousemove", onMove);
                                 window.removeEventListener("mouseup", onUp);
+                                const curTrk = tracksRef.current.find((t) => t.id === trk.id);
+                                if (curTrk) broadcastTrackUpsert(curTrk);
                               };
                               window.addEventListener("mousemove", onMove);
                               window.addEventListener("mouseup", onUp);
@@ -1737,7 +1920,7 @@ export function WitaneStudioDaw() {
                               backgroundColor: `${trk.color}28`,
                               borderColor: isClipSel ? "#ffffff" : trk.color,
                             }}
-                            className="absolute top-1.5 bottom-1.5 rounded-md border overflow-hidden cursor-grab active:cursor-grabbing flex flex-col"
+                            className="group/clip absolute top-1.5 bottom-1.5 rounded-md border overflow-hidden cursor-grab active:cursor-grabbing flex flex-col"
                           >
                             <div
                               className="px-1.5 py-0.5 text-[10px] font-bold truncate"
@@ -1745,7 +1928,6 @@ export function WitaneStudioDaw() {
                             >
                               {clip.name}
                             </div>
-                            {/* Real Waveform Bars */}
                             <div className="flex flex-1 items-center gap-[1px] px-1 overflow-hidden">
                               {(peaks ?? Array.from({ length: 36 }, (_, k) => 0.25 + ((k * 17) % 10) * 0.06)).map(
                                 (pk, i) => (
@@ -1761,17 +1943,52 @@ export function WitaneStudioDaw() {
                                 ),
                               )}
                             </div>
+                            {/* Right-edge trim/resize handle */}
+                            <div
+                              onMouseDown={(e) => {
+                                e.stopPropagation();
+                                const startX = e.clientX;
+                                const origLen = clip.lengthBars;
+                                const onMove = (me: MouseEvent) => {
+                                  const deltaBars = (me.clientX - startX) / zoomBarWidth;
+                                  const rawLen = Math.max(0.25, Math.min(TOTAL_BARS - clip.startBar, origLen + deltaBars));
+                                  const nextLen = snapEnabled ? Math.max(0.25, Math.round(rawLen * 4) / 4) : Number(rawLen.toFixed(3));
+                                  setTracks((prev) =>
+                                    prev.map((t) =>
+                                      t.id === trk.id
+                                        ? { ...t, clips: t.clips.map((c) => (c.id === clip.id ? { ...c, lengthBars: nextLen } : c)) }
+                                        : t,
+                                    ),
+                                  );
+                                };
+                                const onUp = () => {
+                                  window.removeEventListener("mousemove", onMove);
+                                  window.removeEventListener("mouseup", onUp);
+                                  const curTrk = tracksRef.current.find((t) => t.id === trk.id);
+                                  if (curTrk) broadcastTrackUpsert(curTrk);
+                                };
+                                window.addEventListener("mousemove", onMove);
+                                window.addEventListener("mouseup", onUp);
+                              }}
+                              className="absolute right-0 top-0 bottom-0 w-2 cursor-ew-resize bg-white/0 hover:bg-white/40"
+                            />
                           </div>
                         );
                       })}
+
+                      {/* Per-lane aligned playhead line (never drifts over sticky track headers!) */}
+                      <div
+                        className="pointer-events-none absolute top-0 bottom-0 z-20 w-[2px] bg-[var(--wl-accent)] shadow-[0_0_8px_var(--wl-accent)]"
+                        style={{ left: playheadBar * zoomBarWidth }}
+                      />
                     </div>
                   </div>
                 );
               })}
 
-              {/* Empty Timeline Dropzone Prompt (Matches WitAnE-Studio dashed cyan box!) */}
+              {/* Empty Timeline Dropzone */}
               {tracks.every((t) => t.clips.length === 0) && (
-                <div className="pointer-events-none sticky left-56 mt-4 ml-4 mr-4 flex max-w-2xl items-center justify-between rounded-lg border border-dashed border-[var(--wl-accent)]/70 bg-[var(--wl-surface)]/50 px-6 py-5">
+                <div className="pointer-events-none sticky left-64 mt-4 ml-4 mr-4 flex max-w-2xl items-center justify-between rounded-lg border border-dashed border-[var(--wl-accent)]/70 bg-[var(--wl-surface)]/50 px-6 py-5">
                   <div className="space-y-1">
                     <div className="text-[13px] font-bold text-[var(--wl-text)]">
                       Press R to record, or drop audio files here
@@ -1780,358 +1997,87 @@ export function WitaneStudioDaw() {
                       Coming from BandLab? File → Import from BandLab brings your full songs in.
                     </div>
                   </div>
-                  <img
-                    src="/images/yartlab-mark.png"
-                    alt="YartLab"
-                    className="h-14 w-14 rounded-xl object-contain opacity-90"
-                  />
+                  <img src="/images/yartlab-mark.png" alt="YartLab" className="h-14 w-14 rounded-xl object-contain opacity-90" />
                 </div>
               )}
-
-              {/* Full-height Playhead Line */}
-              <div
-                className="pointer-events-none absolute top-0 bottom-0 z-30 w-[2px] bg-[var(--wl-accent)] shadow-[0_0_8px_var(--wl-accent)]"
-                style={{ left: 224 + playheadBar * zoomBarWidth }}
-              />
             </div>
           </div>
         </div>
       </div>
 
-      {/* ============================================================
-          4. BOTTOM DOCKED STUDIO WORKSPACE (Exact WitAnE Panels)
-      ============================================================ */}
+      {/* 4. BOTTOM DOCKED STUDIO WORKSPACE (Exact 1:1 WitAnE Panels) */}
       <div
         className={`flex shrink-0 flex-col border-t border-[var(--wl-border)] bg-[var(--wl-surface)] ${
-          mobileSection === "tracks" ? "hidden md:flex h-64" : "flex flex-1"
+          mobileSection === "tracks" ? "hidden md:flex h-[270px]" : "flex flex-1"
         }`}
       >
-        {/* Active Panel Content */}
         <div className="flex-1 min-h-0 overflow-auto p-3">
-          {/* IN TUNE PANEL (Matches WitAnE step_62_shot_5.png) */}
           {dockTab === "intune" && selectedTrack && (
-            <div className="flex flex-wrap lg:flex-nowrap h-full items-center justify-between gap-4">
-              {/* Left controls */}
-              <div className="flex flex-col gap-2 w-52 shrink-0">
-                <div className="flex items-center justify-between">
-                  <span className="text-xs font-bold text-[var(--wl-accent)]">IN TUNE</span>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      mutateTracks((prev) =>
-                        prev.map((t) =>
-                          t.id === selectedTrack.id
-                            ? {
-                                ...t,
-                                autoPitch: {
-                                  ...(t.autoPitch ?? DEFAULT_AUTOPITCH),
-                                  enabled: !(t.autoPitch?.enabled ?? false),
-                                },
-                              }
-                            : t,
-                        ),
-                      )
-                    }
-                    className={`rounded px-2.5 py-0.5 text-[11px] font-bold cursor-pointer ${
-                      selectedTrack.autoPitch?.enabled
-                        ? "bg-[var(--wl-accent)] text-[var(--wl-accent-ink)]"
-                        : "border border-[var(--wl-border)] bg-[var(--wl-panel)] text-[var(--wl-text-muted)]"
-                    }`}
-                  >
-                    {selectedTrack.autoPitch?.enabled ? "ON" : "OFF"}
-                  </button>
-                </div>
-                <select
-                  value={selectedTrack.autoPitch?.effectName ?? "Classic"}
-                  onChange={(e) =>
-                    mutateTracks((prev) =>
-                      prev.map((t) =>
-                        t.id === selectedTrack.id
-                          ? {
-                              ...t,
-                              autoPitch: {
-                                ...(t.autoPitch ?? DEFAULT_AUTOPITCH),
-                                enabled: true,
-                                effectName: e.target.value as NonNullable<DawTrack["autoPitch"]>["effectName"],
-                              },
-                            }
-                          : t,
-                      ),
-                    )
-                  }
-                  className="rounded border border-[var(--wl-border)] bg-[var(--wl-panel)] px-2.5 py-1.5 text-[12px] outline-none"
-                >
-                  {["Classic", "Modern Rap", "Natural", "Robot", "Duet", "Big Harmony", "Telephone", "Chip", "Gorgon"].map(
-                    (style) => (
-                      <option key={style} value={style}>
-                        Style: {style}
-                      </option>
-                    ),
-                  )}
-                </select>
-                <div className="flex gap-1.5">
-                  <button
-                    type="button"
-                    onClick={() => void toggleRecord()}
-                    className="flex-1 rounded border border-[var(--wl-border)] bg-[var(--wl-panel)] py-1.5 text-[11px] font-semibold hover:border-[var(--wl-accent)] cursor-pointer"
-                  >
-                    {isRecording ? "Stop Rec" : "Record"}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setMetronomeOn((v) => !v)}
-                    className={`flex-1 rounded border py-1.5 text-[11px] font-semibold cursor-pointer ${
-                      metronomeOn
-                        ? "border-[var(--wl-accent)] bg-[var(--wl-accent)] text-[var(--wl-accent-ink)]"
-                        : "border-[var(--wl-border)] bg-[var(--wl-panel)]"
-                    }`}
-                  >
-                    Count in
-                  </button>
-                </div>
-              </div>
-
-              {/* Center Big Circular Dial */}
-              <div className="flex flex-col items-center gap-2">
-                <div className="relative flex h-28 w-28 items-center justify-center rounded-full border-4 border-[var(--wl-border)] bg-[var(--wl-panel)] shadow-[0_0_24px_rgba(31,216,238,0.2)]">
-                  <div className="text-center">
-                    <div className="text-xl font-bold font-mono text-[var(--wl-accent)]">
-                      {selectedTrack.autoPitch?.strength ?? 85}%
-                    </div>
-                    <div className="text-[10px] text-[var(--wl-text-muted)]">
-                      {(selectedTrack.autoPitch?.strength ?? 85) >= 75 ? "Hard" : (selectedTrack.autoPitch?.strength ?? 85) >= 40 ? "Medium" : "Natural"}
-                    </div>
-                  </div>
-                </div>
-                <input
-                  type="range"
-                  min={0}
-                  max={100}
-                  value={selectedTrack.autoPitch?.strength ?? 85}
-                  onChange={(e) => {
-                    const strength = Number(e.target.value);
-                    setTracks((prev) =>
-                      prev.map((t) =>
-                        t.id === selectedTrack.id
-                          ? { ...t, autoPitch: { ...(t.autoPitch ?? DEFAULT_AUTOPITCH), enabled: true, strength } }
-                          : t,
-                      ),
-                    );
-                  }}
-                  className="wl-slider w-36"
-                />
-              </div>
-
-              {/* Right Scale + 12-Note Selector */}
-              <div className="flex flex-col gap-2">
-                <div className="flex items-center gap-2">
-                  <span className="text-[11px] text-[var(--wl-text-muted)]">Key / Scale</span>
-                  <select
-                    value={selectedTrack.autoPitch?.key ?? "C"}
-                    onChange={(e) =>
-                      mutateTracks((prev) =>
-                        prev.map((t) =>
-                          t.id === selectedTrack.id
-                            ? { ...t, autoPitch: { ...(t.autoPitch ?? DEFAULT_AUTOPITCH), key: e.target.value } }
-                            : t,
-                        ),
-                      )
-                    }
-                    className="rounded border border-[var(--wl-border)] bg-[var(--wl-panel)] px-2 py-1 text-[11px]"
-                  >
-                    {KEYS.map((k) => (
-                      <option key={k} value={k}>
-                        {k}
-                      </option>
-                    ))}
-                  </select>
-                  <select
-                    value={selectedTrack.autoPitch?.scale ?? "Minor"}
-                    onChange={(e) =>
-                      mutateTracks((prev) =>
-                        prev.map((t) =>
-                          t.id === selectedTrack.id
-                            ? {
-                                ...t,
-                                autoPitch: {
-                                  ...(t.autoPitch ?? DEFAULT_AUTOPITCH),
-                                  scale: e.target.value as NonNullable<DawTrack["autoPitch"]>["scale"],
-                                },
-                              }
-                            : t,
-                        ),
-                      )
-                    }
-                    className="rounded border border-[var(--wl-border)] bg-[var(--wl-panel)] px-2 py-1 text-[11px]"
-                  >
-                    {SCALES.map((sc) => (
-                      <option key={sc} value={sc}>
-                        {sc}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-                <div className="flex flex-wrap gap-1">
-                  {KEYS.map((n) => {
-                    const active = (selectedTrack.autoPitch?.key ?? "C") === n;
-                    return (
-                      <button
-                        key={n}
-                        type="button"
-                        onClick={() =>
-                          mutateTracks((prev) =>
-                            prev.map((t) =>
-                              t.id === selectedTrack.id
-                                ? { ...t, autoPitch: { ...(t.autoPitch ?? DEFAULT_AUTOPITCH), enabled: true, key: n } }
-                                : t,
-                            ),
-                          )
-                        }
-                        className={`h-8 w-8 rounded border text-[11px] font-bold cursor-pointer ${
-                          active
-                            ? "border-[var(--wl-accent)] bg-[var(--wl-accent)] text-[var(--wl-accent-ink)]"
-                            : "border-[var(--wl-border)] bg-[var(--wl-panel)] hover:border-[var(--wl-accent)]"
-                        }`}
-                      >
-                        {n}
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-            </div>
+            <InTunePanel
+              track={selectedTrack}
+              metronomeOn={metronomeOn}
+              onToggleMetronome={() => setMetronomeOn((v) => !v)}
+              onUpdateTrack={(patch) => updateTrackAndSync(selectedTrack.id, patch)}
+              onFlash={flashBanner}
+            />
           )}
 
-          {/* INSTRUMENT KEYBOARD (Matches WitAnE step_30_shot_1.png) */}
           {dockTab === "instrument" && (
-            <div className="flex h-full flex-col gap-2">
-              <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
-                <div className="flex items-center gap-2">
-                  <span className="font-bold text-[var(--wl-accent)]">Studio Piano</span>
-                  <div className="flex items-center gap-1 rounded border border-[var(--wl-border)] bg-[var(--wl-panel)] px-2 py-0.5">
-                    <span>Octave</span>
-                    <button type="button" onClick={() => setOctaveOffset((o) => Math.max(-2, o - 1))} className="px-1 font-bold hover:text-[var(--wl-accent)] cursor-pointer">−</button>
-                    <span className="font-mono">{3 + octaveOffset}</span>
-                    <button type="button" onClick={() => setOctaveOffset((o) => Math.min(2, o + 1))} className="px-1 font-bold hover:text-[var(--wl-accent)] cursor-pointer">+</button>
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setTypingKbdOn((v) => !v)}
-                  className={`rounded border px-2.5 py-0.5 font-semibold cursor-pointer ${
-                    typingKbdOn
-                      ? "border-[var(--wl-accent)] bg-[var(--wl-accent)] text-[var(--wl-accent-ink)]"
-                      : "border-[var(--wl-border)] bg-[var(--wl-panel)]"
-                  }`}
-                >
-                  Play by typing
-                </button>
-              </div>
-              <div className="relative flex flex-1 min-h-[120px] rounded border border-[var(--wl-border)] bg-[#010716] overflow-x-auto">
-                {KEYBOARD_NOTES.filter((n) => !n.black).map((n) => (
-                  <button
-                    key={n.midi}
-                    type="button"
-                    onMouseDown={() => yartAudio.triggerInstrumentNote(n.midi + octaveOffset * 12, "piano", 0.85, 0)}
-                    className="relative flex-1 min-w-[34px] border-r border-[#08205A] bg-[#E8F0FF] hover:bg-[#CFF7FF] active:bg-[var(--wl-accent)] flex flex-col justify-end items-center pb-2 text-[#02122B] font-bold text-[10px] cursor-pointer"
-                  >
-                    {n.kbd && <span className="mb-1 rounded bg-[#08205A]/15 px-1">{n.kbd}</span>}
-                    <span className="text-[9px] text-[#3B527A]">{n.label}</span>
-                  </button>
-                ))}
-              </div>
-            </div>
+            <InstrumentPanel
+              track={selectedTrack}
+              octaveOffset={octaveOffset}
+              onChangeOctave={setOctaveOffset}
+              typingOn={typingKbdOn}
+              onToggleTyping={() => setTypingKbdOn((v) => !v)}
+              onChangePatch={(patchId) => {
+                if (selectedTrack) updateTrackAndSync(selectedTrack.id, { instrumentPatchId: patchId });
+              }}
+              onNotePlay={(midi, vel, chords) => {
+                const voice =
+                  selectedTrack?.instrumentPatchId === "bass"
+                    ? "bass808"
+                    : selectedTrack?.instrumentPatchId === "guitar"
+                      ? "guitar"
+                      : selectedTrack?.instrumentPatchId === "synth"
+                        ? "synthLead"
+                        : selectedTrack?.instrumentPatchId === "pad"
+                          ? "pad"
+                          : "piano";
+                yartAudio.triggerInstrumentNote(midi, voice, vel, selectedTrack?.pan ?? 0, selectedTrack?.fxChain);
+                if (chords) {
+                  yartAudio.triggerInstrumentNote(midi + 3, voice, vel * 0.85, selectedTrack?.pan ?? 0, selectedTrack?.fxChain);
+                  yartAudio.triggerInstrumentNote(midi + 7, voice, vel * 0.85, selectedTrack?.pan ?? 0, selectedTrack?.fxChain);
+                }
+              }}
+            />
           )}
 
-          {/* DRUM MACHINE (Matches WitAnE step_51_shot_1.png) */}
           {dockTab === "drums" && (
-            <div className="flex h-full flex-col gap-2">
-              <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
-                <div className="flex items-center gap-1.5">
-                  <span className="font-bold text-[var(--wl-accent)]">Kit: Eight-O</span>
-                  {(["trap", "boombap", "house"] as const).map((st) => (
-                    <button
-                      key={st}
-                      type="button"
-                      onClick={() => {
-                        const target = tracks.find((t) => t.kind === "drums") ?? selectedTrack;
-                        if (!target) return;
-                        mutateTracks((prev) =>
-                          prev.map((t) => (t.id === target.id ? { ...t, kind: "drums", drumPattern: starterDrumPattern(st) } : t)),
-                        );
-                      }}
-                      className="rounded border border-[var(--wl-border)] bg-[var(--wl-panel)] px-2 py-0.5 capitalize hover:border-[var(--wl-accent)] cursor-pointer"
-                    >
-                      {st}
-                    </button>
-                  ))}
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const target = tracks.find((t) => t.kind === "drums") ?? selectedTrack;
-                      if (!target) return;
-                      mutateTracks((prev) =>
-                        prev.map((t) => (t.id === target.id ? { ...t, drumPattern: emptyDrumPattern() } : t)),
-                      );
-                    }}
-                    className="rounded border border-[var(--wl-border)] bg-[var(--wl-panel)] px-2 py-0.5 text-rose-300 hover:border-rose-400 cursor-pointer"
-                  >
-                    Clear
-                  </button>
-                </div>
-              </div>
-              <div className="flex-1 space-y-1 overflow-y-auto">
-                {(() => {
-                  const drumTrk = tracks.find((t) => t.kind === "drums") ?? selectedTrack;
-                  const pat = drumTrk?.drumPattern ?? starterDrumPattern("trap");
-                  return DRUM_LANES.map((lane) => (
-                    <div key={lane.key} className="flex items-center gap-1.5">
-                      <button
-                        type="button"
-                        onClick={() => yartAudio.triggerVoice(lane.inst, 0, 0.85, false, 0)}
-                        className="flex w-24 shrink-0 items-center justify-between rounded border border-[var(--wl-border)] bg-[var(--wl-panel)] px-2 py-1 text-[11px] font-semibold hover:border-[var(--wl-accent)] cursor-pointer"
-                      >
-                        <span>{lane.label}</span>
-                        <span className="font-mono text-[9px] text-[var(--wl-text-dim)]">{lane.kbd}</span>
-                      </button>
-                      <div className="grid flex-1 grid-cols-16 gap-1">
-                        {Array.from({ length: 16 }, (_, step) => {
-                          const on = pat[lane.key][step];
-                          const beatTint = Math.floor(step / 4) % 2 === 0;
-                          return (
-                            <button
-                              key={step}
-                              type="button"
-                              onClick={() => {
-                                if (!drumTrk) return;
-                                const nextPat: DrumRows = {
-                                  ...pat,
-                                  [lane.key]: pat[lane.key].map((v, idx) => (idx === step ? !v : v)),
-                                };
-                                mutateTracks((prev) =>
-                                  prev.map((t) => (t.id === drumTrk.id ? { ...t, kind: "drums", drumPattern: nextPat } : t)),
-                                );
-                                if (!on) yartAudio.triggerVoice(lane.inst, step, 0.85, false, 0);
-                              }}
-                              className={`h-6 rounded-sm border transition cursor-pointer ${
-                                on
-                                  ? "border-[var(--wl-accent)] bg-[var(--wl-accent)] shadow-[0_0_8px_rgba(31,216,238,0.5)]"
-                                  : beatTint
-                                    ? "border-[var(--wl-border)]/70 bg-[var(--wl-panel)]"
-                                    : "border-[var(--wl-border)]/40 bg-[var(--wl-bar)]"
-                              }`}
-                            />
-                          );
-                        })}
-                      </div>
-                    </div>
-                  ));
-                })()}
-              </div>
-            </div>
+            <DrumMachinePanel
+              drumTrack={tracks.find((t) => t.kind === "drums") ?? selectedTrack}
+              currentStepInBar={currentStepInBar}
+              isPlaying={isPlaying}
+              onUpdatePattern={(nextPat: DrumRows) => {
+                const target = tracks.find((t) => t.kind === "drums") ?? selectedTrack;
+                if (!target) return;
+                updateTrackAndSync(target.id, { kind: "drums", drumPattern: nextPat }, true);
+              }}
+              onAddPatternToSong={(letter) => {
+                const target = tracks.find((t) => t.kind === "drums") ?? selectedTrack;
+                if (!target) return;
+                const endBar = target.clips.reduce((acc, c) => Math.max(acc, c.startBar + c.lengthBars), 0);
+                const clip: TimelineClip = {
+                  id: `drum-pat-${Date.now()}`,
+                  name: `Pattern ${letter}`,
+                  startBar: endBar,
+                  lengthBars: 4,
+                };
+                updateTrackAndSync(target.id, { kind: "drums", clips: [...target.clips, clip] }, true);
+                flashBanner(`Added Drum Pattern ${letter} at bar ${endBar + 1}`);
+              }}
+            />
           )}
 
-          {/* SAMPLER 16-PAD GRID */}
           {dockTab === "sampler" && (
             <div className="grid h-full grid-cols-4 sm:grid-cols-8 gap-2">
               {Array.from({ length: 16 }, (_, idx) => (
@@ -2147,410 +2093,66 @@ export function WitaneStudioDaw() {
             </div>
           )}
 
-          {/* FX EFFECTS RACK (Matches WitAnE step_40_shot_1.png) */}
           {dockTab === "fx" && selectedTrack && (
-            <div className="flex h-full gap-3 overflow-x-auto">
-              {/* Left Track Chain Controls */}
-              <div className="flex w-44 shrink-0 flex-col justify-between rounded-lg border border-[var(--wl-border)]/70 bg-[var(--wl-panel)]/70 p-2.5 text-[11px]">
-                <div className="font-bold truncate">{selectedTrack.name}</div>
-                <div className="space-y-1.5">
-                  <div className="flex justify-between text-[10px] text-[var(--wl-text-muted)]">
-                    <span>Track gain</span>
-                    <span className="font-mono">{gainToDbLabel(selectedTrack.volume)}</span>
-                  </div>
-                  <input
-                    type="range"
-                    min={0}
-                    max={1.2}
-                    step={0.01}
-                    value={selectedTrack.volume}
-                    onChange={(e) => {
-                      const v = Number(e.target.value);
-                      setTracks((prev) => prev.map((t) => (t.id === selectedTrack.id ? { ...t, volume: v } : t)));
-                      yartAudio.updateTrackMix(selectedTrack.id, v, selectedTrack.pan, !selectedTrack.muted);
-                    }}
-                    className="wl-slider w-full"
-                  />
-                </div>
-                <div className="text-[10px] text-[var(--wl-text-dim)]">
-                  {(selectedTrack.fxChain?.length ?? 0)} active modules
-                </div>
-              </div>
-
-              {/* Tall "+ Add effect" Blue Button */}
-              <button
-                type="button"
-                onClick={() => setFxPickerOpen(true)}
-                className="flex w-28 shrink-0 flex-col items-center justify-center gap-1.5 rounded-lg border border-[var(--wl-border)] bg-[var(--wl-panel)] hover:border-[var(--wl-accent)] hover:bg-[var(--wl-panel-alt)] transition cursor-pointer"
-              >
-                <Plus className="h-5 w-5 text-[var(--wl-accent)]" />
-                <span className="text-[11px] font-bold">Add effect</span>
-              </button>
-
-              {/* Loaded FX Module Cards */}
-              {(selectedTrack.fxChain ?? []).length === 0 ? (
-                <div className="flex flex-1 flex-col items-center justify-center text-center text-[var(--wl-text-muted)]">
-                  <div className="text-[13px] font-bold text-[var(--wl-text)]">Nothing on this track yet</div>
-                  <div className="text-[11px]">Click + Add effect to load compressors, EQ, reverb, delay & more.</div>
-                </div>
-              ) : (
-                (selectedTrack.fxChain ?? []).map((mod) => (
-                  <div
-                    key={mod.instanceId}
-                    className="flex w-52 shrink-0 flex-col justify-between rounded-lg border border-[var(--wl-border)] bg-[var(--wl-panel)] p-2.5 text-[11px]"
-                  >
-                    <div className="flex items-center justify-between gap-1">
-                      <span className="font-bold truncate text-[var(--wl-accent)]">
-                        {allPlugins.find((p) => p.id === mod.pluginId)?.name ?? mod.pluginId}
-                      </span>
-                      <div className="flex items-center gap-1">
-                        <button
-                          type="button"
-                          onClick={() =>
-                            mutateTracks((prev) =>
-                              prev.map((t) =>
-                                t.id === selectedTrack.id
-                                  ? {
-                                      ...t,
-                                      fxChain: (t.fxChain ?? []).map((m) =>
-                                        m.instanceId === mod.instanceId ? { ...m, enabled: !m.enabled } : m,
-                                      ),
-                                    }
-                                  : t,
-                              ),
-                            )
-                          }
-                          className={`rounded px-1.5 py-0.5 text-[9px] font-bold cursor-pointer ${
-                            mod.enabled ? "bg-[var(--wl-accent)] text-[var(--wl-accent-ink)]" : "bg-[var(--wl-surface)] text-[var(--wl-text-dim)]"
-                          }`}
-                        >
-                          {mod.enabled ? "ON" : "OFF"}
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() =>
-                            mutateTracks((prev) =>
-                              prev.map((t) =>
-                                t.id === selectedTrack.id
-                                  ? { ...t, fxChain: (t.fxChain ?? []).filter((m) => m.instanceId !== mod.instanceId) }
-                                  : t,
-                              ),
-                            )
-                          }
-                          className="text-[var(--wl-text-dim)] hover:text-rose-400 cursor-pointer"
-                        >
-                          <X className="h-3.5 w-3.5" />
-                        </button>
-                      </div>
-                    </div>
-                    <div className="space-y-1.5 mt-2 overflow-y-auto">
-                      {Object.entries(mod.params).slice(0, 3).map(([pKey, pVal]) => (
-                        <div key={pKey} className="space-y-0.5">
-                          <div className="flex justify-between text-[10px]">
-                            <span className="capitalize text-[var(--wl-text-muted)]">{pKey}</span>
-                            <span className="font-mono">{Math.round(pVal)}</span>
-                          </div>
-                          <input
-                            type="range"
-                            min={0}
-                            max={100}
-                            value={pVal}
-                            onChange={(e) => {
-                              const nextVal = Number(e.target.value);
-                              setTracks((prev) =>
-                                prev.map((t) =>
-                                  t.id === selectedTrack.id
-                                    ? {
-                                        ...t,
-                                        fxChain: (t.fxChain ?? []).map((m) =>
-                                          m.instanceId === mod.instanceId
-                                            ? { ...m, params: { ...m.params, [pKey]: nextVal } }
-                                            : m,
-                                        ),
-                                      }
-                                    : t,
-                                ),
-                              );
-                            }}
-                            className="wl-slider w-full"
-                          />
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-                ))
-              )}
-            </div>
+            <FxEffectsPanel
+              track={selectedTrack}
+              onOpenPicker={() => setFxPickerOpen(true)}
+              onUpdateTrack={(patch) => updateTrackAndSync(selectedTrack.id, patch)}
+              onFlash={flashBanner}
+            />
           )}
 
-          {/* CLIP EDITOR */}
-          {dockTab === "clip" && (
-            <div className="flex h-full items-center gap-6 text-[12px]">
-              {!selectedClip || !selectedTrack ? (
-                <div className="text-[var(--wl-text-muted)]">Select a clip on the timeline to edit gain, pitch, speed, fades, or reverse.</div>
-              ) : (
-                <>
-                  <div>
-                    <div className="font-bold text-[var(--wl-accent)]">{selectedClip.name}</div>
-                    <div className="text-[11px] font-mono text-[var(--wl-text-dim)]">
-                      Bar {selectedClip.startBar.toFixed(2)} · Len {selectedClip.lengthBars.toFixed(2)} bars
-                    </div>
-                  </div>
-                  <label className="space-y-1 w-36">
-                    <div className="flex justify-between text-[11px]">
-                      <span>Gain</span>
-                      <span className="font-mono">{(selectedClip.gainDb ?? 0).toFixed(1)} dB</span>
-                    </div>
-                    <input
-                      type="range"
-                      min={-18}
-                      max={12}
-                      step={0.5}
-                      value={selectedClip.gainDb ?? 0}
-                      onChange={(e) => {
-                        const gainDb = Number(e.target.value);
-                        setTracks((prev) =>
-                          prev.map((t) =>
-                            t.id === selectedTrack.id
-                              ? { ...t, clips: t.clips.map((c) => (c.id === selectedClip.id ? { ...c, gainDb } : c)) }
-                              : t,
-                          ),
-                        );
-                      }}
-                      className="wl-slider w-full"
-                    />
-                  </label>
-                  <label className="space-y-1 w-36">
-                    <div className="flex justify-between text-[11px]">
-                      <span>Pitch</span>
-                      <span className="font-mono">{selectedClip.pitchShift ?? 0} st</span>
-                    </div>
-                    <input
-                      type="range"
-                      min={-12}
-                      max={12}
-                      step={1}
-                      value={selectedClip.pitchShift ?? 0}
-                      onChange={(e) => {
-                        const pitchShift = Number(e.target.value);
-                        setTracks((prev) =>
-                          prev.map((t) =>
-                            t.id === selectedTrack.id
-                              ? { ...t, clips: t.clips.map((c) => (c.id === selectedClip.id ? { ...c, pitchShift } : c)) }
-                              : t,
-                          ),
-                        );
-                      }}
-                      className="wl-slider w-full"
-                    />
-                  </label>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      mutateTracks((prev) =>
-                        prev.map((t) =>
-                          t.id === selectedTrack.id
-                            ? { ...t, clips: t.clips.map((c) => (c.id === selectedClip.id ? { ...c, reversed: !c.reversed } : c)) }
-                            : t,
-                        ),
-                      )
-                    }
-                    className={`rounded border px-3 py-1.5 text-[11px] font-bold cursor-pointer ${
-                      selectedClip.reversed
-                        ? "border-[var(--wl-accent)] bg-[var(--wl-accent)] text-[var(--wl-accent-ink)]"
-                        : "border-[var(--wl-border)] bg-[var(--wl-panel)]"
-                    }`}
-                  >
-                    Reverse
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      mutateTracks((prev) =>
-                        prev.map((t) =>
-                          t.id === selectedTrack.id
-                            ? {
-                                ...t,
-                                clips: [
-                                  ...t.clips,
-                                  {
-                                    ...selectedClip,
-                                    id: `clip-dup-${Date.now()}`,
-                                    startBar: Number((selectedClip.startBar + selectedClip.lengthBars).toFixed(3)),
-                                  },
-                                ],
-                              }
-                            : t,
-                        ),
-                      )
-                    }
-                    className="inline-flex items-center gap-1 rounded border border-[var(--wl-border)] bg-[var(--wl-panel)] px-3 py-1.5 text-[11px] font-semibold hover:border-[var(--wl-accent)] cursor-pointer"
-                  >
-                    <Copy className="h-3.5 w-3.5" /> Duplicate
-                  </button>
-                </>
-              )}
-            </div>
+          {dockTab === "note" && (
+            <NoteEditorPanel
+              track={selectedTrack}
+              selectedClip={selectedClip}
+              onUpdateTrack={(patch) => {
+                if (selectedTrack) updateTrackAndSync(selectedTrack.id, patch, true);
+              }}
+              onDuplicateClip={() => {
+                if (!selectedTrack || !selectedClip) return;
+                const dup: TimelineClip = {
+                  ...selectedClip,
+                  id: `clip-dup-${Date.now()}`,
+                  startBar: Number((selectedClip.startBar + selectedClip.lengthBars).toFixed(3)),
+                };
+                updateTrackAndSync(selectedTrack.id, { clips: [...selectedTrack.clips, dup] }, true);
+              }}
+            />
           )}
 
-          {/* MIXER CONSOLE (Matches WitAnE step_40_shot_3.png) */}
           {dockTab === "mixer" && (
-            <div className="flex h-full items-stretch justify-between gap-2 overflow-x-auto">
-              <div className="flex items-stretch gap-2">
-                {tracks.map((t) => (
-                  <div
-                    key={t.id}
-                    className="flex w-24 shrink-0 flex-col justify-between rounded-md border border-[var(--wl-border)] bg-[var(--wl-panel)] p-1.5 text-[10px]"
-                  >
-                    <div
-                      className="rounded px-1.5 py-0.5 font-bold truncate text-black"
-                      style={{ backgroundColor: t.color }}
-                    >
-                      {t.name}
-                    </div>
-                    <div className="flex justify-center gap-1 my-1">
-                      <button
-                        type="button"
-                        onClick={() => mutateTracks((prev) => prev.map((x) => (x.id === t.id ? { ...x, muted: !x.muted } : x)), false)}
-                        className={`h-5 w-6 rounded border font-bold cursor-pointer ${t.muted ? "bg-amber-500 text-black border-amber-400" : "border-[var(--wl-border)] bg-[var(--wl-surface)]"}`}
-                      >
-                        M
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => mutateTracks((prev) => prev.map((x) => (x.id === t.id ? { ...x, solo: !x.solo } : x)), false)}
-                        className={`h-5 w-6 rounded border font-bold cursor-pointer ${t.solo ? "bg-[var(--wl-accent)] text-black border-[var(--wl-accent)]" : "border-[var(--wl-border)] bg-[var(--wl-surface)]"}`}
-                      >
-                        S
-                      </button>
-                    </div>
-                    <input
-                      type="range"
-                      min={0}
-                      max={1.2}
-                      step={0.01}
-                      value={t.volume}
-                      onChange={(e) => {
-                        const v = Number(e.target.value);
-                        setTracks((prev) => prev.map((x) => (x.id === t.id ? { ...x, volume: v } : x)));
-                        yartAudio.updateTrackMix(t.id, v, t.pan, !t.muted);
-                      }}
-                      className="wl-slider w-full"
-                    />
-                    <div className="text-center font-mono text-[9px] text-[var(--wl-text-muted)]">
-                      {gainToDbLabel(t.volume)}
-                    </div>
-                  </div>
-                ))}
-              </div>
-
-              {/* Pinned Right Buses: Reverb (Green) · Delay (Pink) · Master (Magenta) */}
-              <div className="flex items-stretch gap-2 shrink-0">
-                {[
-                  { name: "Reverb", color: "#84CC16", sub: "Studio Plate" },
-                  { name: "Delay", color: "#F472B6", sub: "Tape Echo" },
-                  { name: "Master", color: "#EC4899", sub: masteringOn ? "Mastered" : "Stereo Out" },
-                ].map((bus) => (
-                  <div
-                    key={bus.name}
-                    className="flex w-24 shrink-0 flex-col justify-between rounded-md border border-[var(--wl-border)] bg-[var(--wl-panel)] p-1.5 text-[10px]"
-                  >
-                    <div className="rounded px-1.5 py-0.5 font-bold text-black" style={{ backgroundColor: bus.color }}>
-                      {bus.name}
-                    </div>
-                    <div className="rounded bg-[var(--wl-surface)] px-1.5 py-1 text-[9px] text-[var(--wl-text-muted)] truncate">
-                      {bus.sub}
-                    </div>
-                    {bus.name === "Master" ? (
-                      <input
-                        type="range"
-                        min={0}
-                        max={1.2}
-                        step={0.01}
-                        value={masterVol}
-                        onChange={(e) => setMasterVol(Number(e.target.value))}
-                        className="wl-slider w-full"
-                      />
-                    ) : (
-                      <div className="h-1.5 rounded-full bg-[var(--wl-surface)] overflow-hidden">
-                        <div className="h-full w-2/3" style={{ backgroundColor: bus.color }} />
-                      </div>
-                    )}
-                    <div className="text-center font-mono text-[9px] text-[var(--wl-text-muted)]">
-                      {bus.name === "Master" ? gainToDbLabel(masterVol) : "0 dB"}
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </div>
+            <MixerConsolePanel
+              tracks={tracks}
+              masterVol={masterVol}
+              masteringOn={masteringOn}
+              isPlaying={isPlaying}
+              onChangeMasterVol={setMasterVol}
+              onUpdateTrack={(id, patch) => updateTrackAndSync(id, patch)}
+              onOpenFxForTrack={(id) => {
+                setSelectedTrackId(id);
+                setDockTab("fx");
+              }}
+            />
           )}
 
-          {/* MASTERING PANEL (Matches WitAnE step_40_shot_4.png) */}
           {(dockTab === "mastering" || mobileSection === "mastering") && (
-            <div className="flex flex-wrap lg:flex-nowrap h-full gap-4">
-              <div className="flex-1 min-w-[280px] space-y-2">
-                <div className="flex items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => setMasteringOn((v) => !v)}
-                    className={`rounded border px-3 py-1 text-[11px] font-bold cursor-pointer ${
-                      masteringOn
-                        ? "border-[var(--wl-accent)] bg-[var(--wl-accent)] text-[var(--wl-accent-ink)]"
-                        : "border-[var(--wl-border)] bg-[var(--wl-panel)]"
-                    }`}
-                  >
-                    {masteringOn ? "Mastering on" : "Mastering off"}
-                  </button>
-                  <span className="text-[11px] text-[var(--wl-text-dim)]">Runs last, after the master fader effects.</span>
-                </div>
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-                  {MASTERING_CARDS.map((card) => {
-                    const active = masteringCardId === card.id;
-                    return (
-                      <button
-                        key={card.id}
-                        type="button"
-                        onClick={() => {
-                          setMasteringCardId(card.id);
-                          setMasteringOn(true);
-                        }}
-                        className={`rounded-md border p-2 text-left transition cursor-pointer ${
-                          active
-                            ? "border-[var(--wl-accent)] bg-[var(--wl-panel-alt)]"
-                            : "border-[var(--wl-border)]/70 bg-[var(--wl-panel)] hover:border-[var(--wl-accent)]/70"
-                        }`}
-                      >
-                        <div className={`text-[12px] font-bold ${active ? "text-amber-300" : "text-[var(--wl-text)]"}`}>
-                          {card.name}
-                        </div>
-                        <div className="mt-0.5 text-[10px] text-[var(--wl-text-muted)] leading-snug line-clamp-2">
-                          {card.desc}
-                        </div>
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-
-              <div className="flex flex-col items-center justify-center gap-2 w-44 shrink-0 border-l border-[var(--wl-border)]/50 pl-4">
-                <span className="text-[11px] font-semibold">Intensity</span>
-                <div className="flex h-20 w-20 items-center justify-center rounded-full border-4 border-[var(--wl-accent)] bg-[var(--wl-panel)] font-mono text-sm font-bold">
-                  {masteringIntensity}%
-                </div>
-                <input
-                  type="range"
-                  min={0}
-                  max={100}
-                  value={masteringIntensity}
-                  onChange={(e) => setMasteringIntensity(Number(e.target.value))}
-                  className="wl-slider w-32"
-                />
-              </div>
-            </div>
+            <MasteringPanel
+              masteringOn={masteringOn}
+              cardId={masteringCardId}
+              intensity={masteringIntensity}
+              isPlaying={isPlaying}
+              onToggle={() => setMasteringOn((v) => !v)}
+              onSelectCard={(id) => {
+                setMasteringCardId(id);
+                setMasteringOn(true);
+              }}
+              onChangeIntensity={setMasteringIntensity}
+            />
           )}
         </div>
 
-        {/* Bottom Tab Strip (Exact WitAnE Dock Bar) */}
+        {/* Bottom Dock Tab Strip */}
         <div className="hidden md:flex h-9 shrink-0 items-center justify-between border-t border-[var(--wl-border)]/80 bg-[var(--wl-bar)] px-2 text-[11px]">
           <div className="flex items-center gap-1">
             {[
@@ -2559,7 +2161,7 @@ export function WitaneStudioDaw() {
               { id: "drums" as const, label: "Drum machine", icon: Disc3 },
               { id: "sampler" as const, label: "Sampler", icon: Grid2x2 },
               { id: "fx" as const, label: "Fx Effects", icon: Sliders },
-              { id: "clip" as const, label: "Clip editor", icon: AudioLines },
+              { id: "note" as const, label: selectedTrack?.kind === "audio" ? "Clip editor" : "Note editor", icon: AudioLines },
               { id: "mixer" as const, label: "Mixer", icon: Layers },
               { id: "mastering" as const, label: "Mastering", icon: Sparkles },
             ].map((tab) => {
@@ -2603,7 +2205,7 @@ export function WitaneStudioDaw() {
         </div>
       </div>
 
-      {/* MOBILE BOTTOM TRANSPORT (390px layout matching WitAnE mobile) */}
+      {/* MOBILE BOTTOM TRANSPORT */}
       <div className="flex md:hidden items-center justify-around border-t border-[var(--wl-border)] bg-[var(--wl-bar)] px-4 py-2.5">
         <button type="button" onClick={() => { playheadBarRef.current = 0; setPlayheadBar(0); }} className="p-2">
           <SkipBack className="h-5 w-5" />
