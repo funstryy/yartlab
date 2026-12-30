@@ -1,25 +1,43 @@
-# YartLab: remaining work
+# DAW Studio Clone — TODO
 
-## Launch blockers (requires your Supabase & Netlify accounts)
-- Create a Supabase project, run `supabase/schema.sql` (includes `profiles`, `projects`, `project_members`, `invites`, `notifications`, RLS, Realtime, and `accept_project_invite` RPC), and enable the Google OAuth provider.
-- Set `NEXT_PUBLIC_SUPABASE_URL` and `NEXT_PUBLIC_SUPABASE_ANON_KEY` in Netlify. Add `<site>/auth/callback` to Supabase redirect URLs.
-- Connect this repo to Netlify (`netlify.toml` is ready) and deploy.
-- Without Supabase env vars the app runs on a local-only auth and localStorage fallback.
+## 1. Branding & Cleanup
+- [ ] Replace all original branding/names/logos with clean editable placeholders (`[DAW_NAME]` in `src/config/brand.ts` + `/public/logo-placeholder.svg`)
+- [ ] Remove all social links (Discord, Instagram, Ko-fi) and bottom ad banner
+- [ ] Remove all BandLab import hooks, `/api/bandlab-import`, BandLab modal, menu entries, and BandLab guide
+- [ ] Remove all authentication (login, sign-up, account/profile modals, auth-gated routes, Supabase calls)
+- [ ] Remove all multiplayer/collab features (collab link generation, live session syncing, collaborator UI panels, presence, live-rec broadcast)
+- [ ] Boot directly into the active studio workspace at `/` (with local Library accessible from the top menu)
 
-## Completed in this pass (matched to BandLab reference screenshots)
-- ~~**Notifications bell (`NotificationsBell`)**:~~ BandLab-style dark `Activities` dropdown with unread badge, live Supabase Realtime subscription, and `Accept` / `Decline` invite actions wired in both `SiteHeader` and `StudioDaw`.
-- ~~**Invite Collaborators by username**:~~ `InviteCollaboratorsModal` mounted in `StudioDaw` transport bar alongside collaborator avatars; removed old room-code collab drawer and side Plugins drawer.
-- ~~**Supabase cloud project sync**:~~ Added `fetchCloudProjects`, `syncProjectToCloud`, and `deleteProjectFromCloud` in `src/lib/projects-store.ts` and wired cloud sync into Studio save (`handleSaveProject`) + `accept_project_invite` RPC in `supabase/schema.sql`.
-- ~~**Studio fidelity redesign**:~~ Matched BandLab's exact layout (`s04`, `fx1`–`fx3`, `s06`, `s07`): clean transport bar (Master Volume + Collaborator avatars + Invite + Notifications bell), BandLab-style white-circle rotary knobs with purple progress arc (`knob.tsx`), pill toggle switches on FX pedal cards (`fx-pedalboard.tsx`), bottom dock tabs (`AutoPitch` | `FX Effects` | `Editor` on left; `Lyrics/Notes` | `Import BandLab` | `Plugins & VST` on right), and clean right-side `Lyrics/Notes` panel.
-- ~~**Guided BandLab project import**:~~ Added `BandLabImportModal` supporting drag-and-drop WAV/M4A/MP3/OGG/FLAC stems + MIDI files from BandLab's Download Stems flow, automatic track naming & BPM detection, optional BandLab FX preset carry-over, and a per-file import report.
-- ~~**BandLab FX & 24 AutoPitch effects + Automation lane**:~~ Previously completed and kept intact.
+## 2. Workspace & UI Parity
+- [ ] Top menu bar: `[DAW_NAME]` logo/title, `File / Edit / Track / Tools / Help / Library / Settings`, editable project title, `Last saved`, `Save`, `Export`
+- [ ] Transport bar: Undo/Redo, Delete, Metronome + count-in, BPM, Time Signature, Key selector, Play / Return to start / Record / Loop toggle, `Bar.Beat.Tick` & timecode readout, Tuner, Mastering toggle, Master volume slider + dB readout
+- [ ] Arrangement timeline: 128-bar grid, draggable loop region start/end handles, magnet snap (`Auto` / grid divisions), zoom slider + `Fit`, click-to-seek, drag & right-edge-resize audio/MIDI clips with waveform peaks, drag-and-drop audio import
+- [ ] Track headers: track number/icon/name, `M` (Mute), `S` (Solo), track menu `...`, `+ Fx` / `Fx N` badge, Record Arm button, Instrument/Pad icon, Volume slider + dB, Pan rotary knob (`L`/`R`)
+- [ ] Add Track menu (all 10 options functional): Voice, Instrument, Drum machine, Drum kits, Sampler, Guitar or bass, Real instrument, Import audio or MIDI, Sounds, Master track
+- [ ] Bottom dock tabs & status bar: context-sensitive first tab (`Instrument` / `Drum machine` / `Sampler` / `In Tune`), `Effects`, `Note editor` / `Clip editor`, `Mixer`, `Mastering`, plus sample rate / latency / CPU readout, `Notes`, and `Shortcuts`
 
-## Remaining product & audio gaps (post-launch / deeper DSP)
-- **Live cross-device collab QA**: Cross-device sync via Supabase Realtime is wired in code but needs end-to-end testing once Supabase env vars are live.
-- **VST3/AU native binaries**: Browsers cannot execute native `.vst3`/`.component` binaries; uploads map to Web Audio DSP wrappers. True plugin hosting requires WASM/CLAP builds.
-- **BandLab account auto-linking**: BandLab has no public API, so direct OAuth/auto-sync from BandLab accounts is not possible; the guided stem/MIDI + preset import flow is the reliable path.
-- **Timeline clip drag & resize**: Allow dragging/trimming audio & MIDI clips directly on the timeline grid.
-- **True AutoPitch & stem splitter DSP**: Pitch-correction and 4-stem separation are currently Web Audio approximations; true real-time vocal pitch shifting / Demucs stem splitting need WASM or server inference.
-- **WAV export**: Include track FX chains and recorded audio clips in offline WAV bounce.
-- **Feed & explore data**: Currently demo content; wire user-published tracks from Supabase and add moderation.
-- **Polish**: Replace remaining `<img>` tags with `next/image` (lint warnings), mobile/responsive Studio layout, automated tests, and legal/privacy pages.
+## 3. Interactive Bottom Panels
+- [ ] **Instrument**: 5-octave keyboard (`C1`–`C6`), voice selector, Octave `-`/`+`, Sustain, Smart keys, Chords, Arpeggio, Detune, Velocity slider, FL-style & typing-keyboard play
+- [ ] **Drum Machine**: 8 drum lanes (`Cymbal`, `Open hat`, `Closed hat`, `Cowbell`, `Clap`, `Snare`, `Mid tom`, `Kick`), 16-step sequencer, Patterns `A`–`H`, kit selector, Starters, Length (`1`/`2`/`4`), Swing, Velocity, Clear, `Add to the song`
+- [ ] **Sampler**: 4×4 colored pad grid (16 pads) with waveforms & key triggers, pad waveform editor (`Record`, `Import`, `Normalize`, `Reverse`, `Crop`, `Auto`, `Slice`), Volume/Pan/Pitch/Fine/Attack/Release/Tone knobs, Play mode (`Hold` / `One-shot` / `Loop`), choke Group
+- [ ] **In Tune (Pitch Correction)**: Input meter, `Hear me` monitor, `Count in`, Track gain, style selector, note visualizer, circular intensity dial, Scale selector + 12-note piano toggles, Amount/Flex/Natural/Formant/Transpose knobs, Volume/Pan/Reverb/Delay
+- [ ] **Effects Rack**: Preset selector + Save/Save as, Chain blend, Track gain, Reverb/Delay sends, horizontal FX module cards with bypass/remove/knobs/blend, `+ Add effect` catalog (EQ, Reverb, Delay, Compressor, Pitch Correction, etc.), Sidechain
+- [ ] **Note Editor (Piano Roll) & Clip Editor**: Pointer/Pencil tools, velocity, quantize (`1/16`, etc.), transpose (`-12`/`-1`/`+1`/`+12`), Fold, draw/drag/resize/delete MIDI notes, audio clip trim/gain/fade
+- [ ] **Mixer Console**: Per-track channel strips with FX inserts, Reverb/Delay sends, Pan knob, M/S, vertical fader + peak meter, plus pinned `Reverb`, `Delay`, and `Master` buses
+- [ ] **Mastering**: Mastering on/off toggle, 8 preset cards (`Even`, `Blaze`, `Glass`, `Reel`, `Natural`, `Screen`, `Orbit`, `Knuckle`), Intensity dial, Lows/Mids/Highs/Width/Loudness knobs, live LUFS & spectrum analyzer
+
+## 4. Audio Engine & Local Project Handling
+- [ ] Sample-accurate Web Audio playback scheduler with live Mute/Solo/Volume/Pan updates
+- [ ] Real-time Web Audio FX chains (EQ, Reverb, Delay, Compression, Pitch Correction) wired into track playback
+- [ ] Microphone recording (`MediaRecorder` + IndexedDB blob storage) onto armed tracks with waveform peak rendering
+- [ ] MIDI note & drum step playback synchronized to transport BPM, time signature, and loop region
+- [ ] Local project Save / Load / Delete (`localStorage` + IndexedDB)
+- [ ] Project JSON export & import
+- [ ] Offline WAV mixdown export (`OfflineAudioContext`)
+
+## 5. Verification
+- [ ] `npm run lint`, `npm run typecheck`, and `npm run build` pass with 0 errors
+- [ ] Zero broken network requests (no calls to removed auth/collab/Supabase endpoints)
+- [ ] Zero console errors when creating tracks, opening piano roll, switching panels, applying effects, and playing/exporting
+- [ ] Every visible button wired and functional (no dead UI controls)
+- [ ] Side-by-side visual verification at desktop (`1440×900`) and mobile (`390×844`)
