@@ -12,6 +12,9 @@ export interface TimelineClip {
   name: string;
   startBar: number;
   lengthBars: number;
+  audioUrl?: string;
+  sampleOffsetSec?: number;
+  loopLengthSec?: number;
   gainDb?: number;
   pitchShift?: number;
   playbackRate?: number;

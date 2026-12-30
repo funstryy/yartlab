@@ -290,9 +290,28 @@ async function fetchBandLabLibrary(bearer: string): Promise<{
   return { username, songs: [] };
 }
 
+interface ExtractedBandLabRegion {
+  id?: string;
+  name: string;
+  audioUrl?: string;
+  startSec: number;
+  endSec: number;
+  startBar: number;
+  lengthBars: number;
+  sampleOffsetSec: number;
+  loopLengthSec?: number;
+  gainDb: number;
+  pitchShift: number;
+  playbackRate: number;
+  fadeInSec: number;
+  fadeOutSec: number;
+}
+
 interface ExtractedBandLabTrack {
   name: string;
   kind: "audio" | "drums" | "synth" | "bass" | "guitar";
+  color?: string;
+  order?: number;
   volume: number;
   pan: number;
   muted: boolean;
@@ -303,6 +322,7 @@ interface ExtractedBandLabTrack {
   gainDb?: number;
   fadeInSec?: number;
   fadeOutSec?: number;
+  regions: ExtractedBandLabRegion[];
   effects: Array<{ slug: string; params: Record<string, number>; bypass?: boolean }>;
 }
 
@@ -311,20 +331,31 @@ interface BandLabSample {
   audioUrl?: string;
   file?: string;
   url?: string;
+  streamUrl?: string;
+  downloadUrl?: string;
 }
 
 interface BandLabRegion {
+  id?: string;
+  name?: string;
   sampleId?: string;
   startPosition?: number;
   endPosition?: number;
+  sampleOffset?: number;
+  loopLength?: number;
+  playbackRate?: number;
+  pitchShift?: number;
   gain?: number;
   fadeIn?: number;
   fadeOut?: number;
 }
 
 interface BandLabTrackRaw {
+  id?: string;
   name?: string;
+  order?: number;
   type?: string;
+  colorName?: string;
   volume?: number;
   pan?: number;
   isMuted?: boolean;
@@ -340,15 +371,31 @@ interface BandLabRevisionPayload {
   name?: string;
   description?: string;
   bpm?: number;
+  metronome?: {
+    bpm?: number;
+    signature?: { notesCount?: number; noteValue?: number };
+  };
   key?: string;
   creator?: { username?: string; name?: string };
-  mixdown?: { file?: string; url?: string };
+  mixdown?: { file?: string; url?: string; audioUrl?: string };
   song?: { name?: string; description?: string; author?: { username?: string; name?: string } };
   tracks?: BandLabTrackRaw[];
   samples?: BandLabSample[];
   revision?: BandLabRevisionPayload;
   track?: { sample?: { audioUrl?: string; file?: string }; name?: string };
 }
+
+const BANDLAB_COLOR_MAP: Record<string, string> = {
+  red: "#ef4444",
+  blue: "#3b82f6",
+  violet: "#a855f7",
+  purple: "#a855f7",
+  pink: "#ec4899",
+  green: "#22c55e",
+  yellow: "#eab308",
+  orange: "#f97316",
+  cyan: "#06b6d4",
+};
 
 function mapBandLabTrackKind(rawType?: string, name?: string): ExtractedBandLabTrack["kind"] {
   const t = `${rawType ?? ""} ${name ?? ""}`.toLowerCase();
@@ -359,39 +406,85 @@ function mapBandLabTrackKind(rawType?: string, name?: string): ExtractedBandLabT
   return "audio";
 }
 
-function parseRevisionTracks(data: BandLabRevisionPayload, bpm: number): ExtractedBandLabTrack[] {
+function parseRevisionTracks(
+  data: BandLabRevisionPayload,
+  bpm: number,
+  extraSampleMap?: Map<string, string>,
+): ExtractedBandLabTrack[] {
   const rev = data.revision ?? data;
-  const rawTracks = Array.isArray(rev.tracks) ? rev.tracks : [];
+  const rawTracks = Array.isArray(rev.tracks) ? [...rev.tracks] : [];
   if (rawTracks.length === 0) return [];
 
+  // Preserve BandLab's exact track order
+  rawTracks.sort((a, b) => (a.order ?? 999) - (b.order ?? 999));
+
   const sampleMap = new Map<string, string>();
+  if (extraSampleMap) {
+    for (const [k, v] of extraSampleMap.entries()) sampleMap.set(k, v);
+  }
   if (Array.isArray(rev.samples)) {
     for (const s of rev.samples) {
-      const url = s.audioUrl || s.file || s.url;
+      const url = s.audioUrl || s.file || s.url || s.streamUrl || s.downloadUrl;
       if (s.id && url) sampleMap.set(s.id, url);
     }
   }
 
-  const secondsPerBar = (4 * 60) / Math.max(60, bpm || 120);
+  const beatsPerBar = Math.max(1, rev.metronome?.signature?.notesCount || 4);
+  const secondsPerBar = (beatsPerBar * 60) / Math.max(40, bpm || 120);
 
   return rawTracks.map((tr, idx) => {
-    const regions = Array.isArray(tr.regions) ? tr.regions : [];
-    const firstRegionWithSample = regions.find((r) => r.sampleId && sampleMap.has(r.sampleId));
-    const activeRegion = firstRegionWithSample ?? regions[0];
-    const audioUrl =
-      (firstRegionWithSample?.sampleId ? sampleMap.get(firstRegionWithSample.sampleId) : undefined) ||
-      tr.sample?.audioUrl ||
-      tr.sample?.file ||
-      tr.sample?.url;
+    const rawRegions = Array.isArray(tr.regions) ? tr.regions : [];
+    const trackFallbackAudio =
+      tr.sample?.audioUrl || tr.sample?.file || tr.sample?.url || tr.sample?.streamUrl || tr.sample?.downloadUrl;
 
-    const startSec = activeRegion?.startPosition ?? 0;
-    const endSec = activeRegion?.endPosition ?? startSec + secondsPerBar * 8;
-    const startBar = Math.max(0, Math.round((startSec / secondsPerBar) * 4) / 4);
-    const lengthBars = Math.max(1, Math.round(((endSec - startSec) / secondsPerBar) * 4) / 4);
-    const gainDb =
-      typeof activeRegion?.gain === "number" && activeRegion.gain > 0
-        ? Math.max(-18, Math.min(12, Number((20 * Math.log10(activeRegion.gain)).toFixed(1))))
-        : 0;
+    const parsedRegions: ExtractedBandLabRegion[] = rawRegions
+      .map((r, rIdx) => {
+        const regAudioUrl = (r.sampleId ? sampleMap.get(r.sampleId) : undefined) || trackFallbackAudio;
+        const startSec = typeof r.startPosition === "number" && Number.isFinite(r.startPosition)
+          ? Math.max(0, r.startPosition)
+          : 0;
+        const endSec =
+          typeof r.endPosition === "number" && Number.isFinite(r.endPosition) && r.endPosition > startSec
+            ? r.endPosition
+            : startSec + secondsPerBar * 4;
+        const startBar = Number((startSec / secondsPerBar).toFixed(4));
+        const lengthBars = Number(Math.max(0.0625, (endSec - startSec) / secondsPerBar).toFixed(4));
+        const sampleOffsetSec =
+          typeof r.sampleOffset === "number" && Number.isFinite(r.sampleOffset)
+            ? Math.max(0, r.sampleOffset)
+            : 0;
+        const gainDb =
+          typeof r.gain === "number" && r.gain > 0
+            ? Math.max(-24, Math.min(12, Number((20 * Math.log10(r.gain)).toFixed(1))))
+            : 0;
+        return {
+          id: r.id,
+          name: r.name?.trim() || tr.name?.trim() || `Region ${rIdx + 1}`,
+          audioUrl: regAudioUrl,
+          startSec,
+          endSec,
+          startBar,
+          lengthBars,
+          sampleOffsetSec,
+          loopLengthSec:
+            typeof r.loopLength === "number" && Number.isFinite(r.loopLength) && r.loopLength > 0
+              ? r.loopLength
+              : undefined,
+          gainDb,
+          pitchShift: typeof r.pitchShift === "number" && Number.isFinite(r.pitchShift) ? r.pitchShift : 0,
+          playbackRate:
+            typeof r.playbackRate === "number" && Number.isFinite(r.playbackRate) && r.playbackRate > 0
+              ? r.playbackRate
+              : 1,
+          fadeInSec: typeof r.fadeIn === "number" && Number.isFinite(r.fadeIn) ? Math.max(0, r.fadeIn) : 0,
+          fadeOutSec: typeof r.fadeOut === "number" && Number.isFinite(r.fadeOut) ? Math.max(0, r.fadeOut) : 0,
+        };
+      })
+      .sort((a, b) => a.startBar - b.startBar);
+
+    const firstRegionWithAudio = parsedRegions.find((r) => Boolean(r.audioUrl));
+    const primaryRegion = firstRegionWithAudio ?? parsedRegions[0];
+    const audioUrl = firstRegionWithAudio?.audioUrl || trackFallbackAudio;
 
     const rawFx = Array.isArray(tr.effects)
       ? tr.effects
@@ -399,19 +492,24 @@ function parseRevisionTracks(data: BandLabRevisionPayload, bpm: number): Extract
         ? tr.effectChain
         : [];
 
+    const colorHex = tr.colorName ? BANDLAB_COLOR_MAP[tr.colorName.toLowerCase()] : undefined;
+
     return {
       name: tr.name?.trim() || `Track ${idx + 1}`,
-      kind: audioUrl ? "audio" : mapBandLabTrackKind(tr.type, tr.name),
-      volume: typeof tr.volume === "number" ? Math.max(0, Math.min(1.2, tr.volume)) : 0.85,
+      kind: audioUrl || parsedRegions.some((r) => r.audioUrl) ? "audio" : mapBandLabTrackKind(tr.type, tr.name),
+      color: colorHex,
+      order: tr.order ?? idx,
+      volume: typeof tr.volume === "number" ? Math.max(0, Math.min(1.5, tr.volume)) : 0.85,
       pan: typeof tr.pan === "number" ? Math.max(-1, Math.min(1, tr.pan)) : 0,
       muted: Boolean(tr.isMuted),
       solo: Boolean(tr.isSolo),
       audioUrl,
-      startBar,
-      lengthBars,
-      gainDb,
-      fadeInSec: typeof activeRegion?.fadeIn === "number" ? activeRegion.fadeIn : 0,
-      fadeOutSec: typeof activeRegion?.fadeOut === "number" ? activeRegion.fadeOut : 0,
+      startBar: primaryRegion?.startBar ?? 0,
+      lengthBars: primaryRegion?.lengthBars ?? 8,
+      gainDb: primaryRegion?.gainDb ?? 0,
+      fadeInSec: primaryRegion?.fadeInSec ?? 0,
+      fadeOutSec: primaryRegion?.fadeOutSec ?? 0,
+      regions: parsedRegions,
       effects: rawFx
         .filter((e) => e && (e.slug || e.id))
         .map((e) => ({
@@ -657,16 +755,62 @@ export async function POST(req: NextRequest) {
         const rev = data.revision ?? data;
         title = rev.song?.name || rev.name || data.name || data.track?.name || title;
         description = rev.description || rev.song?.description || description;
-        if (typeof rev.bpm === "number" && rev.bpm >= 40 && rev.bpm <= 240) bpm = Math.round(rev.bpm);
+        const rawBpm = rev.metronome?.bpm ?? rev.bpm;
+        if (typeof rawBpm === "number" && rawBpm >= 40 && rawBpm <= 240) bpm = Math.round(rawBpm);
         if (typeof rev.key === "string" && rev.key.length > 0) musicalKey = rev.key;
         if (rev.creator?.username) author = `@${rev.creator.username}`;
         else if (rev.song?.author?.username) author = `@${rev.song.author.username}`;
         else if (rev.creator?.name) author = rev.creator.name;
 
-        const mixFile = rev.mixdown?.file || rev.mixdown?.url || data.track?.sample?.audioUrl || data.track?.sample?.file;
+        const mixFile =
+          rev.mixdown?.audioUrl ||
+          rev.mixdown?.file ||
+          rev.mixdown?.url ||
+          data.track?.sample?.audioUrl ||
+          data.track?.sample?.file;
         if (mixFile && !audioUrl) audioUrl = mixFile;
 
-        const parsedTracks = parseRevisionTracks(data, bpm ?? 120);
+        // Collect any sampleIds referenced by regions that don't have a URL inline in rev.samples
+        const inlineSampleUrls = new Set<string>();
+        if (Array.isArray(rev.samples)) {
+          for (const s of rev.samples) {
+            if (s.id && (s.audioUrl || s.file || s.url || s.streamUrl || s.downloadUrl)) {
+              inlineSampleUrls.add(s.id);
+            }
+          }
+        }
+        const missingSampleIds = new Set<string>();
+        if (Array.isArray(rev.tracks)) {
+          for (const tr of rev.tracks) {
+            for (const r of tr.regions ?? []) {
+              if (r.sampleId && !inlineSampleUrls.has(r.sampleId)) {
+                missingSampleIds.add(r.sampleId);
+              }
+            }
+          }
+        }
+        const extraSampleMap = new Map<string, string>();
+        if (missingSampleIds.size > 0 && bearerToken) {
+          const ids = Array.from(missingSampleIds).slice(0, 32);
+          await Promise.all(
+            ids.map(async (sid) => {
+              try {
+                const sRes = await fetch(`https://www.bandlab.com/api/v1.3/samples/${encodeURIComponent(sid)}`, {
+                  headers: apiHeaders,
+                  signal: AbortSignal.timeout(4000),
+                });
+                if (!sRes.ok) return;
+                const sJson = (await sRes.json()) as BandLabSample;
+                const url = sJson.audioUrl || sJson.file || sJson.url || sJson.streamUrl || sJson.downloadUrl;
+                if (url) extraSampleMap.set(sid, url);
+              } catch {
+                // ignore individual sample lookup failure
+              }
+            }),
+          );
+        }
+
+        const parsedTracks = parseRevisionTracks(data, bpm ?? 120, extraSampleMap);
         if (parsedTracks.length > 0 && extractedTracks.length === 0) {
           extractedTracks = parsedTracks;
         }

@@ -125,7 +125,7 @@ import {
 type EditorTab = "editor" | "fx" | "autopitch" | "sampler" | "tuner" | "lyrics";
 type RightDrawer = "none" | "lyrics";
 
-const TOTAL_BARS = 24;
+const TOTAL_BARS = 128;
 
 const PIANO_KEYS = [
   { midi: 67, label: "G4", black: false, kbd: "u" },
@@ -509,15 +509,38 @@ export function StudioDaw() {
     (async () => {
       const ctx = yartAudio.ensureContext();
       if (!ctx) return;
+      const urlCache = new Map<string, Promise<AudioBuffer | null>>();
+      const decodeUrl = (url: string): Promise<AudioBuffer | null> => {
+        const existing = urlCache.get(url);
+        if (existing) return existing;
+        const p = (async () => {
+          try {
+            const res = await fetch(url);
+            if (!res.ok) return null;
+            const buf = await res.arrayBuffer();
+            return await ctx.decodeAudioData(buf);
+          } catch {
+            return null;
+          }
+        })();
+        urlCache.set(url, p);
+        return p;
+      };
+
       for (const trk of missing) {
         if (cancelled) return;
-        // 1. Try per-clip IndexedDB blobs first
+        // 1. Try per-clip IndexedDB blobs OR per-clip audioUrl (BandLab multi-region stems)
         for (const clip of trk.clips) {
           if (cancelled || clipBuffersRef.current[clip.id]) continue;
           try {
             const blob = await loadAudioBlob(clip.id);
+            let decoded: AudioBuffer | null = null;
             if (blob && !cancelled) {
-              const decoded = await ctx.decodeAudioData(await blob.arrayBuffer());
+              decoded = await ctx.decodeAudioData(await blob.arrayBuffer());
+            } else if (clip.audioUrl && !cancelled) {
+              decoded = await decodeUrl(clip.audioUrl);
+            }
+            if (decoded && !cancelled) {
               clipBuffersRef.current[clip.id] = decoded;
               if (!audioBuffersRef.current[trk.id]) {
                 audioBuffersRef.current[trk.id] = decoded;
@@ -533,17 +556,13 @@ export function StudioDaw() {
         if (!audioBuffersRef.current[trk.id]) {
           try {
             const trackBlob = await loadAudioBlob(trk.id);
-            let arrBuf: ArrayBuffer | null = null;
-            if (trackBlob) {
-              arrBuf = await trackBlob.arrayBuffer();
-            } else if (trk.audioDataUrl) {
-              const res = await fetch(trk.audioDataUrl);
-              if (res.ok) {
-                arrBuf = await res.arrayBuffer();
-              }
+            let decoded: AudioBuffer | null = null;
+            if (trackBlob && !cancelled) {
+              decoded = await ctx.decodeAudioData(await trackBlob.arrayBuffer());
+            } else if (trk.audioDataUrl && !cancelled) {
+              decoded = await decodeUrl(trk.audioDataUrl);
             }
-            if (arrBuf && !cancelled) {
-              const decoded = await ctx.decodeAudioData(arrBuf);
+            if (decoded && !cancelled) {
               audioBuffersRef.current[trk.id] = decoded;
               const peaks = extractAudioBufferPeaks(decoded, 1024);
               setAudioPeaksByTrack((prev) => (prev[trk.id] ? prev : { ...prev, [trk.id]: peaks }));
@@ -1024,7 +1043,8 @@ export function StudioDaw() {
             decoded &&
             (step === clipStartStep || (shouldStartMidClip && step >= clipStartStep && step < clipEndStep))
           ) {
-            const offsetSec = Math.max(0, ((step - clipStartStep) / 16) * secPerBar);
+            const offsetSec =
+              (activeClip.sampleOffsetSec ?? 0) + Math.max(0, ((step - clipStartStep) / 16) * secPerBar);
             const remainingSec = Math.max(0.05, ((clipEndStep - step) / 16) * secPerBar);
             yartAudio.playAudioBufferClip(
               decoded,

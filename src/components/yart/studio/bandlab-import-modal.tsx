@@ -35,9 +35,27 @@ interface BandLabSongSummary {
   isPublic?: boolean;
 }
 
+interface ExtractedBandLabRegion {
+  id?: string;
+  name: string;
+  audioUrl?: string;
+  startSec: number;
+  endSec: number;
+  startBar: number;
+  lengthBars: number;
+  sampleOffsetSec: number;
+  loopLengthSec?: number;
+  gainDb: number;
+  pitchShift: number;
+  playbackRate: number;
+  fadeInSec: number;
+  fadeOutSec: number;
+}
+
 interface ExtractedBandLabTrack {
   name: string;
   kind: TrackKind;
+  color?: string;
   volume: number;
   pan: number;
   muted: boolean;
@@ -48,6 +66,7 @@ interface ExtractedBandLabTrack {
   gainDb?: number;
   fadeInSec?: number;
   fadeOutSec?: number;
+  regions?: ExtractedBandLabRegion[];
   effects: Array<{ slug: string; params: Record<string, number>; bypass?: boolean }>;
 }
 
@@ -305,20 +324,61 @@ export function BandLabImportModal({ open, onClose, onImportComplete }: BandLabI
         ? `/api/bandlab-import?audio=${encodeURIComponent(data.audioUrl)}${tokenSuffix}`
         : undefined;
 
+      const toProxy = (rawUrl?: string) =>
+        rawUrl ? `/api/bandlab-import?audio=${encodeURIComponent(rawUrl)}${tokenSuffix}` : undefined;
+
       let builtTracks: DawTrack[] = [];
       if (Array.isArray(data.tracks) && data.tracks.length > 0) {
+        const anyTrackHasRealStem = data.tracks.some(
+          (t) => Boolean(t.audioUrl) || (Array.isArray(t.regions) && t.regions.some((r) => Boolean(r.audioUrl))),
+        );
         builtTracks = data.tracks.map((tr, idx) => {
-          const proxiedStem = tr.audioUrl
-            ? `/api/bandlab-import?audio=${encodeURIComponent(tr.audioUrl)}${tokenSuffix}`
-            : idx === 0
+          const fallbackStem = tr.audioUrl
+            ? toProxy(tr.audioUrl)
+            : !anyTrackHasRealStem && idx === 0
               ? proxiedMixdown
               : undefined;
           const fxChain = mapBandLabEffectsToChain(tr.effects, `bl-${idCounter.current}`);
+          const regions = Array.isArray(tr.regions) ? tr.regions : [];
+
+          const clips =
+            regions.length > 0
+              ? regions.map((reg, rIdx) => ({
+                  id: `imp-clip-${idCounter.current++}-${rIdx}`,
+                  name: reg.name || tr.name || importedTitle,
+                  startBar: reg.startBar ?? 0,
+                  lengthBars: reg.lengthBars ?? 4,
+                  audioUrl: toProxy(reg.audioUrl) ?? fallbackStem,
+                  sampleOffsetSec: reg.sampleOffsetSec ?? 0,
+                  loopLengthSec: reg.loopLengthSec,
+                  gainDb: reg.gainDb ?? 0,
+                  pitchShift: reg.pitchShift ?? 0,
+                  playbackRate: reg.playbackRate ?? 1,
+                  fadeInSec: reg.fadeInSec ?? 0,
+                  fadeOutSec: reg.fadeOutSec ?? 0,
+                }))
+              : fallbackStem
+                ? [
+                    {
+                      id: `imp-clip-${idCounter.current++}`,
+                      name: tr.name || importedTitle,
+                      startBar: tr.startBar ?? 0,
+                      lengthBars: tr.lengthBars ?? 8,
+                      audioUrl: fallbackStem,
+                      gainDb: tr.gainDb ?? 0,
+                      fadeInSec: tr.fadeInSec ?? 0,
+                      fadeOutSec: tr.fadeOutSec ?? 0,
+                    },
+                  ]
+                : [];
+
+          const primaryAudio = clips.find((c) => Boolean(c.audioUrl))?.audioUrl ?? fallbackStem;
+
           return {
             id: `imp-bl-${idCounter.current++}-${idx}`,
             name: tr.name || `Track ${idx + 1}`,
-            kind: tr.kind || "audio",
-            color: TRACK_COLORS[idx % TRACK_COLORS.length],
+            kind: primaryAudio ? "audio" : tr.kind || "audio",
+            color: tr.color || TRACK_COLORS[idx % TRACK_COLORS.length],
             volume: tr.volume ?? 0.85,
             pan: tr.pan ?? 0,
             muted: Boolean(tr.muted),
@@ -326,22 +386,10 @@ export function BandLabImportModal({ open, onClose, onImportComplete }: BandLabI
             fx: { ...DEFAULT_FX },
             fxChain,
             autoPitch: { ...DEFAULT_AUTOPITCH },
-            audioUrl: proxiedStem,
-            audioDataUrl: proxiedStem,
+            audioUrl: primaryAudio,
+            audioDataUrl: primaryAudio,
             addedBy: data.author || "@bandlab",
-            clips: proxiedStem
-              ? [
-                  {
-                    id: `imp-clip-${idCounter.current++}`,
-                    name: tr.name || importedTitle,
-                    startBar: tr.startBar ?? 0,
-                    lengthBars: tr.lengthBars ?? 8,
-                    gainDb: tr.gainDb ?? 0,
-                    fadeInSec: tr.fadeInSec ?? 0,
-                    fadeOutSec: tr.fadeOutSec ?? 0,
-                  },
-                ]
-              : [],
+            clips,
           };
         });
       }
