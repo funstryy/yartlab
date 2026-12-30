@@ -262,6 +262,8 @@ async function fetchBandLabLibrary(bearer: string): Promise<{
           picture?: { url?: string };
           modifiedOn?: string;
           isPublic?: boolean;
+          latestRevisionId?: string;
+          lastRevisionId?: string;
           lastRevision?: { id?: string };
           revision?: { id?: string };
         }>;
@@ -275,7 +277,7 @@ async function fetchBandLabLibrary(bearer: string): Promise<{
             .map((s) => ({
               id: String(s.id),
               name: s.name || "Untitled BandLab Song",
-              revisionId: s.lastRevision?.id || s.revision?.id,
+              revisionId: s.latestRevisionId || s.lastRevisionId || s.lastRevision?.id || s.revision?.id,
               picture: s.picture?.url,
               modifiedOn: s.modifiedOn,
               isPublic: s.isPublic,
@@ -292,6 +294,7 @@ async function fetchBandLabLibrary(bearer: string): Promise<{
 
 interface ExtractedBandLabRegion {
   id?: string;
+  sampleId?: string;
   name: string;
   audioUrl?: string;
   startSec: number;
@@ -368,6 +371,9 @@ interface BandLabTrackRaw {
 
 interface BandLabRevisionPayload {
   id?: string;
+  latestRevisionId?: string;
+  lastRevisionId?: string;
+  lastRevision?: { id?: string };
   name?: string;
   description?: string;
   bpm?: number;
@@ -459,6 +465,7 @@ function parseRevisionTracks(
             : 0;
         return {
           id: r.id,
+          sampleId: r.sampleId,
           name: r.name?.trim() || tr.name?.trim() || `Region ${rIdx + 1}`,
           audioUrl: regAudioUrl,
           startSec,
@@ -496,7 +503,10 @@ function parseRevisionTracks(
 
     return {
       name: tr.name?.trim() || `Track ${idx + 1}`,
-      kind: audioUrl || parsedRegions.some((r) => r.audioUrl) ? "audio" : mapBandLabTrackKind(tr.type, tr.name),
+      kind:
+        audioUrl || parsedRegions.some((r) => Boolean(r.audioUrl || r.sampleId))
+          ? "audio"
+          : mapBandLabTrackKind(tr.type, tr.name),
       color: colorHex,
       order: tr.order ?? idx,
       volume: typeof tr.volume === "number" ? Math.max(0, Math.min(1.5, tr.volume)) : 0.85,
@@ -523,20 +533,54 @@ function parseRevisionTracks(
 
 export async function GET(req: NextRequest) {
   const audioParam = req.nextUrl.searchParams.get("audio");
+  const sampleIdParam = req.nextUrl.searchParams.get("sampleId");
   const tokenParam = req.nextUrl.searchParams.get("token");
-  if (!audioParam) {
-    return NextResponse.json({ error: "Missing audio URL" }, { status: 400 });
+
+  const upstreamHeaders: Record<string, string> = { "User-Agent": UA };
+  if (tokenParam) {
+    upstreamHeaders.Authorization = `Bearer ${tokenParam.replace(/^Bearer\s+/i, "")}`;
   }
-  const safeUrl = isAllowedBandLabUrl(audioParam);
-  if (!safeUrl) {
-    return NextResponse.json({ error: "Only BandLab audio URLs are permitted" }, { status: 400 });
-  }
-  try {
-    const upstreamHeaders: Record<string, string> = { "User-Agent": UA };
-    if (tokenParam) {
-      upstreamHeaders.Authorization = `Bearer ${tokenParam.replace(/^Bearer\s+/i, "")}`;
+
+  let targetUrl: URL | null = null;
+  if (audioParam) {
+    targetUrl = isAllowedBandLabUrl(audioParam);
+    if (!targetUrl) {
+      return NextResponse.json({ error: "Only BandLab audio URLs are permitted" }, { status: 400 });
     }
-    const upstream = await fetch(safeUrl.toString(), { headers: upstreamHeaders });
+  } else if (sampleIdParam) {
+    const cleanId = sampleIdParam.trim();
+    if (!/^[a-zA-Z0-9_-]{6,80}$/.test(cleanId)) {
+      return NextResponse.json({ error: "Invalid BandLab sampleId" }, { status: 400 });
+    }
+    try {
+      const metaRes = await fetch(`https://www.bandlab.com/api/v1.3/samples/${encodeURIComponent(cleanId)}`, {
+        headers: { ...upstreamHeaders, Accept: "application/json" },
+        signal: AbortSignal.timeout(6000),
+      });
+      if (metaRes.ok) {
+        const meta = (await metaRes.json()) as Record<string, unknown>;
+        const rawAudio =
+          (typeof meta.audioUrl === "string" && meta.audioUrl) ||
+          (typeof meta.file === "string" && meta.file) ||
+          (typeof meta.url === "string" && meta.url) ||
+          (typeof meta.streamUrl === "string" && meta.streamUrl) ||
+          (typeof meta.downloadUrl === "string" && meta.downloadUrl) ||
+          (typeof meta.audioFile === "string" && meta.audioFile) ||
+          undefined;
+        if (rawAudio) targetUrl = isAllowedBandLabUrl(rawAudio);
+      }
+      if (!targetUrl) {
+        targetUrl = new URL(`https://www.bandlab.com/api/v1.3/samples/${encodeURIComponent(cleanId)}/audio`);
+      }
+    } catch {
+      return NextResponse.json({ error: "Failed to resolve BandLab sample" }, { status: 502 });
+    }
+  } else {
+    return NextResponse.json({ error: "Missing audio URL or sampleId" }, { status: 400 });
+  }
+
+  try {
+    const upstream = await fetch(targetUrl.toString(), { headers: upstreamHeaders });
     if (!upstream.ok) {
       return NextResponse.json({ error: `Upstream audio returned ${upstream.status}` }, { status: 502 });
     }
@@ -546,7 +590,7 @@ export async function GET(req: NextRequest) {
       status: 200,
       headers: {
         "Content-Type": contentType,
-        "Cache-Control": "public, max-age=300",
+        "Cache-Control": "private, max-age=3600",
       },
     });
   } catch {
@@ -662,21 +706,58 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ ok: false, error: "Provide a BandLab link, songId, or revisionId." }, { status: 400 });
   }
 
-  // If we have a songId but no revId yet, look up the song's latest revision automatically!
+  // If we have a songId but no revId yet, resolve the song's LATEST revision!
+  // IMPORTANT: BandLab's /songs/{id}/revisions returns revisions OLDEST-FIRST, so limit=1 returns Revision 1!
   if (songIdParam && !revIdParam && bearerToken) {
     try {
-      const revListRes = await fetch(
-        `https://www.bandlab.com/api/v1.3/songs/${encodeURIComponent(songIdParam)}/revisions?limit=1`,
-        { headers: apiHeaders, signal: AbortSignal.timeout(6000) },
-      );
-      if (revListRes.ok) {
-        const revJson = (await revListRes.json()) as { data?: Array<{ id?: string }> };
-        if (revJson.data?.[0]?.id) {
-          revIdParam = revJson.data[0].id;
-        }
+      const songRes = await fetch(`https://www.bandlab.com/api/v1.3/songs/${encodeURIComponent(songIdParam)}`, {
+        headers: apiHeaders,
+        signal: AbortSignal.timeout(6000),
+      });
+      if (songRes.ok) {
+        const songJson = (await songRes.json()) as {
+          latestRevisionId?: string;
+          lastRevisionId?: string;
+          lastRevision?: { id?: string };
+          revision?: { id?: string };
+        };
+        revIdParam =
+          songJson.latestRevisionId ||
+          songJson.lastRevisionId ||
+          songJson.lastRevision?.id ||
+          songJson.revision?.id ||
+          revIdParam;
       }
     } catch {
       // continue
+    }
+
+    if (!revIdParam) {
+      try {
+        let after: string | undefined;
+        let lastSeenId: string | undefined;
+        for (let pageIdx = 0; pageIdx < 12; pageIdx++) {
+          const qs = after ? `?limit=50&after=${encodeURIComponent(after)}` : "?limit=50";
+          const revListRes = await fetch(
+            `https://www.bandlab.com/api/v1.3/songs/${encodeURIComponent(songIdParam)}/revisions${qs}`,
+            { headers: apiHeaders, signal: AbortSignal.timeout(6000) },
+          );
+          if (!revListRes.ok) break;
+          const revJson = (await revListRes.json()) as {
+            data?: Array<{ id?: string }>;
+            paging?: { cursors?: { after?: string }; nextCursor?: string };
+          };
+          const batch = revJson.data ?? [];
+          if (batch.length > 0 && batch[batch.length - 1]?.id) {
+            lastSeenId = batch[batch.length - 1].id;
+          }
+          after = revJson.paging?.cursors?.after ?? revJson.paging?.nextCursor;
+          if (!after || batch.length === 0) break;
+        }
+        if (lastSeenId) revIdParam = lastSeenId;
+      } catch {
+        // continue
+      }
     }
   }
 
@@ -743,7 +824,7 @@ export async function POST(req: NextRequest) {
 
     for (const endpoint of endpoints) {
       try {
-        const apiRes = await fetch(endpoint, { headers: apiHeaders, signal: AbortSignal.timeout(6500) });
+        const apiRes = await fetch(endpoint, { headers: apiHeaders, signal: AbortSignal.timeout(7500) });
         if (apiRes.status === 401 || apiRes.status === 403) {
           isPrivate = true;
           authRequired = true;
@@ -751,8 +832,26 @@ export async function POST(req: NextRequest) {
         }
         if (!apiRes.ok) continue;
 
-        const data = (await apiRes.json()) as BandLabRevisionPayload;
-        const rev = data.revision ?? data;
+        let data = (await apiRes.json()) as BandLabRevisionPayload;
+        let rev = data.revision ?? data;
+
+        // If this revision points to a newer latestRevisionId, upgrade to the latest revision so we get ALL tracks & vocals!
+        const newerRevId = rev.latestRevisionId || rev.lastRevisionId || rev.lastRevision?.id;
+        if (newerRevId && newerRevId !== rev.id && bearerToken) {
+          try {
+            const latestRes = await fetch(
+              `https://www.bandlab.com/api/v1.3/revisions/${encodeURIComponent(newerRevId)}${sharedQuery}`,
+              { headers: apiHeaders, signal: AbortSignal.timeout(7500) },
+            );
+            if (latestRes.ok) {
+              data = (await latestRes.json()) as BandLabRevisionPayload;
+              rev = data.revision ?? data;
+            }
+          } catch {
+            // keep current rev if latest fetch fails
+          }
+        }
+
         title = rev.song?.name || rev.name || data.name || data.track?.name || title;
         description = rev.description || rev.song?.description || description;
         const rawBpm = rev.metronome?.bpm ?? rev.bpm;
@@ -770,47 +869,8 @@ export async function POST(req: NextRequest) {
           data.track?.sample?.file;
         if (mixFile && !audioUrl) audioUrl = mixFile;
 
-        // Collect any sampleIds referenced by regions that don't have a URL inline in rev.samples
-        const inlineSampleUrls = new Set<string>();
-        if (Array.isArray(rev.samples)) {
-          for (const s of rev.samples) {
-            if (s.id && (s.audioUrl || s.file || s.url || s.streamUrl || s.downloadUrl)) {
-              inlineSampleUrls.add(s.id);
-            }
-          }
-        }
-        const missingSampleIds = new Set<string>();
-        if (Array.isArray(rev.tracks)) {
-          for (const tr of rev.tracks) {
-            for (const r of tr.regions ?? []) {
-              if (r.sampleId && !inlineSampleUrls.has(r.sampleId)) {
-                missingSampleIds.add(r.sampleId);
-              }
-            }
-          }
-        }
-        const extraSampleMap = new Map<string, string>();
-        if (missingSampleIds.size > 0 && bearerToken) {
-          const ids = Array.from(missingSampleIds).slice(0, 32);
-          await Promise.all(
-            ids.map(async (sid) => {
-              try {
-                const sRes = await fetch(`https://www.bandlab.com/api/v1.3/samples/${encodeURIComponent(sid)}`, {
-                  headers: apiHeaders,
-                  signal: AbortSignal.timeout(4000),
-                });
-                if (!sRes.ok) return;
-                const sJson = (await sRes.json()) as BandLabSample;
-                const url = sJson.audioUrl || sJson.file || sJson.url || sJson.streamUrl || sJson.downloadUrl;
-                if (url) extraSampleMap.set(sid, url);
-              } catch {
-                // ignore individual sample lookup failure
-              }
-            }),
-          );
-        }
-
-        const parsedTracks = parseRevisionTracks(data, bpm ?? 120, extraSampleMap);
+        // Every region carries its inline audioUrl OR sampleId (resolved lazily on-demand via GET ?sampleId=...)
+        const parsedTracks = parseRevisionTracks(data, bpm ?? 120);
         if (parsedTracks.length > 0 && extractedTracks.length === 0) {
           extractedTracks = parsedTracks;
         }

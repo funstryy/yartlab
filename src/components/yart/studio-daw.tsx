@@ -527,31 +527,47 @@ export function StudioDaw() {
         return p;
       };
 
+      // Flatten all clips needing hydration and decode in parallel batches of 6
+      const clipJobs: Array<{ trkId: string; clipId: string; clipAudioUrl?: string }> = [];
       for (const trk of missing) {
-        if (cancelled) return;
-        // 1. Try per-clip IndexedDB blobs OR per-clip audioUrl (BandLab multi-region stems)
         for (const clip of trk.clips) {
-          if (cancelled || clipBuffersRef.current[clip.id]) continue;
-          try {
-            const blob = await loadAudioBlob(clip.id);
-            let decoded: AudioBuffer | null = null;
-            if (blob && !cancelled) {
-              decoded = await ctx.decodeAudioData(await blob.arrayBuffer());
-            } else if (clip.audioUrl && !cancelled) {
-              decoded = await decodeUrl(clip.audioUrl);
-            }
-            if (decoded && !cancelled) {
-              clipBuffersRef.current[clip.id] = decoded;
-              if (!audioBuffersRef.current[trk.id]) {
-                audioBuffersRef.current[trk.id] = decoded;
-                const peaks = extractAudioBufferPeaks(decoded, 1024);
-                setAudioPeaksByTrack((prev) => (prev[trk.id] ? prev : { ...prev, [trk.id]: peaks }));
-              }
-            }
-          } catch {
-            // ignore
+          if (!clipBuffersRef.current[clip.id]) {
+            clipJobs.push({ trkId: trk.id, clipId: clip.id, clipAudioUrl: clip.audioUrl });
           }
         }
+      }
+      const BATCH_SIZE = 6;
+      for (let i = 0; i < clipJobs.length; i += BATCH_SIZE) {
+        if (cancelled) return;
+        const batch = clipJobs.slice(i, i + BATCH_SIZE);
+        await Promise.all(
+          batch.map(async ({ trkId, clipId, clipAudioUrl }) => {
+            if (cancelled || clipBuffersRef.current[clipId]) return;
+            try {
+              const blob = await loadAudioBlob(clipId);
+              let decoded: AudioBuffer | null = null;
+              if (blob && !cancelled) {
+                decoded = await ctx.decodeAudioData(await blob.arrayBuffer());
+              } else if (clipAudioUrl && !cancelled) {
+                decoded = await decodeUrl(clipAudioUrl);
+              }
+              if (decoded && !cancelled) {
+                clipBuffersRef.current[clipId] = decoded;
+                if (!audioBuffersRef.current[trkId]) {
+                  audioBuffersRef.current[trkId] = decoded;
+                  const peaks = extractAudioBufferPeaks(decoded, 1024);
+                  setAudioPeaksByTrack((prev) => (prev[trkId] ? prev : { ...prev, [trkId]: peaks }));
+                }
+              }
+            } catch {
+              // ignore
+            }
+          }),
+        );
+      }
+
+      for (const trk of missing) {
+        if (cancelled) return;
         // 2. Fallback to track-level IndexedDB blob or audioDataUrl
         if (!audioBuffersRef.current[trk.id]) {
           try {

@@ -37,6 +37,7 @@ interface BandLabSongSummary {
 
 interface ExtractedBandLabRegion {
   id?: string;
+  sampleId?: string;
   name: string;
   audioUrl?: string;
   startSec: number;
@@ -326,11 +327,15 @@ export function BandLabImportModal({ open, onClose, onImportComplete }: BandLabI
 
       const toProxy = (rawUrl?: string) =>
         rawUrl ? `/api/bandlab-import?audio=${encodeURIComponent(rawUrl)}${tokenSuffix}` : undefined;
+      const toSampleProxy = (sampleId?: string) =>
+        sampleId ? `/api/bandlab-import?sampleId=${encodeURIComponent(sampleId)}${tokenSuffix}` : undefined;
 
       let builtTracks: DawTrack[] = [];
       if (Array.isArray(data.tracks) && data.tracks.length > 0) {
         const anyTrackHasRealStem = data.tracks.some(
-          (t) => Boolean(t.audioUrl) || (Array.isArray(t.regions) && t.regions.some((r) => Boolean(r.audioUrl))),
+          (t) =>
+            Boolean(t.audioUrl) ||
+            (Array.isArray(t.regions) && t.regions.some((r) => Boolean(r.audioUrl || r.sampleId))),
         );
         builtTracks = data.tracks.map((tr, idx) => {
           const fallbackStem = tr.audioUrl
@@ -348,7 +353,7 @@ export function BandLabImportModal({ open, onClose, onImportComplete }: BandLabI
                   name: reg.name || tr.name || importedTitle,
                   startBar: reg.startBar ?? 0,
                   lengthBars: reg.lengthBars ?? 4,
-                  audioUrl: toProxy(reg.audioUrl) ?? fallbackStem,
+                  audioUrl: toProxy(reg.audioUrl) ?? toSampleProxy(reg.sampleId) ?? fallbackStem,
                   sampleOffsetSec: reg.sampleOffsetSec ?? 0,
                   loopLengthSec: reg.loopLengthSec,
                   gainDb: reg.gainDb ?? 0,
