@@ -224,21 +224,7 @@ export function InTunePanel({
   const natural = ap.natural ?? 0;
   const formant = ap.formant ?? 0;
   const transpose = ap.transpose ?? 0;
-  const chain = track.fxChain ?? [];
-  const getMix = (id: string) => chain.find((fx) => fx.pluginId === id && fx.enabled)?.params.mix ?? 0;
-  const setMix = (id: string, mix: number) => {
-    const effect = chain.find((fx) => fx.pluginId === id);
-    if (effect) {
-      onUpdateTrack({
-        fxChain: chain.map((fx) => fx === effect
-          ? { ...fx, enabled: mix > 0, params: { ...fx.params, mix } }
-          : fx),
-      });
-    } else if (mix > 0) {
-      const plugin = getAllFxPlugins().find((entry) => entry.id === id);
-      if (plugin) onUpdateTrack({ fxChain: [...chain, createModuleInstance(plugin, crypto.randomUUID(), { mix })] });
-    }
-  };
+  const { getMix, setMix } = effectMixControls(track, onUpdateTrack);
 
   useEffect(() => () => {
     monitorSession.current += 1;
@@ -1247,9 +1233,11 @@ export function FxEffectsPanel({
 }) {
   const allPlugins = useMemo(() => getAllFxPlugins(), []);
   const [presetIdx, setPresetIdx] = useState(0);
-  const [chainBlend, setChainBlend] = useState(100);
-  const [revSend, setRevSend] = useState(0);
-  const [delSend, setDelSend] = useState(0);
+  const { getMix, setMix } = effectMixControls(track, onUpdateTrack);
+  const revSend = getMix("studio-reverb");
+  const delSend = getMix("filter-echo");
+  const setRevSend = (value: number) => setMix("studio-reverb", Math.round(value));
+  const setDelSend = (value: number) => setMix("filter-echo", Math.round(value));
 
   const applyPreset = (idx: number) => {
     const safeIdx = ((idx % FX_PRESETS.length) + FX_PRESETS.length) % FX_PRESETS.length;
@@ -1266,7 +1254,7 @@ export function FxEffectsPanel({
 
   return (
     <div className="flex h-full gap-3 overflow-x-auto">
-      {/* Left Preset + Chain Blend + Track Gain + Reverb/Delay Sends */}
+      {/* Presets, gain and effect mix */}
       <div className="flex w-48 shrink-0 flex-col justify-between rounded-md border border-[var(--wl-border)]/70 bg-[var(--wl-bar)]/70 p-2 text-[11px]">
         <div className="space-y-1.5">
           <div className="font-bold truncate text-[var(--wl-text)]">{track.name}</div>
@@ -1276,13 +1264,6 @@ export function FxEffectsPanel({
               {track.activePresetName || "Choose a preset"}
             </button>
             <button type="button" onClick={() => applyPreset(presetIdx + 1)} className="rounded border border-[var(--wl-border)] bg-[var(--wl-panel)] p-1 hover:border-[var(--wl-accent)] cursor-pointer"><ChevronRight className="h-3 w-3" /></button>
-          </div>
-          <div className="space-y-0.5">
-            <div className="flex justify-between text-[10px]">
-              <span className="text-[var(--wl-text-muted)]">Chain blend</span>
-              <span className="font-mono">{chainBlend}%</span>
-            </div>
-            <input type="range" min={0} max={100} value={chainBlend} onChange={(e) => setChainBlend(Number(e.target.value))} className="wl-slider w-full" />
           </div>
           <div className="space-y-0.5">
             <div className="flex justify-between text-[10px]">
@@ -1310,7 +1291,7 @@ export function FxEffectsPanel({
         </div>
       </div>
 
-      {/* Tall + Add effect & Sidechain stack */}
+      {/* Add effect */}
       <div className="flex w-28 shrink-0 flex-col gap-1.5">
         <button
           type="button"
@@ -1319,13 +1300,6 @@ export function FxEffectsPanel({
         >
           <Plus className="h-5 w-5 text-[var(--wl-accent)]" />
           <span className="text-[11px] font-bold">Add effect</span>
-        </button>
-        <button
-          type="button"
-          onClick={() => onFlash("Sidechain routing ready — select a trigger track in Mixer.")}
-          className="h-9 rounded-md border border-[var(--wl-border)] bg-[var(--wl-panel)] text-[10px] font-semibold text-amber-300 hover:border-amber-300 cursor-pointer"
-        >
-          Sidechain
         </button>
       </div>
 
@@ -1674,4 +1648,23 @@ export function MasteringPanel({
       </div>
     </div>
   );
+}
+
+function effectMixControls(track: DawTrack, onUpdateTrack: (patch: Partial<DawTrack>) => void) {
+  const chain = track.fxChain ?? [];
+  const getMix = (id: string) => chain.find((fx) => fx.pluginId === id && fx.enabled)?.params.mix ?? 0;
+  const setMix = (id: string, mix: number) => {
+    const effect = chain.find((fx) => fx.pluginId === id);
+    if (effect) {
+      onUpdateTrack({
+        fxChain: chain.map((fx) => fx === effect
+          ? { ...fx, enabled: mix > 0, params: { ...fx.params, mix } }
+          : fx),
+      });
+    } else if (mix > 0) {
+      const plugin = getAllFxPlugins().find((entry) => entry.id === id);
+      if (plugin) onUpdateTrack({ fxChain: [...chain, createModuleInstance(plugin, crypto.randomUUID(), { mix })] });
+    }
+  };
+  return { getMix, setMix };
 }
