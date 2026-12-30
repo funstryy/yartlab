@@ -1,10 +1,10 @@
 import type { Metadata } from "next";
-import { Plus_Jakarta_Sans, JetBrains_Mono } from "next/font/google";
+import { Fira_Sans, JetBrains_Mono } from "next/font/google";
 import "./globals.css";
 import { AppShell } from "@/components/yart/app-shell";
 
-const plusJakarta = Plus_Jakarta_Sans({
-  variable: "--font-plus-jakarta",
+const firaSans = Fira_Sans({
+  variable: "--font-fira-sans",
   subsets: ["latin"],
   weight: ["400", "500", "600", "700"],
 });
@@ -17,11 +17,11 @@ const jetbrainsMono = JetBrains_Mono({
 
 export const metadata: Metadata = {
   title: {
-    default: "YartLab — Make Music Free. Forever.",
+    default: "YartLab — Cashout Studio 3.0",
     template: "%s | YartLab",
   },
   description:
-    "Make music anytime, anywhere for free. Multitrack browser DAW, royalty-free sounds, instant mastering, stem splitter, distribution, and creator feed — zero memberships or paywalls.",
+    "YartLab (Cashout Studio 3.0): browser music studio. Record vocals, tune with In Tune, add effects, build beats with Drum Machine, Sampler and Keyboard, mix, master, import BandLab projects, and collaborate live.",
 };
 
 export default function RootLayout({
@@ -32,9 +32,9 @@ export default function RootLayout({
   return (
     <html
       lang="en"
-      className={`${plusJakarta.variable} ${jetbrainsMono.variable} h-full antialiased`}
+      className={`${firaSans.variable} ${jetbrainsMono.variable} h-full antialiased`}
     >
-      <body className="min-h-full flex flex-col bg-white text-[#222529]">
+      <body className="min-h-full flex flex-col bg-[#020B1F] text-[#F0F5FF]">
         <AppShell>{children}</AppShell>
       </body>
     </html>

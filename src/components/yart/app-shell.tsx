@@ -1,15 +1,17 @@
 /* eslint-disable @next/next/no-img-element */
 "use client";
 
-import React from "react";
+import React, { useEffect } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { Lock, LogIn, UserPlus } from "lucide-react";
 import { AuthProvider, useAuth } from "@/components/yart/auth-provider";
 import { PlayerProvider, GlobalPlayerBar } from "@/components/yart/global-player";
 import { SiteHeader } from "@/components/yart/site-header";
+import { getThemePalette, loadWitanePrefs } from "@/lib/witane-theme";
 
 const PUBLIC_AUTH_ROUTES = new Set(["/login", "/signup", "/auth/callback", "/auth/verified"]);
+const FULL_BLEED_WORKSPACE_ROUTES = new Set(["/", "/studio", "/library"]);
 
 function AuthGate({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
@@ -24,9 +26,16 @@ function AuthGate({ children }: { children: React.ReactNode }) {
 
   if (loading) {
     return (
-      <div className="min-h-screen bg-[#08080a] text-white flex flex-col items-center justify-center gap-3 px-4">
-        <div className="h-8 w-8 rounded-full border-2 border-[#a855f7] border-t-transparent animate-spin" />
-        <p className="text-xs text-white/55">Loading YartLab…</p>
+      <div className="min-h-screen bg-[#020B1F] text-[#F0F5FF] flex flex-col items-center justify-center gap-3 px-4">
+        <img
+          src="/images/yartlab-mark.png"
+          alt="YartLab"
+          className="h-14 w-14 rounded-xl object-contain animate-pulse"
+        />
+        <div className="w-48 h-1.5 rounded-full bg-[#0B1C46] overflow-hidden border border-[#2A5BC4]/50">
+          <div className="h-full w-2/3 bg-[#1FD8EE] animate-pulse rounded-full" />
+        </div>
+        <p className="text-xs font-semibold text-[#A9BDEB]">Loading YartLab…</p>
       </div>
     );
   }
@@ -34,32 +43,34 @@ function AuthGate({ children }: { children: React.ReactNode }) {
   if (!user) {
     const nextQuery = pathname && pathname !== "/" ? `?next=${encodeURIComponent(pathname)}` : "";
     return (
-      <div className="min-h-screen bg-[#08080a] text-white flex items-center justify-center px-4 py-12">
-        <div className="relative w-full max-w-md overflow-hidden rounded-3xl border border-[#3a2468] bg-gradient-to-b from-[#1b0e36] via-[#100920] to-[#090610] p-8 text-center shadow-[0_24px_80px_rgba(124,58,237,0.28)]">
-          <div className="pointer-events-none absolute -top-24 left-1/2 h-48 w-72 -translate-x-1/2 rounded-full bg-[#9333ea]/25 blur-3xl" />
+      <div className="min-h-screen bg-[#020B1F] text-[#F0F5FF] flex items-center justify-center px-4 py-12">
+        <div className="relative w-full max-w-md overflow-hidden rounded-2xl border border-[#2A5BC4] bg-[#08205A] p-8 text-center shadow-[0_24px_80px_rgba(31,216,238,0.18)]">
+          <div className="pointer-events-none absolute -top-24 left-1/2 h-48 w-72 -translate-x-1/2 rounded-full bg-[#1FD8EE]/15 blur-3xl" />
 
           <div className="relative mx-auto flex items-center justify-center gap-2.5">
             <img
-              src="/assets/yartlab-logo.png"
+              src="/images/yartlab-mark.png"
               alt="YartLab"
-              className="h-10 w-10 rounded-xl object-contain"
+              className="h-11 w-11 rounded-xl object-contain"
             />
-            <span className="text-xl font-extrabold tracking-tight text-white">YartLab</span>
+            <span className="text-2xl font-bold tracking-tight text-[#F0F5FF]">
+              Yart<span className="text-[#1FD8EE]">Lab</span>
+            </span>
           </div>
 
-          <div className="relative mx-auto mt-5 flex h-12 w-12 items-center justify-center rounded-full bg-[#241645] border border-[#a855f7]/40 text-[#d8b4fe]">
+          <div className="relative mx-auto mt-5 flex h-11 w-11 items-center justify-center rounded-xl bg-[#041232] border border-[#2A5BC4] text-[#1FD8EE]">
             <Lock className="h-5 w-5" />
           </div>
 
-          <h1 className="relative mt-4 text-2xl font-extrabold tracking-tight text-white">
-            Log in to use YartLab
+          <h1 className="relative mt-4 text-xl font-bold tracking-tight text-[#F0F5FF]">
+            Sign in to YartLab
           </h1>
-          <p className="relative mt-2 text-sm text-[#c4b5e0] leading-relaxed">
-            Guest mode is disabled. Sign in or create a free account to open Studio, comment, like, and collaborate live with friends.
+          <p className="relative mt-2 text-xs text-[#A9BDEB] leading-relaxed">
+            Cashout Studio 3.0 Web Edition. Sign in or create a free account to open your Library, launch Studio, import BandLab projects, and collaborate live.
           </p>
 
           {googleError && (
-            <div className="relative mt-4 rounded-xl border border-rose-500/40 bg-rose-950/40 px-3 py-2 text-xs text-rose-200">
+            <div className="relative mt-4 rounded-xl border border-rose-500/50 bg-rose-950/50 px-3 py-2 text-xs text-rose-200">
               {googleError}
             </div>
           )}
@@ -77,7 +88,7 @@ function AuthGate({ children }: { children: React.ReactNode }) {
                   setGoogleBusy(false);
                 }
               }}
-              className="flex h-11 w-full items-center justify-center gap-2.5 rounded-full bg-white text-sm font-bold text-black hover:bg-white/90 disabled:opacity-60 transition cursor-pointer"
+              className="flex h-11 w-full items-center justify-center gap-2.5 rounded-lg bg-white text-sm font-bold text-[#02122B] hover:bg-[#F0F5FF] disabled:opacity-60 transition cursor-pointer"
             >
               <svg className="h-4 w-4" viewBox="0 0 24 24" aria-hidden="true">
                 <path fill="#4285F4" d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z" />
@@ -90,7 +101,7 @@ function AuthGate({ children }: { children: React.ReactNode }) {
 
             <Link
               href={`/login${nextQuery}`}
-              className="flex h-11 w-full items-center justify-center gap-2 rounded-full bg-gradient-to-r from-[#7c3aed] to-[#a855f7] text-sm font-bold text-white shadow-lg shadow-purple-700/30 hover:brightness-110 transition"
+              className="flex h-11 w-full items-center justify-center gap-2 rounded-lg bg-[#1FD8EE] text-sm font-bold text-[#02122B] hover:brightness-110 transition"
             >
               <LogIn className="h-4 w-4" />
               Log in with Email
@@ -98,9 +109,9 @@ function AuthGate({ children }: { children: React.ReactNode }) {
 
             <Link
               href={`/signup${nextQuery}`}
-              className="flex h-10 w-full items-center justify-center gap-2 rounded-full border border-white/15 bg-white/5 text-xs font-semibold text-white hover:bg-white/10 transition"
+              className="flex h-10 w-full items-center justify-center gap-2 rounded-lg border border-[#2A5BC4] bg-[#041232] text-xs font-semibold text-[#F0F5FF] hover:bg-[#0B286D] transition"
             >
-              <UserPlus className="h-3.5 w-3.5 text-[#c084fc]" />
+              <UserPlus className="h-3.5 w-3.5 text-[#1FD8EE]" />
               Create a free account
             </Link>
           </div>
@@ -114,22 +125,25 @@ function AuthGate({ children }: { children: React.ReactNode }) {
 
 export function AppShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
-  const isFullBleedStudio = pathname === "/studio";
+  const isFullBleed = FULL_BLEED_WORKSPACE_ROUTES.has(pathname);
   const isAuthPage = PUBLIC_AUTH_ROUTES.has(pathname) || pathname.startsWith("/auth/");
+
+  useEffect(() => {
+    const prefs = loadWitanePrefs();
+    const palette = getThemePalette(prefs.theme);
+    const root = document.documentElement;
+    for (const [k, v] of Object.entries(palette.vars)) {
+      root.style.setProperty(k, v);
+    }
+  }, []);
 
   return (
     <AuthProvider>
       <PlayerProvider>
         <AuthGate>
-          {isFullBleedStudio ? (
-            <main className="h-screen w-screen overflow-hidden bg-[#07050c] text-white">{children}</main>
-          ) : (
-            <div className="min-h-screen bg-black text-white flex flex-col">
-              {!isAuthPage && <SiteHeader />}
-              <main className="flex-1">{children}</main>
-              {!isAuthPage && <GlobalPlayerBar />}
-            </div>
-          )}
+          {!isFullBleed && !isAuthPage && <SiteHeader />}
+          <main className="flex-1 flex flex-col">{children}</main>
+          {!isFullBleed && !isAuthPage && <GlobalPlayerBar />}
         </AuthGate>
       </PlayerProvider>
     </AuthProvider>

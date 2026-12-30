@@ -2093,6 +2093,7 @@ class YartAudioEngine {
       fadeInSec?: number;
       fadeOutSec?: number;
     },
+    whenSec?: number,
   ): AudioBufferSourceNode | null {
     const ctx = this.ensureContext();
     if (!ctx || !this.lowShelf) return null;
@@ -2115,18 +2116,18 @@ class YartAudioEngine {
     const baseGain = (liveBus ? 1.0 : Math.max(0, Math.min(1.25, volume))) * regionGainLin;
 
     const masterSum = ctx.createGain();
-    const now = ctx.currentTime;
+    const startAt = Math.max(ctx.currentTime, whenSec ?? ctx.currentTime);
     const fadeIn = Math.max(0, Math.min(effectiveDur * 0.45, regionEdits?.fadeInSec ?? 0));
     const fadeOut = Math.max(0, Math.min(effectiveDur * 0.45, regionEdits?.fadeOutSec ?? 0));
     if (fadeIn > 0.005) {
-      masterSum.gain.setValueAtTime(0.0001, now);
-      masterSum.gain.linearRampToValueAtTime(baseGain, now + fadeIn);
+      masterSum.gain.setValueAtTime(0.0001, startAt);
+      masterSum.gain.linearRampToValueAtTime(baseGain, startAt + fadeIn);
     } else {
-      masterSum.gain.setValueAtTime(baseGain, now);
+      masterSum.gain.setValueAtTime(baseGain, startAt);
     }
     if (fadeOut > 0.005 && effectiveDur > fadeOut) {
-      masterSum.gain.setValueAtTime(baseGain, now + effectiveDur - fadeOut);
-      masterSum.gain.linearRampToValueAtTime(0.0001, now + effectiveDur);
+      masterSum.gain.setValueAtTime(baseGain, startAt + effectiveDur - fadeOut);
+      masterSum.gain.linearRampToValueAtTime(0.0001, startAt + effectiveDur);
     }
 
     const panner = ctx.createStereoPanner();
@@ -2419,7 +2420,7 @@ class YartAudioEngine {
           pGain.connect(masterSum);
           this.activeClipSources.add(pSrc);
           pSrc.onended = () => this.activeClipSources.delete(pSrc);
-          pSrc.start(ctx.currentTime, safeOffset, safeDur);
+          pSrc.start(startAt, safeOffset, safeDur);
         } catch {
           // ignore pitch shifter error
         }
@@ -2431,7 +2432,7 @@ class YartAudioEngine {
 
     this.activeClipSources.add(src);
     src.onended = () => this.activeClipSources.delete(src);
-    src.start(ctx.currentTime, safeOffset, safeDur);
+    src.start(startAt, safeOffset, safeDur);
     return src;
   }
 }

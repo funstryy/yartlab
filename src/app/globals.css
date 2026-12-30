@@ -2,39 +2,107 @@
 @import "tw-animate-css";
 
 @theme inline {
-  --font-sans: var(--font-plus-jakarta), ui-sans-serif, -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-sans: var(--font-fira-sans), ui-sans-serif, -apple-system, BlinkMacSystemFont, sans-serif;
   --font-mono: var(--font-jetbrains-mono), ui-monospace, monospace;
 }
 
 :root {
-  --yart-black: #000000;
-  --yart-surface: #121216;
-  --yart-surface-hover: #1c1c22;
-  --yart-ink: #f5f5f7;
-  --yart-muted: #9a9aa6;
+  --wl-bg: #020B1F;
+  --wl-bar: #061945;
+  --wl-panel: #08205A;
+  --wl-panel-alt: #0B286D;
+  --wl-surface: #041232;
+  --wl-border: #2A5BC4;
+  --wl-accent: #1FD8EE;
+  --wl-accent-strong: #19B8CC;
+  --wl-accent-ink: #02122B;
+  --wl-text: #F0F5FF;
+  --wl-text-muted: #A9BDEB;
+  --wl-text-dim: #7F98CC;
+  --wl-grid-line: rgba(42, 91, 196, 0.20);
+  --wl-grid-bar: rgba(42, 91, 196, 0.48);
+
+  --yart-black: #020B1F;
+  --yart-surface: #08205A;
+  --yart-surface-hover: #0B286D;
+  --yart-ink: #F0F5FF;
+  --yart-muted: #A9BDEB;
   --yart-white: #ffffff;
-  --yart-accent: #7c3aed;
-  --yart-accent-hover: #6d28d9;
-  --yart-accent-glow: #a855f7;
-  --yart-border: rgba(255, 255, 255, 0.1);
-  --yart-studio-bg: #08050f;
-  --yart-studio-surface: #120b24;
-  --yart-studio-border: #2a1d47;
+  --yart-accent: #1FD8EE;
+  --yart-accent-hover: #19B8CC;
+  --yart-accent-glow: #1FD8EE;
+  --yart-border: rgba(42, 91, 196, 0.55);
 }
 
 @layer base {
   html {
     scroll-behavior: smooth;
-    background-color: #000000;
-    color: #f5f5f7;
+    background-color: var(--wl-bg);
+    color: var(--wl-text);
     color-scheme: dark;
   }
 
   body {
-    background-color: #000000;
-    color: #f5f5f7;
+    background-color: var(--wl-bg);
+    color: var(--wl-text);
     font-family: var(--font-sans);
     overflow-x: hidden;
     -webkit-font-smoothing: antialiased;
   }
+}
+
+.witane-scanlines {
+  background-image: repeating-linear-gradient(
+    to bottom,
+    rgba(0, 0, 0, 0) 0px,
+    rgba(0, 0, 0, 0) 2px,
+    rgba(0, 0, 0, 0.14) 3px,
+    rgba(0, 0, 0, 0.14) 4px
+  );
+}
+
+input[type="range"].wl-slider {
+  -webkit-appearance: none;
+  appearance: none;
+  height: 5px;
+  border-radius: 999px;
+  background: var(--wl-panel-alt);
+  outline: none;
+}
+
+input[type="range"].wl-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 14px;
+  height: 14px;
+  border-radius: 999px;
+  background: #ffffff;
+  border: 2px solid var(--wl-accent);
+  cursor: pointer;
+  box-shadow: 0 0 6px rgba(31, 216, 238, 0.45);
+}
+
+input[type="range"].wl-slider::-moz-range-thumb {
+  width: 14px;
+  height: 14px;
+  border-radius: 999px;
+  background: #ffffff;
+  border: 2px solid var(--wl-accent);
+  cursor: pointer;
+}
+
+/* Crisp custom scrollbars for DAW timeline & panels */
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+::-webkit-scrollbar-track {
+  background: var(--wl-surface);
+}
+::-webkit-scrollbar-thumb {
+  background: var(--wl-border);
+  border-radius: 4px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: var(--wl-accent);
 }

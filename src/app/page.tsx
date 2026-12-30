@@ -1,6 +1,5 @@
-import React from "react";
-import { HomeClient } from "@/components/yart/home-client";
+import { WitaneLibrary } from "@/components/yart/witane-library";
 
 export default function HomePage() {
-  return <HomeClient />;
+  return <WitaneLibrary />;
 }
