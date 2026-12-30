@@ -113,6 +113,71 @@ function gainToDb(vol: number): string {
   return `${db >= 0 ? "+" : ""}${db.toFixed(0)} dB`;
 }
 
+function WitaneVerticalFader({
+  value,
+  max = 1.2,
+  height = 84,
+  stripeColor = "var(--wl-accent)",
+  onChange,
+}: {
+  value: number;
+  max?: number;
+  height?: number;
+  stripeColor?: string;
+  onChange: (next: number) => void;
+}) {
+  const trackRef = useRef<HTMLDivElement | null>(null);
+  const norm = Math.max(0, Math.min(1, value / max));
+
+  const updateFromY = (clientY: number) => {
+    const el = trackRef.current;
+    if (!el) return;
+    const rect = el.getBoundingClientRect();
+    const frac = 1 - Math.max(0, Math.min(1, (clientY - rect.top) / rect.height));
+    onChange(Number((frac * max).toFixed(3)));
+  };
+
+  return (
+    <div
+      ref={trackRef}
+      style={{ height }}
+      onMouseDown={(e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        updateFromY(e.clientY);
+        const onMove = (me: MouseEvent) => updateFromY(me.clientY);
+        const onUp = () => {
+          window.removeEventListener("mousemove", onMove);
+          window.removeEventListener("mouseup", onUp);
+        };
+        window.addEventListener("mousemove", onMove);
+        window.addEventListener("mouseup", onUp);
+      }}
+      onDoubleClick={(e) => {
+        e.stopPropagation();
+        onChange(0.85);
+      }}
+      title="Drag vertically to adjust volume · Double-click for 0 dB"
+      className="relative w-7 flex items-center justify-center cursor-ns-resize select-none"
+    >
+      {/* Center slot */}
+      <div className="h-full w-1 rounded-full bg-[var(--wl-bg)] border border-[var(--wl-border)]/60" />
+      {/* Cyan fill from bottom */}
+      <div
+        className="pointer-events-none absolute bottom-0 w-1 rounded-full"
+        style={{ height: `${norm * 100}%`, backgroundColor: stripeColor }}
+      />
+      {/* White hardware fader cap */}
+      <div
+        className="pointer-events-none absolute left-1/2 -translate-x-1/2 flex h-3.5 w-6 items-center justify-center rounded-[2px] border border-[#041232] bg-[#EEF4FF] shadow"
+        style={{ bottom: `calc(${norm * 100}% - 7px)` }}
+      >
+        <div className="h-[2px] w-4 rounded-full" style={{ backgroundColor: stripeColor }} />
+      </div>
+    </div>
+  );
+}
+
 // =========================================================================
 // 1. IN TUNE PANEL (1:1 WitAnE-Studio step_62_shot_5.png)
 // =========================================================================
@@ -453,18 +518,13 @@ export function InTunePanel({
       {/* Far-Right Channel Strip: Volume + Pan/Reverb/Delay */}
       <div className="hidden xl:flex w-36 shrink-0 flex-col items-center justify-between border-l border-[var(--wl-border)]/50 pl-3">
         <div className="flex items-center gap-2 flex-1">
-          <input
-            type="range"
-            min={0}
-            max={1.2}
-            step={0.01}
+          <WitaneVerticalFader
             value={track.volume}
-            onChange={(e) => {
-              const v = Number(e.target.value);
+            height={88}
+            onChange={(v) => {
               onUpdateTrack({ volume: v });
               yartAudio.updateTrackMix(track.id, v, track.pan, !track.muted);
             }}
-            className="wl-slider w-24 -rotate-90"
           />
         </div>
         <div className="text-[10px] font-mono text-[var(--wl-text-muted)]">Vol {gainToDb(track.volume)}</div>
@@ -1175,21 +1235,17 @@ export function MixerConsolePanel({
               </div>
             </div>
             {/* Vertical Fader + LED Meter */}
-            <div className="flex flex-1 items-center justify-center gap-2 py-1 min-h-[72px]">
-              <input
-                type="range"
-                min={0}
-                max={1.2}
-                step={0.01}
+            <div className="flex flex-1 items-center justify-center gap-2 py-1 min-h-[80px]">
+              <WitaneVerticalFader
                 value={t.volume}
-                onChange={(e) => {
-                  const v = Number(e.target.value);
+                height={76}
+                stripeColor={t.color}
+                onChange={(v) => {
                   onUpdateTrack(t.id, { volume: v });
                   yartAudio.updateTrackMix(t.id, v, t.pan, !t.muted);
                 }}
-                className="wl-slider w-16 -rotate-90"
               />
-              <div className="h-16 w-2 rounded-sm bg-[var(--wl-bg)] overflow-hidden flex flex-col justify-end">
+              <div className="h-[76px] w-2 rounded-sm bg-[var(--wl-bg)] overflow-hidden flex flex-col justify-end border border-[var(--wl-border)]/40">
                 <div
                   className="w-full transition-all duration-150"
                   style={{
@@ -1221,19 +1277,16 @@ export function MixerConsolePanel({
             <div className="rounded bg-[var(--wl-surface)] px-1.5 py-0.5 text-[9px] text-[var(--wl-text-muted)] truncate">
               {bus.fx}
             </div>
-            <div className="flex flex-1 items-center justify-center gap-2 py-1 min-h-[72px]">
-              <input
-                type="range"
-                min={0}
-                max={1.2}
-                step={0.01}
+            <div className="flex flex-1 items-center justify-center gap-2 py-1 min-h-[80px]">
+              <WitaneVerticalFader
                 value={bus.name === "Master" ? masterVol : 0.85}
-                onChange={(e) => {
-                  if (bus.name === "Master") onChangeMasterVol(Number(e.target.value));
+                height={76}
+                stripeColor={bus.color}
+                onChange={(v) => {
+                  if (bus.name === "Master") onChangeMasterVol(v);
                 }}
-                className="wl-slider w-16 -rotate-90"
               />
-              <div className="h-16 w-2 rounded-sm bg-[var(--wl-bg)] overflow-hidden flex flex-col justify-end">
+              <div className="h-[76px] w-2 rounded-sm bg-[var(--wl-bg)] overflow-hidden flex flex-col justify-end border border-[var(--wl-border)]/40">
                 <div
                   className="w-full transition-all duration-150"
                   style={{

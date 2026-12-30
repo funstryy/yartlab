@@ -577,10 +577,16 @@ export function WitaneStudioDaw() {
   // =========================================================================
   // SAMPLE-ACCURATE WEB AUDIO SCHEDULER (ZERO DROPOUTS)
   // =========================================================================
-  const scheduleAllAudioFromBar = useCallback((fromBar: number) => {
+  const scheduleAllAudioFromBar = useCallback(async (fromBar: number) => {
     const ctx = yartAudio.ensureContext();
     if (!ctx) return;
-    if (ctx.state === "suspended") void ctx.resume();
+    if (ctx.state === "suspended") {
+      try {
+        await ctx.resume();
+      } catch {
+        // ignore
+      }
+    }
 
     yartAudio.stopAllAudioClips();
     const secPerBar = (60 / Math.max(40, bpmRef.current)) * 4;
@@ -668,11 +674,11 @@ export function WitaneStudioDaw() {
   }, []);
 
   const startPlayback = useCallback(
-    (startAtBar?: number) => {
+    async (startAtBar?: number) => {
       const targetBar = startAtBar ?? playheadBarRef.current;
       playheadBarRef.current = targetBar;
       setPlayheadBar(targetBar);
-      scheduleAllAudioFromBar(targetBar);
+      await scheduleAllAudioFromBar(targetBar);
       setIsPlaying(true);
     },
     [scheduleAllAudioFromBar],
@@ -680,7 +686,7 @@ export function WitaneStudioDaw() {
 
   const togglePlayback = useCallback(() => {
     if (isPlaying) stopPlayback();
-    else startPlayback();
+    else void startPlayback();
   }, [isPlaying, startPlayback, stopPlayback]);
 
   // 60fps audio-clock-locked playhead + Drum + MIDI Note playback
@@ -764,10 +770,19 @@ export function WitaneStudioDaw() {
     };
   }, [isPlaying, scheduleAllAudioFromBar, stopPlayback]);
 
-  // Apply master volume & mastering preset live
+  // Apply master volume, mastering preset, and live track Mute/Solo/Vol/Pan buses
   useEffect(() => {
     yartAudio.setMasterVolume(masterVol);
   }, [masterVol]);
+
+  useEffect(() => {
+    const anySolo = tracks.some((t) => t.solo);
+    const gainScale = tracks.length > 10 ? 6 / tracks.length : 1;
+    for (const t of tracks) {
+      const audible = anySolo ? t.solo : !t.muted;
+      yartAudio.updateTrackMix(t.id, t.volume * gainScale, t.pan, audible);
+    }
+  }, [tracks]);
 
   useEffect(() => {
     const card = MASTERING_CARDS.find((c) => c.id === masteringCardId) ?? MASTERING_CARDS[0];
@@ -1874,13 +1889,33 @@ export function WitaneStudioDaw() {
 
                     {/* Right Track Lane with Grid + Draggable & Edge-Resizable Clips + Aligned Playhead */}
                     <div
-                      className="relative flex-1"
+                      className="relative flex-1 cursor-crosshair"
                       style={{
                         width: TOTAL_BARS * zoomBarWidth,
                         backgroundImage: `linear-gradient(to right, var(--wl-grid-bar) 1px, transparent 1px), linear-gradient(to right, var(--wl-grid-line) 1px, transparent 1px)`,
                         backgroundSize: `${zoomBarWidth}px 100%, ${zoomBarWidth / 4}px 100%`,
                       }}
+                      onClick={(e) => {
+                        const rect = e.currentTarget.getBoundingClientRect();
+                        const clickedBar = Math.max(0, Math.min(TOTAL_BARS, (e.clientX - rect.left) / zoomBarWidth));
+                        const nextBar = snapEnabled ? Math.round(clickedBar * 4) / 4 : clickedBar;
+                        playheadBarRef.current = nextBar;
+                        setPlayheadBar(nextBar);
+                        if (isPlaying) void scheduleAllAudioFromBar(nextBar);
+                      }}
                     >
+                      {/* Live growing red recording region when recording on this track */}
+                      {isRecording && armedTrackId === trk.id && (
+                        <div
+                          className="pointer-events-none absolute top-1.5 bottom-1.5 rounded-md border border-rose-400 bg-rose-600/35 animate-pulse flex items-center px-2 text-[10px] font-bold text-rose-100"
+                          style={{
+                            left: Math.min(playheadBar, Math.max(0, playheadBar - 0.1)) * zoomBarWidth,
+                            width: Math.max(24, zoomBarWidth * 0.5),
+                          }}
+                        >
+                          REC…
+                        </div>
+                      )}
                       {trk.clips.map((clip) => {
                         const isClipSel = selectedClipId === clip.id;
                         const peaks = peaksByClip[clip.id];
